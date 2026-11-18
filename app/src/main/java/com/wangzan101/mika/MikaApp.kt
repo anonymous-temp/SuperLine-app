@@ -127,13 +127,19 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val childRuns by lazy { FileChildRunStore(java.io.File(filesDir, "children-v3.json")) }
 
     /** 外部 MCP server 的设置(与「连接电脑」的 inbound 设置分开)。 */
-    val mcpServers by lazy {
+    val mcpServers: com.wangzan101.mika.settings.McpServerStore by lazy {
         com.wangzan101.mika.settings.McpServerStore(
             java.io.File(filesDir, "settings"),
             com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-servers"),
             managedUrl = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
-                { managedInstallation.config?.mcp?.url }
+                { managedInstallation.mcpUrl }
             } else null,
+            // Super-Line: A device-scoped native decision supplies a one-use credential.
+            managedMemoryEnabled = { memory.settings().switches.value.useMemory },
+            managedConfirm = { run, operation ->
+                managedInstallation.confirmation?.await(run, operation)
+                    ?: com.superline.core.mcp.ConfirmGrant.Blocked("请打开 Super-Line 确认后再办。")
+            },
             stdio = com.wangzan101.mika.core.cap.mcp.McpStdioLauncher { workspace, argv ->
                 val process = AndroidSandbox(this, SandboxState.get(this)).openProcess(workspace, argv, null)
                 object : com.wangzan101.mika.core.cap.mcp.McpStdioProcess {

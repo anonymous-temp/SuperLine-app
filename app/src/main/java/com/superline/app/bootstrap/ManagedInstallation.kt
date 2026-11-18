@@ -42,6 +42,35 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
+    internal val confirmation: com.superline.app.confirm.ConfirmCoordinator? by lazy {
+        client?.let {
+            val api = com.superline.app.confirm.ConfirmApi(it)
+            val journal = object : com.superline.app.confirm.ConfirmJournal {
+                private fun entry(key: String) = "confirm.${checkNotNull(memoryOwner())}.$key"
+                override fun requestId(key: String): String? = prefs.getString(entry(key), null)
+                override fun save(key: String, requestId: String) {
+                    check(prefs.edit().putString(entry(key), requestId).commit())
+                }
+                override fun complete(key: String) { prefs.edit().remove(entry(key)).apply() }
+            }
+            com.superline.app.confirm.ConfirmCoordinator(api::summary, api::decide, journal, recoverTrial = { operation ->
+                val result = app.mcpServers.managedInternalCall("trial_match_result",
+                    kotlinx.serialization.json.JsonObject(mapOf("trial_id" to kotlinx.serialization.json.JsonPrimitive(operation.ref))))
+                com.superline.app.confirm.ConfirmApi.trialRecovery(result)
+            })
+        }
+    }
+
+    internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
+
+    internal val mcpUrl: String? get() = client?.managedMcpUrl
+
+    internal fun memoryOwner(config: BootstrapConfig? = this.config): String? =
+        config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
+
+    internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
+        if (memoryOwner() != turn.owner) false else client?.submitTurn(turn) ?: false
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

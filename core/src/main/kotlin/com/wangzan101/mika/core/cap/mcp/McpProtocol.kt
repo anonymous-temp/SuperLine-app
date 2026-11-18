@@ -15,6 +15,9 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
         description = (o["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
         inputSchema = o["inputSchema"] as? JsonObject ?: JsonObject(emptyMap()),
         annotations = McpAnnotations(
+            // Super-Line: Only a JSON boolean can opt in to protected dispatch.
+            superlineConfirm = (annotations?.get("x-superline-confirm") as? JsonPrimitive)
+                ?.takeUnless { it.isString }?.booleanOrNull,
             readOnlyHint = (annotations?.get("readOnlyHint") as? JsonPrimitive)?.booleanOrNull,
             destructiveHint = (annotations?.get("destructiveHint") as? JsonPrimitive)?.booleanOrNull,
             openWorldHint = (annotations?.get("openWorldHint") as? JsonPrimitive)?.booleanOrNull,
@@ -108,5 +111,6 @@ internal fun mcpToolResult(result: JsonObject): McpResult {
     val structured = result["structuredContent"]
     val full = if (text.isNotEmpty()) text else structured?.toString().orEmpty()
     val cost = (result["_meta"] as? JsonObject)?.get("costUnits")?.jsonPrimitive?.longOrNull ?: 0L
-    return McpResult(full, isError = isError, costUnits = cost)
+    // Super-Line: Preserve the envelope when the human-readable content is different.
+    return McpResult(full, isError = isError, costUnits = cost, structuredContent = structured as? JsonObject)
 }

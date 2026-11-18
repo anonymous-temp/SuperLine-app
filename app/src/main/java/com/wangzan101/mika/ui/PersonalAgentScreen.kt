@@ -116,6 +116,8 @@ fun PersonalAgentScreen(
     onModels: () -> Unit,
     onAccessibility: (() -> Unit)? = null,
     onPickSpeech: () -> Unit,
+    // Super-Line: Managed installations open the server memory page from the profile.
+    onPatientMemory: (() -> Unit)? = null,
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -304,6 +306,7 @@ fun PersonalAgentScreen(
     if (profile) {
         PersonalProfileDialog(
             state.tasks, memoryRuntime,
+            onPatientMemory = onPatientMemory,
             onDismiss = { profile = false },
             onTask = { task -> profile = false; selectedTask = task.id },
         )
@@ -361,6 +364,8 @@ internal fun PersonalProfileDialog(
     memoryRuntime: MemoryRuntime,
     onDismiss: () -> Unit,
     onTask: (PersonalTask) -> Unit,
+    // Super-Line: Managed memory uses the full-screen patient page.
+    onPatientMemory: (() -> Unit)? = null,
 ) {
     val c = MikaTheme.colors
     var tab by rememberSaveable { mutableStateOf(PersonalProfileTab.Tasks) }
@@ -421,7 +426,13 @@ internal fun PersonalProfileDialog(
                         BarIconButton(MikaIcons.Close, stringResource(R.string.personal_close), onDismiss)
                     }
                 }
-                PersonalProfileTabs(tab, showIcons = showTabIcons, onSelect = { tab = it })
+                PersonalProfileTabs(tab, showIcons = showTabIcons, onSelect = { next ->
+                    // Super-Line: Selecting memory opens the same page as the drawer.
+                    if (next == PersonalProfileTab.Memory && onPatientMemory != null) {
+                        onDismiss()
+                        onPatientMemory()
+                    } else tab = next
+                })
                 Box(Modifier.fillMaxWidth().heightIn(min = 136.dp, max = maxContentHeight)) {
                     if (tab == PersonalProfileTab.Tasks) {
                         if (tasks.isEmpty()) {

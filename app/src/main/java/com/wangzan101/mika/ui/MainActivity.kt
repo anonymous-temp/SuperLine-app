@@ -31,6 +31,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.superline.app.pages.PatientPage
+import com.superline.app.pages.PatientPageActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -150,6 +152,10 @@ class MainActivity : ComponentActivity() {
                             return@KeyboardDismissArea
                         }
                     }
+                    // Super-Line: Show the live request from both personal chat and task detail.
+                    (application as MikaApp).managedInstallation.confirmation?.let {
+                        com.superline.app.confirm.ConfirmCard(this@MainActivity, it)
+                    }
                     MikaRoot(
                         store, monitor, ::perform, requestedConversation, { requestedConversation = null },
                         requestedCalls, requestedCallHistoryId, { requestedCalls = false; requestedCallHistoryId = null },
@@ -267,9 +273,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Super-Line: The native confirmation action is scoped to the resumed activity instance.
+        (application as MikaApp).managedInstallation.confirmation?.foreground(this, true)
         monitor.refresh()
         // 回到前台时按最新设置查一次自动归档(启动时也查过,这里照顾长期不退出的进程)
         (application as MikaApp).autoArchiveNow()
+    }
+
+    override fun onPause() {
+        // Super-Line: Invalidate activity ownership while another screen has focus.
+        (application as MikaApp).managedInstallation.confirmation?.foreground(this, false)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -563,6 +577,10 @@ private fun MikaRoot(
                 conversationTitle = { ConversationStore.shared(context).title(it) },
                 search = ConversationStore.shared(context).search,
                 onSettings = { nav.pushFromDrawer(Route.Settings) },
+                // Super-Line: One click opens a dedicated, non-exported patient page.
+                onPatientPage = if (ManagedInstallation.enabled) {
+                    { page -> PatientPageActivity.open(context, page) }
+                } else null,
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
@@ -581,6 +599,10 @@ private fun MikaRoot(
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id -> app.chat.openPersonalTask(id); nav.reset() },
                             memoryRuntime = memoryRuntime,
+                            // Super-Line: The profile and drawer use the same managed memory page.
+                            onPatientMemory = if (ManagedInstallation.enabled) {
+                                { PatientPageActivity.open(context, PatientPage.Memory) }
+                            } else null,
                             onModels = { nav.push(Route.Models) },
                             onAccessibility = if (ManagedInstallation.enabled && status.accessibility !=
                                 com.wangzan101.mika.settings.AccessibilityState.On) {

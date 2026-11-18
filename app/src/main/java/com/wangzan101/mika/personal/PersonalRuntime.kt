@@ -3,6 +3,10 @@ package com.wangzan101.mika.personal
 import android.graphics.Bitmap
 import android.util.AtomicFile
 import com.wangzan101.mika.MikaApp
+import com.superline.app.bootstrap.BootstrapState
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.memory.ServerPersonalMemory
+import com.superline.core.personal.drainPersonalTurns
 import com.wangzan101.mika.capsule.previewFrames
 import com.wangzan101.mika.capsule.sameFrame
 import com.wangzan101.mika.core.agent.TaskState
@@ -96,9 +100,23 @@ class PersonalRuntime(private val app: MikaApp) {
             return personalMemoryText(app.memory.store().items.value)
         }
     }
+    // Super-Line: Bind memory and the delivery queue to the same provisioned patient.
+    private val managed = app.managedInstallation.takeIf { ManagedInstallation.enabled }
+    private val memorySettings by lazy { app.memory.settings().switches }
+    private val serverMemory = managed?.let {
+        ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }) { name, arguments ->
+            app.mcpServers.managedInternalCall(name, arguments)
+        }
+    }
+
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
-        promptContext = app.managedInstallation.promptContext())
+        promptContext = app.managedInstallation.promptContext(), serverMemory = serverMemory,
+        turnOwner = {
+            managed?.memoryOwner()?.takeIf {
+                memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
+            }
+        })
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }
@@ -122,6 +140,18 @@ class PersonalRuntime(private val app: MikaApp) {
     }
 
     init {
+        // Super-Line: Resume durable turns after process death and pause on memory opt-out.
+        managed?.let { installation ->
+            installation.coordinator?.let { bootstrap ->
+                scope.launch {
+                    val activeOwner = combine(bootstrap.state, memorySettings) { state, switches ->
+                        if (switches.useMemory && switches.autoRemember)
+                            installation.memoryOwner((state as? BootstrapState.Ready)?.config) else null
+                    }
+                    drainPersonalTurns(store, activeOwner, installation::submitTurn)
+                }
+            }
+        }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }

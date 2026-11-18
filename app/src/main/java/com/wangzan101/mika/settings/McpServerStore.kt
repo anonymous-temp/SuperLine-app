@@ -1,5 +1,10 @@
 package com.wangzan101.mika.settings
 
+import com.superline.app.confirm.isManagedMcpRoute
+import com.superline.core.mcp.ConfirmGrant
+import com.superline.core.mcp.ConfirmOperation
+import com.superline.core.mcp.ConfirmRun
+import com.superline.core.mcp.GuardedMcpEndpoint
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.core.cap.mcp.HttpMcpEndpoint
 import com.wangzan101.mika.core.cap.mcp.LegacySseMcpEndpoint
@@ -92,6 +97,10 @@ class McpServerStore(
     private val stdio: McpStdioLauncher? = null,
     // Super-Line: Verify the provisioned destination before loading its bearer.
     private val managedUrl: (() -> String?)? = null,
+    // Super-Line: Only this factory can access the unwrapped managed transport.
+    private val managedMemoryEnabled: () -> Boolean = { true },
+    private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
+        { _, _ -> ConfirmGrant.Blocked("请打开 Super-Line 确认后再办。") },
 ) {
     private val file = File(dir, "mcp-servers.json")
     private val secretsFile = File(dir, "mcp-server-secrets.bin")
@@ -294,14 +303,37 @@ class McpServerStore(
         return connection
     }
 
+    // Super-Line: Internal memory and trial recovery share the protected transport.
+    internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
+        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result"))
+        val config = _servers.value.single { it.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID && it.enabled }
+        check(config.url == managedUrl?.invoke())
+        val endpoint = open(config, authHeaders(config), SETTINGS_WORKSPACE, internalMemory = true).getOrThrow()
+        try { return endpoint.call(name, arguments) }
+        finally { (endpoint as? Closeable)?.close() }
+    }
+
     private suspend fun open(
         config: McpServerConfig,
         headers: Map<String, String>,
         workspace: String,
+        internalMemory: Boolean = false,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
-        val isManaged = managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID
-        val http = if (isManaged) http.newBuilder().followRedirects(false).followSslRedirects(false).build() else http
-        when (config.transport) {
+        // Super-Line: Match the authenticated destination even under a different settings ID.
+        val isManaged = isManagedMcpRoute(config.url, managedUrl?.invoke())
+        if (isManaged) {
+            check(config.transport == "streamable-http" && config.auth == "token")
+            HttpMcpEndpoint.connect(
+                serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
+                http = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false).build(),
+                clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
+            ).map { endpoint ->
+                GuardedMcpEndpoint(endpoint, allowTool = { name ->
+                    !name.startsWith("mem_") || managedMemoryEnabled() &&
+                        (internalMemory || name !in setOf("mem_remember", "mem_forget"))
+                }, approve = managedConfirm)
+            }
+        } else when (config.transport) {
             "stdio" -> {
                 val launcher = stdio ?: throw IllegalStateException("stdio MCP servers are not available on this build")
                 val argv = parseStdioCommand(config.command)
@@ -330,9 +362,12 @@ class McpServerStore(
 
     private suspend fun authHeaders(config: McpServerConfig): Map<String, String> {
         if (config.transport == "stdio") return emptyMap()
-        if (managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID) {
+        // Super-Line: The managed bearer is scoped to the single provisioned URL.
+        if (managedUrl != null && (config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID ||
+                isManagedMcpRoute(config.url, managedUrl.invoke()))) {
             check(config.url == managedUrl.invoke() && config.auth == "token" &&
                 config.transport == "streamable-http" && config.headers.isEmpty())
+            return mapOf("Authorization" to "Bearer ${BuildConfig.SUPERLINE_DEVICE_TOKEN}")
         }
         return buildMap {
             putAll(config.headers)

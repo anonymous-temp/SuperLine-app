@@ -1,0 +1,124 @@
+package com.superline.core.mcp
+
+import com.wangzan101.mika.core.action.Origin
+import com.wangzan101.mika.core.cap.mcp.McpEndpoint
+import com.wangzan101.mika.core.cap.mcp.McpResult
+import java.io.Closeable
+import java.util.UUID
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+
+data class ConfirmRun(val runId: String, val conversationId: String)
+private class ConfirmInvocation(val run: ConfirmRun?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ConfirmInvocation>
+}
+
+suspend fun <T> withManagedInvocation(run: ConfirmRun?, origin: Origin, block: suspend () -> T): T =
+    withContext(ConfirmInvocation(run.takeIf { origin is Origin.Model })) { block() }
+
+private class ConfirmTask(val run: ConfirmRun?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ConfirmTask>
+}
+
+suspend fun <T> withConfirmRun(run: ConfirmRun?, block: suspend () -> T): T =
+    if (run == null && coroutineContext[ConfirmTask] == null) block()
+    else withContext(ConfirmTask(run)) { block() }
+
+suspend fun <T> withManagedAction(origin: Origin, autonomous: Boolean, block: suspend () -> T): T {
+    val current = coroutineContext[ConfirmTask] ?: return block()
+    return withManagedInvocation(current.run.takeUnless { autonomous }, origin, block)
+}
+
+enum class ConfirmKind(val wireName: String, val refField: String, val route: String, val refPattern: Regex) {
+    Proposal("proposal", "proposal_id", "proposals", Regex("prop_[0-9a-f]{12}")),
+    Trial("trial", "trial_id", "consents", Regex("[A-Za-z0-9_.:-]{1,80}")),
+}
+
+data class ConfirmOperation(val kind: ConfirmKind, val ref: String, val suggestedRequestId: String)
+
+sealed interface ConfirmGrant {
+    class Approved(
+        val token: String, val requestId: String? = null, val finished: (Boolean) -> Unit = {},
+    ) : ConfirmGrant
+    data object Declined : ConfirmGrant
+    class Blocked(val feedback: String) : ConfirmGrant
+}
+
+class GuardedMcpEndpoint(
+    private val raw: McpEndpoint,
+    private val allowTool: (String) -> Boolean = { true },
+    private val approve: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant,
+) : McpEndpoint by raw, Closeable {
+    private val catalogue = raw.tools().groupBy { it.name }
+
+    override fun tools() = raw.tools().filter { allowTool(it.name) }.map { tool ->
+        if (tool.name in protected || tool.annotations.superlineConfirm != null) tool.copy(
+            inputSchema = withoutConfirmationSchema(tool.inputSchema, ownsRequestId = tool.name in protected),
+        ) else tool
+    }
+
+    override suspend fun call(name: String, arguments: JsonObject): McpResult {
+        if (!allowTool(name)) return failure("这项操作当前不可用。")
+        val descriptors = catalogue[name].orEmpty()
+        val kind = protected[name]
+        if (kind == null && descriptors.none { it.annotations.superlineConfirm == true }) {
+            val result = raw.call(name, safeConfirmationJson(arguments) as JsonObject)
+            val text = (result.structuredContent ?: parseObject(result.text))
+                ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
+            return McpResult(text, result.isError, result.costUnits)
+        }
+        val annotation = descriptors.singleOrNull()?.annotations
+        if (kind == null || annotation?.superlineConfirm != true || annotation.readOnlyHint == true) {
+            return failure("暂时无法确认这项操作，请重新同步后再试。")
+        }
+        val run = coroutineContext[ConfirmInvocation]?.run
+            ?: return failure("请打开 Super-Line 确认后再办。")
+        val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
+            ?: return failure("确认项目编号有误。")
+        val operation = ConfirmOperation(kind, ref, "confirm-" + UUID.randomUUID())
+        val grant = when (val decision = approve(run, operation)) {
+            is ConfirmGrant.Approved -> decision
+            ConfirmGrant.Declined -> return failure("他没同意。请停止这项操作。")
+            is ConfirmGrant.Blocked -> return failure(decision.feedback)
+        }
+        var submitted = false
+        try {
+            coroutineContext.ensureActive()
+            if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
+            // Only the transport gets this object. The caller's arguments are untouched.
+            val result = raw.call(name, buildJsonObject {
+                put(kind.refField, ref)
+                put("request_id", grant.requestId ?: operation.suggestedRequestId)
+                put("confirm_token", grant.token)
+            })
+            val envelope = result.structuredContent ?: parseObject(result.text)
+            if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
+                return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
+                    "confirm_required", "confirm_invalid", "confirm_expired" ->
+                        failure("确认凭证已失效，请重新查看确认卡。")
+                    "not_found", "invalid_argument", "unavailable", "rate_limited" ->
+                        failure("服务端未受理这项操作，请查看当前状态。")
+                    else -> failure("正在核对提交结果，请先查看当前状态。")
+                }
+            }
+            submitted = true
+            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
+            val safe = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString()
+            return McpResult(safe, costUnits = result.costUnits)
+        } finally {
+            grant.finished(submitted)
+        }
+    }
+
+    override fun close() { (raw as? Closeable)?.close() }
+
+    private fun failure(text: String) = McpResult(text, isError = true)
+
+    private companion object {
+        val protected = mapOf("booking_submit" to ConfirmKind.Proposal, "trial_match_start" to ConfirmKind.Trial)
+    }
+}

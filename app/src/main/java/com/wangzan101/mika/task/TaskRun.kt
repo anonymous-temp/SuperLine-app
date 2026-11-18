@@ -868,7 +868,12 @@ class TaskRun(
             val speed = FeatureFlags.get(service).speedFlags()
             // 记忆与个人技能:进程内同一份;总开关关着就不给记忆(不检索、不注入、不提取、没有记忆工具)
             val switches = memoryRuntime.settings().switches.value.let { sw ->
-                sw.copy(learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills, autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember)
+                // Super-Line: Managed conversations use server memory, including delegated work.
+                sw.copy(
+                    useMemory = sw.useMemory && !com.superline.app.bootstrap.ManagedInstallation.enabled,
+                    learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills,
+                    autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember,
+                )
             }
             val memory = if (switches.useMemory) withContext(Dispatchers.IO) { memoryRuntime.store() } else null
             val taskMemory = if (switches.taskMemoryEnabled) withContext(Dispatchers.IO) { memoryRuntime.taskMemory() } else null
@@ -1040,7 +1045,10 @@ class TaskRun(
                 // 仅用户明确配置并启用时提供通用搜索;否则继续用浏览器搜索。
                 webSearch = com.wangzan101.mika.settings.WebSearchSettings.get(service).service(),
                 // 已 root 的手机上用户打开了「允许 Mika 执行 root 命令」才登记 root 工具(子任务、条件检查不给)
-                root = phoneServices.shellManager.root.takeIf { !conditionCheck && it.commandsAllowed() }
+                // Super-Line: Model-controlled root commands are incompatible with native consent isolation.
+                root = phoneServices.shellManager.root.takeIf {
+                    !com.superline.app.bootstrap.ManagedInstallation.enabled && !conditionCheck && it.commandsAllowed()
+                }
                     ?.let { r -> RootCommands(RootShell::su, r::commandsAllowed) { a -> if (a == null) r.suGone() else r.commandsDenied(a) } },
                 // 看/操作 Mika 自己;开关关着时只给只读状态
                 self = selfPort,
@@ -1220,7 +1228,14 @@ class TaskRun(
                     service.refreshNotifications(this@TaskRun)
                 }
             }
-            val end = withContext(tally) { agent.run(runSpec, inbox) }
+            // Super-Line: Only attended, local tasks carry a native confirmation context.
+            val confirmRun = com.superline.core.mcp.ConfirmRun(key, conversationId)
+                .takeIf { provenance.origin == RunOrigin.Ui &&
+                    provenance.attendance == com.wangzan101.mika.core.run.Attendance.Present &&
+                    !runApproval.startedAutonomous }
+            val end = withContext(tally) {
+                com.superline.core.mcp.withConfirmRun(confirmRun) { agent.run(runSpec, inbox) }
+            }
             resultReadyAtMs = SystemClock.elapsedRealtime()
             return end.also { usedGroups = agent.usedGroups.toList() }.let(::localizeTaskFailure).let(::withRetestHint)
         } finally {
@@ -1489,6 +1504,8 @@ class TaskRun(
      * 开关关着、没有运行编号、没读到事件、没什么可记的都不记。
      */
     private suspend fun rememberTask() {
+        // Super-Line: Do not write delegated task summaries into upstream local memory.
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled) return
         val runId = _runId.value ?: return
         val settings = memoryRuntime.settings()
         if (!settings.switches.value.taskMemoryEnabled) return

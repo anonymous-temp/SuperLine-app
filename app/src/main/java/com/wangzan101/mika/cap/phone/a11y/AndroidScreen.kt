@@ -408,6 +408,10 @@ class AndroidScreen(
     }
 
     override suspend fun systemCommand(command: String): SystemCommandResult? = withContext(Dispatchers.IO) {
+        // Super-Line: Unrestricted system commands cannot be scoped to the consent-free task display.
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
+            return@withContext SystemCommandResult(-1, "System commands are unavailable in managed tasks.")
+        }
         if (!hasDisplay) return@withContext null
         val result = shell.runSystemCommand(displayId, command)
         SystemCommandResult(result.getInt("exitCode", -1), result.getString("output").orEmpty())
@@ -521,6 +525,8 @@ class AndroidScreen(
     }
 
     override suspend fun pressKey(keyCode: Int): ActionResult = withContext(Dispatchers.IO) {
+        // Super-Line: A scheduled key must not select a native confirmation button.
+        if (blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
         if (!hasDisplay) return@withContext NO_APP_OPEN
         verified { shell.injectKey(displayId, keyCode) }
     }
@@ -1673,10 +1679,12 @@ class AndroidScreen(
         val w = armSpillWatch()
         val changed = withEventClock { clock ->
             clock.mark()
+            // Super-Line: Recheck at the Android input boundary, including pending retries.
+            if (blocksConsentInput()) return@withEventClock false
             if (action()) {
                 val retry: (suspend () -> Boolean)? = if (backup != null) {
                     {
-                        if (!handedOver() && ScreenReader.topPackage(windows()) == beforePkg && imeBounds() == beforeIme) {
+                        if (!blocksConsentInput() && !handedOver() && ScreenReader.topPackage(windows()) == beforePkg && imeBounds() == beforeIme) {
                             backup(clock)
                         } else false
                     }
@@ -2326,10 +2334,11 @@ class AndroidScreen(
     private suspend fun touch(at: Pair<Int, Int>): Boolean {
         val (x, y) = at
         delay(pacing.approach())
+        if (blocksConsentInput()) return false
         val press = pacing.press()
         if (a11y.gesture(displayId, Path().apply { moveTo(x.toFloat(), y.toFloat()) }, press)) return true
         if (pacing.paced && injectStroke(listOf(GesturePacing.Point(x.toDouble(), y.toDouble(), 0), GesturePacing.Point(x.toDouble(), y.toDouble(), press)))) return true
-        return shell.injectTap(displayId, x, y)
+        return !blocksConsentInput() && shell.injectTap(displayId, x, y)
     }
 
     /**
@@ -2344,7 +2353,11 @@ class AndroidScreen(
         return a11y.gesture(displayId, pathOf(stroke.points.map { it.x.roundToInt() to it.y.roundToInt() }), stroke.durationMs)
     }
 
-    private fun injectStroke(points: List<GesturePacing.Point>): Boolean = runCatching {
+    // Super-Line: Keep the native card unavailable to both accessibility and helper injection.
+    private fun blocksConsentInput() = displayId == android.view.Display.DEFAULT_DISPLAY &&
+        com.superline.core.mcp.ConfirmInputGuard.showing
+
+    private fun injectStroke(points: List<GesturePacing.Point>): Boolean = !blocksConsentInput() && runCatching {
         shell.injectStroke(
             displayId,
             IntArray(points.size) { points[it].x.roundToInt() },
