@@ -132,10 +132,8 @@ class InboxConsumerTest {
         yield()
         thirdScope.coroutineContext[Job]?.cancelAndJoin()
         assertEquals(2, recovered.state.value.messages.size)
-        val turn = recovered.state.value.turnOutbox.single()
-        assertTrue(turn.requestId, turn.requestId.startsWith("turn-inbox:77:reply-"))
-        assertEquals("assistant", turn.parts.single().role)
-        assertEquals("复查说明。", turn.parts.single().text)
+        assertEquals("复查说明。", recovered.state.value.messages.last().text)
+        assertTrue(recovered.state.value.turnOutbox.isEmpty())
     }
 
     @Test fun defersFollowupWhileDraftingAndKeepsUserTurnSeparate() = runTest {
@@ -165,8 +163,8 @@ class InboxConsumerTest {
             withTimeout(1000) { store.state.first { it.inbox.followups.isEmpty() } }
             assertEquals(listOf("user", "inbox"), calls)
             val turns = store.state.value.turnOutbox
-            assertEquals(2, turns.map { it.requestId }.distinct().size)
-            assertEquals(listOf(listOf("今天好", "周叔好。"), listOf("结果说明。")), turns.map { turn -> turn.parts.map { it.text } })
+            assertEquals(listOf("今天好", "周叔好。"), turns.single().parts.map { it.text })
+            assertEquals("结果说明。", store.state.value.messages.last().text)
             assertEquals(1, store.state.value.messages.count { it.role == "user" })
             assertEquals(1, store.state.value.messages.count { it.text == PersonWithGreeting.greeting })
             assertFalse(store.state.value.messages.any { it.id == "inbox:40" || it.text == hint })
@@ -196,10 +194,11 @@ class InboxConsumerTest {
             }
         }
         agent.receiveInbox(patient, event)
-        withTimeout(1000) { store.state.first { it.turnOutbox.isNotEmpty() } }
+        withTimeout(1000) { store.state.first { it.inbox.followups.isEmpty() } }
         assertEquals(2, requests)
         assertFalse(token in Json.encodeToString(store.state.value))
-        assertEquals(listOf("这项操作需要本人确认。"), store.state.value.turnOutbox.single().parts.map { it.text })
+        assertEquals("这项操作需要本人确认。", store.state.value.messages.last().text)
+        assertTrue(store.state.value.turnOutbox.isEmpty())
     }
 
     @Test fun continuationEndsWithAnInternalUserTurnWhenToolsAreOffered() = runTest {
@@ -219,7 +218,7 @@ class InboxConsumerTest {
             listOf(Part.Text("我帮你看了看这条消息。"))
         }
         agent.receiveInbox(patient, message(81))
-        withTimeout(1000) { store.state.first { it.turnOutbox.isNotEmpty() } }
+        withTimeout(1000) { store.state.first { it.inbox.followups.isEmpty() } }
         // A provider rejects tools after a trailing assistant message; the closing turn is labelled internal.
         val last = seen.single()
         assertEquals(Role.User, last.role)

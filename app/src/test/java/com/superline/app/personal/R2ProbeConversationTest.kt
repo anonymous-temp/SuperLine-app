@@ -98,11 +98,14 @@ class R2ProbeConversationTest {
         assertTrue("已显示的小茵消息" in text && shown in text)
     }
 
-    @Test fun patientOnlyOutboxContainsOnlyPatientWords() {
+    @Test fun patientOutboxPreservesPatientWordsAndAssistantRole() {
         val question = PersonalMessage("u", "user", "早上好。", 1, handled = false)
         val answer = PersonalMessage("a", "assistant", "早上好，有什么想聊的？", 2)
         val state = completePersonalTurn(PersonalState(messages = listOf(question)), listOf(question), answer, "subject")
-        assertEquals(listOf(question.text), state.turnOutbox.single().parts.map { it.text })
+        assertEquals(
+            listOf("user" to question.text, "assistant" to answer.text),
+            state.turnOutbox.single().parts.map { it.role to it.text },
+        )
     }
 
     @Test fun assistantOnlyInboxReplyDoesNotCreatePatientTurn() {

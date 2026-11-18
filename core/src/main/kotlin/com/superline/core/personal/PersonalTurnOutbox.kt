@@ -51,9 +51,8 @@ fun completePersonalTurn(
             PersonalTurnPart(message.role, part, Instant.ofEpochMilli(message.at).atOffset(patientOffset).toString())
         }
     val userParts = users.filter { it.role == "user" && it.taskId == null && !it.error }.flatMap(::partsOf)
+    if (userParts.none { it.text.isNotBlank() }) return next
     val parts = userParts + partsOf(answer).take(MAX_PARTS - userParts.size)
-    // Inbox reply IDs repeat for the same patient after a reinstall; the creation time keeps the server's
-    // request ID unique while the stored outbox entry keeps it stable across retries.
     return next.copy(turnOutbox = state.turnOutbox + PersonalOutboxTurn(owner, "turn-${answer.id}-${answer.at}", parts))
 }
 
@@ -78,7 +77,9 @@ suspend fun drainPersonalTurns(
             val turn = store.state.map { s -> s.turnOutbox.firstOrNull { it.owner == owner } }.first { it != null }
                 ?: continue
             val accepted = try {
-                send(turn).also { acknowledged ->
+                // Pre-upgrade queues can contain assistant-only replies. Drop them before sending.
+                val hasPatientSpeech = turn.parts.any { it.role == "user" && it.text.isNotBlank() }
+                (!hasPatientSpeech || send(turn)).also { acknowledged ->
                     if (acknowledged) store.update { state ->
                         state.copy(turnOutbox = state.turnOutbox.filterNot { it.owner == owner && it.requestId == turn.requestId })
                     }
