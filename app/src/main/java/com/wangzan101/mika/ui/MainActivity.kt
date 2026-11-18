@@ -242,6 +242,11 @@ class MainActivity : ComponentActivity() {
                 requestedSharedDraft = SharedDraftRequest(SharedDraft("", text), ++shareSerial, inCurrentConversation)
             }
             type.startsWith("image/") -> {
+                if (ManagedInstallation.enabled) {
+                    requestedConversation = "personal-main"
+                    rejectShare()
+                    return
+                }
                 val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 if (uri == null || (intent.clipData?.itemCount ?: 0) > 1) {
@@ -430,9 +435,17 @@ private fun MikaRoot(
     onTeachOpened: () -> Unit,
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as MikaApp
+    val managed = ManagedInstallation.enabled
     var focusedCallHistoryId by remember { mutableStateOf<String?>(null) }
     val personalStart = remember { FeatureFlags.get(context).personalStart() }
-    val nav = rememberNavStack(if (personalStart && requestedConversation == null) Route.Personal else Route.Chat)
+    val nav = rememberNavStack(
+        if (managed || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
+        root = if (managed) Route.Personal else Route.Chat,
+    )
+    val managedTasks = if (managed) app.personal.state.collectAsState().value.tasks.map { it.conversationId }.toSet() else null
+    val managedChatId = if (managed) app.chat.ui.collectAsState().value.conversationId else null
+    var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
     var filesFromDrawer by rememberSaveable { mutableStateOf(false) }
     var filesConversation by rememberSaveable { mutableStateOf<String?>(null) }
     // 从设置页「重新配对」进来时先回到配对一步
@@ -458,14 +471,17 @@ private fun MikaRoot(
     val roles by store.roles.collectAsState()
     val hasMain = roles.main != null
     val check = Prerequisites.check(status, hasMain)
-    val app = context.applicationContext as MikaApp
     // 查到的新版本:侧栏、设置首页、关于页的红点都看它
     val updateState by app.updates.state.collectAsState()
     val autoUpdate by app.automaticUpdates.enabled.collectAsState()
     val readyUpdate by app.automaticUpdates.ready.collectAsState()
     LaunchedEffect(requestedConversation) {
         if (requestedConversation != null) {
-            if (requestedConversation == "personal-main") nav.show(Route.Personal)
+            if (managed) {
+                val route = managedChatRoute(requestedConversation, managedTasks.orEmpty())
+                if (route == Route.Chat) app.chat.openPersonalTask(requestedConversation)
+                nav.show(route)
+            } else if (requestedConversation == "personal-main") nav.show(Route.Personal)
             else {
                 app.chat.openConversation(requestedConversation)
                 nav.reset()
@@ -483,8 +499,13 @@ private fun MikaRoot(
     LaunchedEffect(sharedDraft) {
         val draft = sharedDraft?.draft
         if (draft != null) {
-            val accepted = app.chat.openSharedDraft(draft, inCurrentConversation = sharedDraft.inCurrentConversation)
-            if (accepted) nav.reset()
+            val accepted = if (managed) {
+                nav.reset()
+                (draft.image == null && draft.text.isNotBlank()).also { if (it) sharedPersonalText = draft.text }
+            } else {
+                app.chat.openSharedDraft(draft, inCurrentConversation = sharedDraft.inCurrentConversation)
+                    .also { if (it) nav.reset() }
+            }
             onSharedDraftOpened(accepted, draft)
         }
     }
@@ -512,7 +533,10 @@ private fun MikaRoot(
             r.url != null -> openSelfUrl(r.url, r.newTab, r.show)
             r.loginHost != null -> openSelfLogin(r.loginHost)
             r.file != null -> openSelfFile(r.file)
-            r.screen != null -> nav.push(r.screen.route())
+            r.screen != null -> {
+                val route = r.screen.route()
+                if (managed && route == Route.Chat) nav.reset() else nav.push(route)
+            }
         }
         app.selfUi.consumed(r.id)
     }
@@ -600,18 +624,24 @@ private fun MikaRoot(
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
                 reopen = nav.reopenDrawer,
                 onReopened = nav::drawerReopened,
-                onRegularChat = nav::reset,
+                onRegularChat = { if (managed) nav.show(Route.Chat) else nav.reset() },
                 resetKey = nav.resetSerial,
+                managedTasks = managedTasks,
             ) { openDrawer ->
                 Box(Modifier.fillMaxSize()) {
                     val readyRelease = readyUpdate?.takeIf { Product.UPSTREAM_UPDATES && autoUpdate && it.apkUrl == updateState.update?.apkUrl }
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
-                        if (nav.current == Route.Personal) PersonalAgentScreen(
+                        if (nav.current == Route.Personal ||
+                            managed && managedChatRoute(managedChatId, managedTasks.orEmpty()) == Route.Personal
+                        ) PersonalAgentScreen(
                             runtime = app.personal,
                             voice = app.voice,
                             onOpenDrawer = openDrawer,
-                            onOpenTask = { id -> app.chat.openPersonalTask(id); nav.reset() },
+                            onOpenTask = { id ->
+                                app.chat.openPersonalTask(id)
+                                if (managed) nav.show(Route.Chat) else nav.reset()
+                            },
                             memoryRuntime = memoryRuntime,
                             // Super-Line: The profile and drawer use the same managed memory page.
                             onPatientMemory = if (ManagedInstallation.enabled) {
@@ -623,6 +653,8 @@ private fun MikaRoot(
                                 { onFix(Fix.OpenAccessibility) }
                             } else null,
                             onPickSpeech = { nav.push(Route.SpeechModel) },
+                            sharedText = sharedPersonalText,
+                            onSharedTextConsumed = { sharedPersonalText = null },
                         ) else ChatScreen(
                             vm = app.chat,
                             check = check,
@@ -633,6 +665,7 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
+                            onReturnToPersonal = if (managed) nav::reset else null,
                             openSettings = { nav.push(Route.Settings) },
                             openRun = { runId = it; nav.push(Route.Run) },
                             openReport = { reportRunId = it; nav.push(Route.Report) },
@@ -714,18 +747,21 @@ private fun MikaRoot(
             },
         )
         Route.License -> LicensesScreen(onBack = back)
-        Route.Browser -> BrowserScreen(remember { UserBrowser.of(context) }, onBack = back)
+        Route.Browser -> BrowserScreen(remember { UserBrowser.of(context) }, onBack = back, allowAgentChat = !managed)
         Route.Files -> FileLibraryScreen(app.chat, filesConversation, filesFromDrawer, onBack = back, onAdded = { id ->
             app.chat.openConversation(id)
             val opened = app.chat.ui.value.conversationId == id
             if (opened) nav.reset()
             opened
         }, onOpenSource = { id, target ->
-            app.chat.openConversationAt(id, target)
-            val opened = app.chat.ui.value.conversationId == id
-            if (opened) nav.reset()
-            opened
-        })
+            if (managed && managedChatRoute(id, managedTasks.orEmpty()) != Route.Chat) false
+            else {
+                app.chat.openConversationAt(id, target)
+                val opened = app.chat.ui.value.conversationId == id
+                if (opened) { if (managed) nav.show(Route.Chat) else nav.reset() }
+                opened
+            }
+        }, allowAddToChat = !managed, sourceConversations = managedTasks)
         Route.Memory -> {
             val registry = remember { WebSites.registry(context) }
             val sites by registry.entries.collectAsState()

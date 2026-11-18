@@ -28,6 +28,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -94,6 +95,7 @@ class ChatDrawerGestureTest {
     private fun show(
         rtl: Boolean = false, scrollable: Boolean = false, realChat: Boolean = false,
         readHistory: (() -> List<ConversationSummary>)? = null,
+        managed: Boolean = false,
     ) {
         compose.runOnUiThread { compose.activity.systemBarsFor(dark = false) }
         store.append("sample", Turn("侧拉交互验收", "这是一条本地测试对话", "succeeded"))
@@ -111,6 +113,7 @@ class ChatDrawerGestureTest {
                             vm, Prerequisites.Check(emptyList()), reduceMotion = true,
                             conversations = readHistory ?: { store.list() }, conversationChanges = store.changes,
                             onSettings = {},
+                            managedTasks = if (managed) emptyMap() else null,
                         ) { open ->
                             Column(Modifier.fillMaxSize().onGloballyPositioned {
                                 chatX = it.positionInRoot().x
@@ -405,5 +408,13 @@ class ChatDrawerGestureTest {
         capture("04-dark-sidebar")
         back()
         compose.onNodeWithTag("composer-field").assertIsDisplayed()
+    }
+
+    @Test fun managedDrawerHidesNewConversationAndGeneralHistory() {
+        show(managed = true)
+        compose.onNodeWithTag("open-drawer").performClick()
+        compose.onNodeWithTag("drawer").assertIsDisplayed()
+        compose.onNodeWithContentDescription("新对话").assertDoesNotExist()
+        compose.onNodeWithText("侧拉交互验收").assertDoesNotExist()
     }
 }

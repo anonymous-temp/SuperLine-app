@@ -397,14 +397,14 @@ class PageChat(private val context: Context, private val browser: UserBrowser, p
  * 原生触摸直接发给网页视图)不经过它,所以不会把自己的动作当成用户在操作。
  * 网页的文字选择菜单里加一项「问 Mika」([onAsk]),点了先读出选中的字,读完调它给的 done 收起菜单。
  */
-class PageFrame(context: Context, private val onTouch: () -> Unit, private val onAsk: (done: () -> Unit) -> Unit) : FrameLayout(context) {
+class PageFrame(context: Context, private val onTouch: () -> Unit, private val onAsk: ((done: () -> Unit) -> Unit)?) : FrameLayout(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) onTouch()
         return super.dispatchTouchEvent(ev)
     }
 
     override fun startActionModeForChild(originalView: View, callback: ActionMode.Callback, type: Int): ActionMode? =
-        super.startActionModeForChild(originalView, AskCallback(callback), type)
+        super.startActionModeForChild(originalView, if (onAsk != null) AskCallback(callback) else callback, type)
 
     private inner class AskCallback(private val inner: ActionMode.Callback) : ActionMode.Callback2() {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = inner.onCreateActionMode(mode, menu).also { if (it) addAsk(menu) }
@@ -415,7 +415,7 @@ class PageFrame(context: Context, private val onTouch: () -> Unit, private val o
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (item.itemId != ASK_ID) return inner.onActionItemClicked(mode, item)
             // 读出选中的字之后再收起菜单(收起时选中的字可能随之取消)
-            onAsk { mode.finish() }
+            onAsk?.invoke { mode.finish() }
             return true
         }
 

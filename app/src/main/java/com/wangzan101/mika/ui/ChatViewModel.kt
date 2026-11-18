@@ -1080,7 +1080,7 @@ class ChatViewModel(
     fun clearQuote() = _ui.update { it.copy(quote = null) }
 
     /** 发送输入框里的话;有引用时引用写在话的前面(见 [QuoteMessage]),发出去后清掉。返回 false 表示没发出去(条件不满足,或任务在跑)。 */
-    fun send(text: String, check: Prerequisites.Check): Boolean {
+    fun send(text: String, check: Prerequisites.Check, answerOnly: Boolean = false): Boolean {
         if (teaching()) {
             onTeachingBlocked()
             return false
@@ -1088,9 +1088,11 @@ class ChatViewModel(
         refreshParallel()
         val ui = _ui.value
         if (ui.importing) return false
+        if (answerOnly && ui.composer != ComposerMode.Answer) return false
         val queuedAttachments = ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Queue
         val sendingAttachments = ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
-        val sent = sendQuoted(text.trim(), ui, check)
+        val sent = sendQuoted(text.trim(), if (answerOnly)
+            ui.copy(attachments = emptyList(), followUpMode = FollowUpMode.Steer) else ui, check)
         if (sent && !sendingAttachments) {
             val shared = ui.sharedDraft
             if (shared != null) {

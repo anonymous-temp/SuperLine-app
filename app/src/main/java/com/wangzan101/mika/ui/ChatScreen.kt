@@ -208,7 +208,9 @@ fun ChatScreen(
     recommendations: RecommendedTaskStore? = null,
     openReport: (String) -> Unit = {},
     openPlayback: (String) -> Unit = {},
+    onReturnToPersonal: (() -> Unit)? = null,
 ) {
+    val taskOnly = onReturnToPersonal != null
     val recommendationStore = recommendations
         ?: (LocalContext.current.applicationContext as? MikaApp)?.recommendedTasks
     val recommendedTasksFlow = remember(recommendationStore) {
@@ -393,7 +395,7 @@ fun ChatScreen(
                     )
                 },
             ) {
-                if (ui.exchanges.isEmpty() && ui.blocked == null) {
+                if (!taskOnly && ui.exchanges.isEmpty() && ui.blocked == null) {
                     item("empty") {
                         EmptyState(ui.conversationId, recommendedTasks, Modifier.fillParentMaxHeight()) { prompt ->
                             if (input.isEmpty()) vm.input(prompt) else pendingExample = prompt
@@ -408,7 +410,7 @@ fun ChatScreen(
                         i, ex, ui.conversationId, ui.takeoverStage, vm, reduceMotion, backgroundNote, openRun, loadSource, openSource, kept,
                         highlightKey = highlightKey,
                         tokens = ConversationTokens.turn(metrics, includeSideCalls = cost != null), cost = cost,
-                        recover = { resume ->
+                        recover = if (taskOnly) null else { resume ->
                             val label = if (resume) R.string.chat_resume_request else R.string.chat_restart_request
                             vm.send(context.getString(label, ex.goal), check)
                         },
@@ -457,7 +459,8 @@ fun ChatScreen(
                     GlassSurface(backdrop = backdrop) {
                         Text(ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
                     }
-                    GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
+                    if (onReturnToPersonal != null) TextButton(onClick = onReturnToPersonal) { Text("回到小茵") }
+                    else GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
                         Box(
                             Modifier.fillMaxSize().clip(CircleShape)
                                 .clickable(enabled = vm.canSwitch(), onClickLabel = stringResource(R.string.chat_new), onClick = { vm.newConversation() })
@@ -471,7 +474,14 @@ fun ChatScreen(
             }
         }
 
-        Composer(
+        if (taskOnly && ui.composer != ComposerMode.Answer) {
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                .onSizeChanged { composerHeight = it.height }, horizontalArrangement = Arrangement.Center) {
+                if (ui.composer == ComposerMode.Busy) {
+                    TextButton(onClick = vm::cancel) { Text(stringResource(R.string.action_cancel_task)) }
+                }
+            }
+        } else Composer(
             Modifier.align(Alignment.BottomCenter).behindMenu(menuOpen) { lift.value }.onSizeChanged { composerHeight = it.height },
             backdrop = backdrop,
             text = input,
@@ -479,10 +489,10 @@ fun ChatScreen(
             onText = vm::input,
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
-            onSend = { vm.send(input, check) },
+            onSend = { vm.send(input, check, answerOnly = taskOnly) },
             onTeach = if (ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
             onStop = vm::cancel,
-            queued = ui.queued,
+            queued = if (taskOnly) emptyList() else ui.queued,
             onGuideQueued = { id ->
                 if (!vm.guideQueued(id, check)) Toast.makeText(context, context.getString(R.string.follow_up_already_started), Toast.LENGTH_SHORT).show()
             },
@@ -492,7 +502,7 @@ fun ChatScreen(
             },
             onEditQueued = { id -> vm.editQueued(id)?.let { editRequest++ } },
             onStartQueued = vm::startQueued,
-            attachPanel = if (ui.attachEnabled) ({
+            attachPanel = if (!taskOnly && ui.attachEnabled) ({
                 androidx.compose.runtime.key(ui.conversationId) {
                     AttachPanelHost(ui.attachments, onPicked = { vm.attach(it, ui.conversationId) }, onToggle = vm::toggleAttachment,
                         onDeviceFiles = if (com.wangzan101.mika.settings.FeatureFlags.get(context).deviceFiles()) ({
@@ -500,8 +510,8 @@ fun ChatScreen(
                         }) else null)
                 }
             }) else null,
-            attachBlocked = ui.attachEnabled && !ui.importing && ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Steer,
-            attachments = ui.attachments,
+            attachBlocked = !taskOnly && ui.attachEnabled && !ui.importing && ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Steer,
+            attachments = if (taskOnly) emptyList() else ui.attachments,
             importing = ui.importing,
             rejected = ui.rejectedAttachments,
             overLimit = ui.overLimit,
@@ -517,7 +527,7 @@ fun ChatScreen(
             onVoiceSend = {
                 val text = HoldToTalk.join(vm.ui.value.input, it)
                 vm.input(text)
-                vm.send(text, check)
+                vm.send(text, check, answerOnly = taskOnly)
             },
             onPickSpeech = openSpeechModel,
             steerTarget = null,
@@ -573,13 +583,13 @@ fun ChatScreen(
         // 已经答完的一轮还能从这里分支
         menu?.let { m ->
             val pending = withdrawableSteer(ui.exchanges, m.key)
-            val canEdit = input.isBlank() && ui.quote == null && ui.attachments.isEmpty() && !ui.importing
-            val branchTurn = vm.branchTurn(m.key)
-            val retryTurn = vm.retryTurn(m.key)
+            val canEdit = !taskOnly && input.isBlank() && ui.quote == null && ui.attachments.isEmpty() && !ui.importing
+            val branchTurn = if (taskOnly) null else vm.branchTurn(m.key)
+            val retryTurn = if (taskOnly) null else vm.retryTurn(m.key)
             MessageMenu(
                 m, progress = { lift.value },
                 onCopy = { closeMenu { copyMessage(context, m.text) } },
-                onQuote = { closeMenu { vm.quote(m.from, m.text) } },
+                onQuote = if (taskOnly) null else ({ closeMenu { vm.quote(m.from, m.text) } }),
                 onSelect = {
                     closeMenu {
                         selecting = m.key
@@ -760,7 +770,7 @@ private fun LazyListScope.exchange(
     tokens: Long? = null,
     cost: DeepSeekCost? = null,
     /** 终态后的两个新运行入口:true 从摘要断点继续,false 按原目标重新开始。 */
-    recover: (Boolean) -> Unit = {},
+    recover: ((Boolean) -> Unit)? = null,
     openReport: (String) -> Unit = {}, openPlayback: (String) -> Unit = {},
 ) {
     if (ex.goal.isNotEmpty()) item("u$index") {
@@ -1171,7 +1181,7 @@ private fun StatusCard(
     openRun: (String) -> Unit,
     /** 回答的长按菜单认这一条用的(见 [MessageArea])。 */
     key: String,
-    recover: (Boolean) -> Unit = {},
+    recover: ((Boolean) -> Unit)? = null,
     goal: String, receipt: String, openReport: (String) -> Unit, openPlayback: (String) -> Unit,
 ) {
     when (status) {
@@ -1244,7 +1254,7 @@ private fun StatusCard(
                 Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
             }
             Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
-            RecoveryActions(runId, recover)
+            if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }
         // 停止后补上的交代当作这一轮的回答,排在「已停止」下面;还在写时一行小字
@@ -1260,7 +1270,7 @@ private fun StatusCard(
                     }
                 }
             }
-            RecoveryActions(runId, recover)
+            if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }
     }

@@ -371,7 +371,7 @@ fun ChatDrawer(
     /** 搜索结果的归档筛选:全部 / 只看未归档 / 只看已归档。 */
     searchFilter: SearchArchiveFilter = SearchArchiveFilter.All,
     onSearchFilterChange: (SearchArchiveFilter) -> Unit = {},
-    onNew: () -> Unit,
+    onNew: (() -> Unit)?,
     onScreens: () -> Unit = {},
     onSettings: () -> Unit,
     onOpen: (DrawerConversation) -> Unit,
@@ -442,7 +442,7 @@ fun ChatDrawer(
             if (selecting) HeaderAction(stringResource(R.string.cancel), "drawer-select-cancel", c.ink2, onExitSelect)
         }
         // 搜索框和新对话并成一行:搜索框占满,右边一个中性圆加号(没在搜时才有);没有可搜的对话时也留那个加号
-        val showNew = !searchActive && !selecting && !archivedView
+        val newConversation = onNew?.takeIf { !searchActive && !selecting && !archivedView }
         if (canSearch && !selecting && !archivedView) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -450,11 +450,11 @@ fun ChatDrawer(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 DrawerSearchField(query, onQueryChange, Modifier.weight(1f))
-                if (showNew) NewConversationButton(canSwitch, onNew)
+                if (newConversation != null) NewConversationButton(canSwitch, newConversation)
             }
-        } else if (showNew) {
+        } else if (newConversation != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                NewConversationButton(canSwitch, onNew)
+                NewConversationButton(canSwitch, newConversation)
             }
         }
         // 搜索时搜索框下面按归档状态筛;归档视图里没有搜索,自然也没有这一行
@@ -1047,6 +1047,7 @@ fun ChatWithDrawer(
     resetKey: Int = 0,
     // Super-Line: Optional managed patient pages are shared by both chat routes.
     onPatientPage: ((PatientPage) -> Unit)? = null,
+    managedTasks: Set<String>? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1241,7 +1242,9 @@ fun ChatWithDrawer(
                     // 草稿元数据也在后台合并;输入草稿时只合并快照,不为每个字重新遍历会话目录。
                     value = withContext(Dispatchers.IO) { vm.withDrafts(history) }
                 }
-                val all = remember(open, cached) { if (open) cached else emptyList() }
+                val all = remember(open, cached, managedTasks) {
+                    if (open) cached.filter { managedTasks == null || it.id in managedTasks } else emptyList()
+                }
                 val readTitle by rememberUpdatedState(conversationTitle)
                 val stored by produceState<String?>(null, open, revision, ui.conversationId) {
                     val id = ui.conversationId
@@ -1249,8 +1252,9 @@ fun ChatWithDrawer(
                 }
                 val last = ui.exchanges.lastOrNull()
                 val running = vm.busy()
+                val currentId = ui.conversationId?.takeIf { managedTasks == null || it in managedTasks }
                 val current = CurrentConversation(
-                    ui.conversationId, running,
+                    currentId, running && (managedTasks == null || currentId != null),
                     stored ?: ChatCopy.title(ui.exchanges),
                     if (running) ChatCopy.subtitle(last, last?.let(vm::livePlace))?.first.orEmpty() else "",
                 )
@@ -1297,8 +1301,10 @@ fun ChatWithDrawer(
                     )
                 }
                 // 删掉的对话当场不列,不等后台删完
-                val sections = remember(all, current, others, canSwitch, deleted) {
-                    drawerSections(all.filter { it.id !in deleted }, current, others.filter { it !in deleted }, vm::runningGoal, canSwitch, System.currentTimeMillis())
+                val sections = remember(all, current, others, canSwitch, deleted, managedTasks) {
+                    drawerSections(all.filter { it.id !in deleted }, current,
+                        others.filter { it !in deleted && (managedTasks == null || it in managedTasks) },
+                        vm::runningGoal, canSwitch, System.currentTimeMillis())
                 }
                 // 归档视图里的行:按归档时间倒序,最近收起来的在前;副标题写清归档了多久
                 val archivedRows = remember(all, current, canSwitch, deleted, runningIds) {
@@ -1338,7 +1344,7 @@ fun ChatWithDrawer(
                     canSearch = searchable,
                     searchFilter = searchFilter,
                     onSearchFilterChange = { searchFilter = it },
-                    onNew = { close { vm.newConversation(); onRegularChat() } },
+                    onNew = if (managedTasks == null) ({ close { vm.newConversation(); onRegularChat() } }) else null,
                     onSettings = { leave(onSettings) },
                     // Super-Line: Open the patient page while retaining the chat composition.
                     onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
@@ -1348,7 +1354,7 @@ fun ChatWithDrawer(
                     onActions = { item, bounds -> if (item.id != null) acting = item to bounds },
                     onOpen = { item ->
                         close {
-                            onRegularChat()
+                            if (managedTasks == null) onRegularChat()
                             val id = item.id
                             when {
                                 id == null -> Unit
@@ -1356,6 +1362,9 @@ fun ChatWithDrawer(
                                 id == ui.conversationId -> Unit
                                 item.running -> vm.switchTo(id)
                                 else -> vm.openConversation(id)
+                            }
+                            if (managedTasks != null && id != null && id in managedTasks && vm.ui.value.conversationId == id) {
+                                onRegularChat()
                             }
                         }
                     },

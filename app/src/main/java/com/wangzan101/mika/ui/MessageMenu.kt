@@ -128,7 +128,7 @@ internal fun MessageMenu(
     target: MessageTarget,
     progress: () -> Float,
     onCopy: () -> Unit,
-    onQuote: () -> Unit,
+    onQuote: (() -> Unit)?,
     onSelect: () -> Unit,
     onDismiss: () -> Unit,
     onEdit: (() -> Unit)? = null,
@@ -140,7 +140,7 @@ internal fun MessageMenu(
         target.bounds, progress, pane = stringResource(R.string.chat_message_actions), tag = "message-menu",
         entries = buildList {
             add(MenuEntry(stringResource(R.string.chat_copy), MikaIcons.Copy, "message-menu-copy", onClick = onCopy))
-            add(MenuEntry(stringResource(R.string.chat_quote), MikaIcons.Quote, "message-menu-quote", onClick = onQuote))
+            onQuote?.let { add(MenuEntry(stringResource(R.string.chat_quote), MikaIcons.Quote, "message-menu-quote", onClick = it)) }
             add(MenuEntry(stringResource(R.string.chat_select_text), MikaIcons.SelectText, "message-menu-select", onClick = onSelect))
             onBranch?.let { add(MenuEntry(stringResource(R.string.chat_branch), MikaIcons.Route, "message-menu-branch", onClick = it)) }
             onBranchRetry?.let { add(MenuEntry(stringResource(R.string.chat_branch_retry), MikaIcons.Route, "message-menu-branch-retry", onClick = it)) }

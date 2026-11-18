@@ -127,6 +127,19 @@ class ChatViewModelTest {
         runCurrent()
     }
 
+    @Test fun managedTaskDetailOnlySendsAnswersToAnExistingTask() = runTest {
+        val vm = vm()
+        assertFalse(vm.send("新任务", ok, answerOnly = true))
+        assertTrue(calls.isEmpty())
+        assertTrue(vm.send("已有任务", ok))
+        runCurrent()
+        assertFalse(vm.send("另一个任务", ok, answerOnly = true))
+        emit(TaskState.WaitingInput("上午还是下午？", null))
+        assertTrue(vm.send("上午", ok, answerOnly = true))
+        assertEquals(listOf("start:已有任务"), calls.filter { it.startsWith("start:") })
+        assertTrue(calls.any { it.startsWith("answer") && it.endsWith(":上午") })
+    }
+
     /** 运行事件里又多了一件实际做过的事。 */
     private fun TestScope.did(step: Int, kind: String, tool: String, target: String?, effect: String = "completed", title: String? = null, failed: Boolean = false) {
         acts.value = acts.value + RunEvent.Activity(0, step, kind, tool, target, effect, title = title, failed = failed)

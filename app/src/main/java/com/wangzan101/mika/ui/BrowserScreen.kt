@@ -81,7 +81,7 @@ import com.wangzan101.mika.ui.theme.MikaType
  * 网页视图放在进程里([UserBrowser]),转屏时接着用;离开这一页(不是转屏、也没有别处的浏览器页)时关掉。
  */
 @Composable
-fun BrowserScreen(browser: UserBrowser, onBack: () -> Unit) {
+fun BrowserScreen(browser: UserBrowser, onBack: () -> Unit, allowAgentChat: Boolean = true) {
     val context = LocalContext.current
     var filePickerId by rememberSaveable { mutableStateOf<String?>(null) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -225,19 +225,19 @@ fun BrowserScreen(browser: UserBrowser, onBack: () -> Unit) {
                     // 网页视图由 UserBrowser 放进这个容器(换了标签也放进同一个);手指按下告诉借着页面的任务,选中文字时菜单里有「问 Mika」
                     AndroidView(
                         factory = { ctx ->
-                            PageFrame(ctx, onTouch = chat::touched, onAsk = { done ->
+                            PageFrame(ctx, onTouch = chat::touched, onAsk = if (allowAgentChat) ({ done ->
                                 browser.readSelection { text ->
                                     done()
                                     text?.let(chat::askAbout)
                                 }
-                            }).also { browser.setContainer(place, it) }
+                            }) else null).also { browser.setContainer(place, it) }
                         },
                         modifier = Modifier.fillMaxSize().testTag("browser-page"),
                         onRelease = { browser.setContainer(place, null) },
                     )
-                    PageAskOverlay(chat, site = host?.let { face(it).name } ?: p.url, pageTitle = p.title)
+                    if (allowAgentChat) PageAskOverlay(chat, site = host?.let { face(it).name } ?: p.url, pageTitle = p.title)
                 }
-                if (mode == PageAskMode.Bar && p.loginFor == null) PageAskBar(chat, Modifier.imePadding())
+                if (allowAgentChat && mode == PageAskMode.Bar && p.loginFor == null) PageAskBar(chat, Modifier.imePadding())
                 BrowserToolbar(
                     p, onBackPage = browser::back, onForward = browser::forward, onHome = browser::closeActiveTab,
                     onShare = { share(context, p.url, p.title)?.let(toast) },

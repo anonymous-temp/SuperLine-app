@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavStackTest {
+    @Test fun managedNavigationOpensOnlyOwnedTasksAndReturnsToXiaoyin() {
+        val owned = setOf("owned-task")
+        val nav = NavStack(root = Route.Personal)
+        assertEquals(Route.Personal, nav.current)
+        for (id in listOf(null, "personal-main", "old-general-chat", "unrecognized-task")) {
+            assertEquals(Route.Personal, managedChatRoute(id, owned))
+        }
+        nav.show(managedChatRoute("owned-task", owned))
+        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
+        assertTrue(nav.back())
+        assertEquals(Route.Personal, nav.current)
+        nav.push(Route.Settings)
+        nav.reset()
+        assertEquals(listOf(Route.Personal), nav.stack)
+    }
+
     @Test fun backReturnsToWhereYouCameFrom() {
         val nav = NavStack()
         assertEquals(Route.Chat, nav.current)

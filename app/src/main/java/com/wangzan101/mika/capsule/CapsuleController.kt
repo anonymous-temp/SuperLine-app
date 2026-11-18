@@ -3,6 +3,7 @@ package com.wangzan101.mika.capsule
 import android.animation.ValueAnimator
 import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.util.Log
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import android.graphics.Rect
 import com.wangzan101.mika.record.RunStore
 import com.wangzan101.mika.R
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.cap.web.KeptPage
 import com.wangzan101.mika.core.cap.web.KeptPageClose
 import com.wangzan101.mika.i18n.tr
@@ -601,8 +603,24 @@ class CapsuleController(
         val mode = inputUi.followUpMode
         inputUi = CardInputUi()
         cardWindow?.setFocusable(false)
-        if (shot != null) deliver(c, kind, shot, text, mode) else submit(c, kind, text, CapsuleCards.conversationOf(c), mode)
+        if (!openPersonalDraft(kind, text)) {
+            if (shot != null) deliver(c, kind, shot, text, mode) else submit(c, kind, text, CapsuleCards.conversationOf(c), mode)
+        }
         refresh()
+    }
+
+    private fun openPersonalDraft(kind: CardInputKind, text: String): Boolean {
+        if (!ManagedInstallation.enabled || kind !in setOf(CardInputKind.Start, CardInputKind.Continue)) return false
+        val intent = TaskService.openAppIntent(context, "personal-main")
+        if (text.isNotBlank()) {
+            intent.action = Intent.ACTION_SEND
+            intent.type = "text/plain"
+            intent.putExtra(Intent.EXTRA_TEXT, text)
+        } else {
+            android.widget.Toast.makeText(context, R.string.share_draft_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        runCatching { context.startActivity(intent) }
+        return true
     }
 
     /** 按输入框此刻交给谁([kind])发出 [text];开始说时进 [conversationId](为 null 时新开一个)。 */
@@ -1213,6 +1231,7 @@ class CapsuleController(
             refresh()
             return
         }
+        if (openPersonalDraft(kind, text)) return
         submit(target, kind, text, CapsuleCards.conversationOf(target), inputUi.followUpMode)
         showNote(CapsuleVoice.sent(kind, text), CapsuleKind.Done, opensMika = false, NOTE_SENT_MS)
         refresh()

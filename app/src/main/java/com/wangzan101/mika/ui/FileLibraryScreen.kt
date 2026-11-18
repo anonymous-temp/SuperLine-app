@@ -147,6 +147,8 @@ internal fun FileLibraryScreen(
         { context, viewModel, target, sources, progress -> LibraryFileActions.addAllToDraft(context, viewModel, target, sources, progress) },
     shareBatch: suspend (Context, List<LibraryFileHandle>, (Int, Int) -> Unit) -> LibraryShareOutcome =
         { context, sources, progress -> LibraryFileActions.shareAll(context, sources, progress) },
+    allowAddToChat: Boolean = true,
+    sourceConversations: Set<String>? = null,
 ) {
     val context = LocalContext.current
     val store = remember(conversationStore) { conversationStore ?: ConversationStore.shared(context) }
@@ -522,14 +524,17 @@ internal fun FileLibraryScreen(
                     done = progress.first,
                     total = progress.second,
                     onShare = { shareSelected() },
-                    onAdd = { chooseTarget() },
+                    onAdd = if (allowAddToChat) ({ chooseTarget() }) else null,
                 )
             }
         }
     }
     actionsFor?.let { item ->
         // 来源会话打不开(任务进行中且没开并行、又不是当前会话)时不给这一项
-        val canOpenInChat = item.source?.let { it.conversationId == vm.ui.value.conversationId || vm.canSwitch() } == true
+        val canOpenInChat = item.source?.let {
+            (sourceConversations == null || it.conversationId in sourceConversations) &&
+                (it.conversationId == vm.ui.value.conversationId || vm.canSwitch())
+        } == true
         val openInChatAction = SheetAction(
             stringResource(R.string.file_library_open_in_chat), icon = MikaIcons.Message,
         ) { openInChat(item) }
@@ -538,7 +543,7 @@ internal fun FileLibraryScreen(
             if (canOpenInChat) add(openInChatAction)
         } else buildList {
             add(SheetAction(stringResource(R.string.file_library_preview), icon = MikaIcons.Eye) { preview(item) })
-            add(SheetAction(stringResource(R.string.file_library_add), icon = MikaIcons.ListPlus) { addOne(item) })
+            if (allowAddToChat) add(SheetAction(stringResource(R.string.file_library_add), icon = MikaIcons.ListPlus) { addOne(item) })
             add(SheetAction(stringResource(R.string.file_library_share), icon = MikaIcons.Share) { shareOne(item) })
             if (canOpenInChat) add(openInChatAction)
         }
@@ -967,7 +972,7 @@ private fun LibraryBatchBar(
     done: Int,
     total: Int,
     onShare: () -> Unit,
-    onAdd: () -> Unit,
+    onAdd: (() -> Unit)?,
 ) {
     val c = MikaTheme.colors
     val enabled = count > 0 && !working
@@ -993,7 +998,7 @@ private fun LibraryBatchBar(
                     color = if (enabled) c.ink else c.ink3,
                 )
             }
-            Row(
+            if (onAdd != null) Row(
                 Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (enabled) c.accent else c.accent.copy(alpha = 0.35f))
                     .clickable(enabled = enabled, role = Role.Button, onClick = onAdd)

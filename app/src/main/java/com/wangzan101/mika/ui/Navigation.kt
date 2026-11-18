@@ -11,12 +11,15 @@ import androidx.compose.runtime.setValue
 /** App 里的页面。对话是根页面,其余都从它(或从设置)进去,返回时回到进来的那一页。 */
 enum class Route { Chat, Personal, Settings, Memory, Plans, Browser, Files, Run, Source, PhoneSetup, Models, Usage, SpeechModel, Welcome, ModelSetup, About, License, Screens, Teach, Calls, Report, Playback }
 
+internal fun managedChatRoute(conversationId: String?, taskIds: Set<String>): Route =
+    if (conversationId != null && conversationId in taskIds) Route.Chat else Route.Personal
+
 /**
  * 页面栈:最底下永远是对话页。[push] 进一页,[back] 回上一页(已在对话页时返回 false,交给系统退出)。
  * 返回键和页面上的返回按钮走同一个 [back],所以两者总是一致。
  */
 @Stable
-class NavStack(initial: List<Route> = listOf(Route.Chat), fromDrawer: Boolean = false) {
+class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, private val root: Route = Route.Chat) {
     var stack: List<Route> by mutableStateOf(normalize(initial))
         private set
 
@@ -36,7 +39,7 @@ class NavStack(initial: List<Route> = listOf(Route.Chat), fromDrawer: Boolean = 
 
     /** 进一页;已经在这一页时不重复压栈。 */
     fun push(route: Route) {
-        if (route == Route.Chat) return reset()
+        if (route == root) return reset()
         if (current != route) stack = stack + route
     }
 
@@ -70,25 +73,30 @@ class NavStack(initial: List<Route> = listOf(Route.Chat), fromDrawer: Boolean = 
     fun reset() {
         fromDrawer = false
         reopenDrawer = false
-        stack = listOf(Route.Chat)
+        stack = listOf(root)
         resetSerial++
     }
 
+    private fun normalize(list: List<Route>): List<Route> = listOf(root) + list.filter { it != root }
+
     companion object {
         private const val DRAWER_MARK = "fromDrawer"
-
-        private fun normalize(list: List<Route>): List<Route> =
-            listOf(Route.Chat) + list.filter { it != Route.Chat }
+        private const val PERSONAL_ROOT = "personalRoot"
 
         val Saver: Saver<NavStack, ArrayList<String>> = Saver(
-            save = { ArrayList(it.stack.map(Route::name) + listOfNotNull(DRAWER_MARK.takeIf { _ -> it.fromDrawer })) },
+            save = { nav ->
+                ArrayList(nav.stack.map(Route::name) + listOfNotNull(
+                    DRAWER_MARK.takeIf { nav.fromDrawer }, PERSONAL_ROOT.takeIf { nav.root == Route.Personal },
+                ))
+            },
             restore = { names ->
-                NavStack(names.mapNotNull { n -> Route.entries.firstOrNull { it.name == n } }, fromDrawer = DRAWER_MARK in names)
+                NavStack(names.mapNotNull { n -> Route.entries.firstOrNull { it.name == n } },
+                    fromDrawer = DRAWER_MARK in names, root = if (PERSONAL_ROOT in names) Route.Personal else Route.Chat)
             },
         )
     }
 }
 
 @Composable
-fun rememberNavStack(first: Route = Route.Chat): NavStack =
-    rememberSaveable(saver = NavStack.Saver) { NavStack(listOf(first)) }
+fun rememberNavStack(first: Route = Route.Chat, root: Route = Route.Chat): NavStack =
+    rememberSaveable(saver = NavStack.Saver) { NavStack(listOf(first), root = root) }

@@ -120,6 +120,8 @@ fun PersonalAgentScreen(
     onPickSpeech: () -> Unit,
     // Super-Line: Managed installations open the server memory page from the profile.
     onPatientMemory: (() -> Unit)? = null,
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -130,6 +132,12 @@ fun PersonalAgentScreen(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     var draft by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            draft = listOf(draft, sharedText).filter(String::isNotBlank).joinToString("\n")
+            onSharedTextConsumed()
+        }
+    }
     var voiceHolding by remember { mutableStateOf(false) }
     var profile by rememberSaveable { mutableStateOf(false) }
     var selectedTask by rememberSaveable { mutableStateOf<String?>(null) }
