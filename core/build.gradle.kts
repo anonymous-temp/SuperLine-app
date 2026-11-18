@@ -165,16 +165,3 @@ tasks.register("testDebugUnitTest") {
     description = "Run the core JVM tests through the lab runner."
     dependsOn(tasks.test)
 }
-
-// Temporary diagnostic for the lab runner's short output.
-tasks.test {
-    ignoreFailures = true
-    doLast {
-        val messages = reports.junitXml.outputLocation.get().asFile.listFiles().orEmpty()
-            .filter { it.extension == "xml" }.flatMap { file ->
-                Regex("""<testcase name="([^"]+)" classname="([^"]+)"[^>]*>\s*<failure message="([^"]*)"""")
-                    .findAll(file.readText()).map { "${it.groupValues[2]}.${it.groupValues[1]}: ${it.groupValues[3]}" }.toList()
-            }
-        if (messages.isNotEmpty()) throw GradleException(messages.joinToString("\n"))
-    }
-}
