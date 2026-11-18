@@ -212,7 +212,7 @@ class ConfirmCoordinatorTest {
                 server.enqueue(rpc(2, """{"tools":[
                 {"name":"status_read","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},
                 {"name":"today","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true,"x-superline-confirm":false}},
-                {"name":"trial_match_start","inputSchema":{"type":"object"},"annotations":{"x-superline-confirm":true}}
+                {"name":"trial_match_start","inputSchema":{"type":"object","properties":{"trial_id":{"type":"string"}}},"annotations":{"x-superline-confirm":true}}
                 ]}"""))
             }
             val api = ConfirmApi(com.superline.app.net.SuperlineClient(server.url("/").toString(), { "fake-device" }))

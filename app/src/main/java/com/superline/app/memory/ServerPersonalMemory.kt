@@ -51,7 +51,8 @@ internal class ServerPersonalMemory(
         }) ?: return unavailable
         return when (data.wireString("status")) {
             "remembered" -> data.wireString("line_id")?.takeIf { it.startsWith("mem:") }
-                ?.let { "已记住（${bounded(it, 120)}）。" } ?: unavailable
+                // The line ID is internal; a "pending" ID read as a failure made the model save twice.
+                ?.let { "已记住，稍后会出现在“我的记忆”里。" } ?: unavailable
             "not_remembered" -> "这条病程记录需写入账本。请按流程记入账本。"
             else -> unavailable
         }
