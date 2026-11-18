@@ -104,14 +104,20 @@ class SuperlineClient(
     }
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
-        val response = post("/app/v1/turns", buildJsonObject {
+        val body = buildJsonObject {
             put("request_id", turn.requestId)
             put("turn", Json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(
                 com.superline.core.personal.PersonalTurnPart.serializer(),
             ), turn.parts))
-        })
-        return response["memory_unavailable"] != JsonPrimitive(true) &&
-            (response["accepted"] as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull != null } == true
+        }
+        return apiHttp.newCall(jsonPost("/app/v1/turns", body)).read { response ->
+            if (response.code != 202) true
+            else {
+                val text = responseText(response)
+                val status = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                status?.get("memory_unavailable") != JsonPrimitive(true)
+            }
+        }
     }
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
@@ -156,10 +162,11 @@ class SuperlineClient(
     internal suspend fun get(path: String, query: Pair<String, String>? = null): JsonObject =
         apiHttp.newCall(request(path, query).build()).read(::jsonBody)
 
-    internal suspend fun post(path: String, body: JsonObject): JsonObject {
-        val request = request(path).post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        return apiHttp.newCall(request).read(::jsonBody)
-    }
+    internal suspend fun post(path: String, body: JsonObject): JsonObject =
+        apiHttp.newCall(jsonPost(path, body)).read(::jsonBody)
+
+    private fun jsonPost(path: String, body: JsonObject): Request =
+        request(path).post(body.toString().toRequestBody("application/json".toMediaType())).build()
 
     private fun request(path: String, query: Pair<String, String>? = null): Request.Builder {
         val url = origin.resolve(path) ?: error("Invalid API route")
@@ -169,10 +176,13 @@ class SuperlineClient(
             .header("Accept", "application/json")
     }
 
-    private fun jsonBody(response: Response): JsonObject {
-        val source = response.body?.source() ?: throw IOException("Empty API response")
+    private fun jsonBody(response: Response): JsonObject =
+        Json.parseToJsonElement(responseText(response)).jsonObject
+
+    private fun responseText(response: Response): String {
+        val source = response.body?.source() ?: return ""
         if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
-        return Json.parseToJsonElement(source.readUtf8()).jsonObject
+        return source.readUtf8()
     }
 
     private suspend fun <T> Call.read(consume: (Response) -> T): T = suspendCancellableCoroutine { result ->

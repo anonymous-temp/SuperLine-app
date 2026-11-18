@@ -32,8 +32,17 @@ class R2ProbeTransportTest {
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
             val turn = PersonalOutboxTurn("subject", "turn-r2-receipt", listOf(
                 PersonalTurnPart("user", "早上好。", "2026-11-18T08:00:00+08:00")))
-            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
-            assertTrue("Ordinary 2xx without an accepted field must dequeue", client.submitTurn(turn))
+            for ((status, body) in listOf(
+                200 to "{}", 200 to "", 204 to "", 202 to "", 202 to "{}",
+                202 to """{"accepted":false}""", 202 to """{"memory_unavailable":"true"}""",
+                200 to """{"memory_unavailable":true}""",
+            )) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+                assertTrue("HTTP $status without a 202 memory-unavailable flag must dequeue", client.submitTurn(turn))
+            }
+            server.enqueue(MockResponse().setResponseCode(202).setBody("""{"memory_unavailable":true}"""))
+            assertFalse(client.submitTurn(turn))
+            assertEquals(9, server.requestCount)
         }
     }
 
