@@ -245,7 +245,8 @@ class ConfirmCoordinatorTest {
                 assertEquals(8, server.requestCount)
                 server.enqueue(MockResponse().setBody(summaryBody))
                 server.enqueue(MockResponse().setBody("""{"confirm_token":"$token"}"""))
-                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"data":{"receipt":"$token"}}}"""))
+                // Same session as the status_read call, so the next JSON-RPC ID is 4.
+                server.enqueue(rpc(4, """{"structuredContent":{"ok":true,"data":{"receipt":"$token"}}}"""))
                 assertTrue(coordinator.decide(owner, card.challenge, ConfirmChoice.Approve))
                 val result = submission.await()
                 assertFalse(result.isError)
