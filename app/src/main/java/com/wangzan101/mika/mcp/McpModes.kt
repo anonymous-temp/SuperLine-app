@@ -11,11 +11,11 @@ import com.wangzan101.mika.settings.RelaySettings
  */
 object McpModes {
     /** 电脑经 adb 打开 USB 方式(`am start-foreground-service -a`)。 */
-    const val ACTION_USB_ON = "com.wangzan101.mika.mcp.USB_ON"
+    const val ACTION_USB_ON = "com.superline.app.mcp.USB_ON"
     /** 电脑经 adb 关掉 USB 方式。 */
-    const val ACTION_USB_OFF = "com.wangzan101.mika.mcp.USB_OFF"
+    const val ACTION_USB_OFF = "com.superline.app.mcp.USB_OFF"
     /** 通知上的「关闭」:本地监听和远程通道都关。 */
-    const val ACTION_TURN_OFF = "com.wangzan101.mika.mcp.TURN_OFF"
+    const val ACTION_TURN_OFF = "com.superline.app.mcp.TURN_OFF"
 
     enum class Listen { Off, LoopbackOnly, PrivateNetworks }
 

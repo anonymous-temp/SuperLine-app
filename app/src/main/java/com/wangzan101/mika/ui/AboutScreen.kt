@@ -1,5 +1,7 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.Product
+
 import androidx.compose.ui.res.stringResource
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -117,40 +119,43 @@ fun AboutScreen(
     PageScaffold(AboutCopy.TITLE, onBack) {
         Hero(versionName, build, beta)
 
-        GroupCard {
-            val v = AboutCopy.checkValue(update)
-            ListRow(
-                MikaIcons.Refresh, AboutCopy.CHECK, if (update.hasUpdate) AboutCopy.CHECK_SUB_NEW else AboutCopy.CHECK_SUB, first = true,
-                onClick = {
-                    if (update.hasUpdate) sheet = AboutSheet.Update
-                    else if (update.status != CheckStatus.Checking) {
-                        waitingRound = update.manualRounds
-                        onCheck()
-                    }
-                },
-            ) {
-                TrailingValue(v)
-                RowChevron()
+        // Super-Line: Hide upstream release and support links in this product.
+        if (Product.UPSTREAM_UPDATES) {
+            GroupCard {
+                val v = AboutCopy.checkValue(update)
+                ListRow(
+                    MikaIcons.Refresh, AboutCopy.CHECK, if (update.hasUpdate) AboutCopy.CHECK_SUB_NEW else AboutCopy.CHECK_SUB, first = true,
+                    onClick = {
+                        if (update.hasUpdate) sheet = AboutSheet.Update
+                        else if (update.status != CheckStatus.Checking) {
+                            waitingRound = update.manualRounds
+                            onCheck()
+                        }
+                    },
+                ) {
+                    TrailingValue(v)
+                    RowChevron()
+                }
+                ListRow(
+                    MikaIcons.Refresh,
+                    stringResource(R.string.about_auto_update),
+                    stringResource(R.string.about_auto_update_detail),
+                ) {
+                    MikaSwitch(autoUpdate, onAutoUpdate, Modifier.testTag("auto-update-switch"))
+                }
+                ListRow(MikaIcons.Lines, AboutCopy.CHANGELOG, AboutCopy.CHANGELOG_SUB, onClick = { sheet = AboutSheet.Changelog }) { RowChevron() }
             }
-            ListRow(
-                MikaIcons.Refresh,
-                stringResource(R.string.about_auto_update),
-                stringResource(R.string.about_auto_update_detail),
-            ) {
-                MikaSwitch(autoUpdate, onAutoUpdate, Modifier.testTag("auto-update-switch"))
+            GroupCard {
+                ListRow(MikaIcons.Chats, AboutCopy.GROUP, AboutCopy.GROUP_SUB, first = true, onClick = { sheet = AboutSheet.Group }) { RowChevron() }
+                ListRow(MikaIcons.XMark, AboutCopy.FOLLOW, AboutCopy.FOLLOW_SUB, onClick = { onOpenUrl(MikaLinks.X) }) { ExternalMark() }
+                ListRow(MikaIcons.Bug, AboutCopy.FEEDBACK, AboutCopy.FEEDBACK_SUB, onClick = { sheet = AboutSheet.Feedback }) { RowChevron() }
             }
-            ListRow(MikaIcons.Lines, AboutCopy.CHANGELOG, AboutCopy.CHANGELOG_SUB, onClick = { sheet = AboutSheet.Changelog }) { RowChevron() }
-        }
-        GroupCard {
-            ListRow(MikaIcons.Chats, AboutCopy.GROUP, AboutCopy.GROUP_SUB, first = true, onClick = { sheet = AboutSheet.Group }) { RowChevron() }
-            ListRow(MikaIcons.XMark, AboutCopy.FOLLOW, AboutCopy.FOLLOW_SUB, onClick = { onOpenUrl(MikaLinks.X) }) { ExternalMark() }
-            ListRow(MikaIcons.Bug, AboutCopy.FEEDBACK, AboutCopy.FEEDBACK_SUB, onClick = { sheet = AboutSheet.Feedback }) { RowChevron() }
-        }
-        GroupCard {
-            ListRow(MikaIcons.Code, AboutCopy.REPO, AboutCopy.REPO_SUB, first = true, onClick = { onOpenUrl(MikaLinks.REPO) }) { ExternalMark() }
-            ListRow(MikaIcons.Book, AboutCopy.GUIDE, AboutCopy.GUIDE_SUB, onClick = { onOpenUrl(MikaLinks.README) }) { ExternalMark() }
-        }
+            GroupCard {
+                ListRow(MikaIcons.Code, AboutCopy.REPO, AboutCopy.REPO_SUB, first = true, onClick = { onOpenUrl(MikaLinks.REPO) }) { ExternalMark() }
+                ListRow(MikaIcons.Book, AboutCopy.GUIDE, AboutCopy.GUIDE_SUB, onClick = { onOpenUrl(MikaLinks.README) }) { ExternalMark() }
+            }
 
+        }
         Row(
             Modifier.fillMaxWidth().padding(top = 2.dp).background(c.okSoft, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -171,7 +176,7 @@ fun AboutScreen(
                     .testTag("about-license"),
                 style = MikaType.Hint, color = c.ink3, textAlign = TextAlign.Center,
             )
-            Text(AboutCopy.AUTHOR, Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
+            Text("基于 Mika 开源项目", Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
         }
     }
 
@@ -200,10 +205,10 @@ private fun Hero(versionName: String, build: String, beta: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
-            painterResource(R.drawable.mika_launcher_art), contentDescription = null,
+            painterResource(R.drawable.superline_launcher), contentDescription = null,
             Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)),
         )
-        Text("Mika", Modifier.padding(top = 12.dp), style = MikaType.Title, fontWeight = FontWeight.Bold, color = c.ink)
+        Text(Product.NAME, Modifier.padding(top = 12.dp), style = MikaType.Title, fontWeight = FontWeight.Bold, color = c.ink)
         Text(AboutCopy.TAGLINE, Modifier.padding(top = 4.dp), style = MikaType.Caption, color = c.ink2, textAlign = TextAlign.Center)
         Row(Modifier.padding(top = 10.dp).testTag("about-version"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(AboutCopy.version(versionName), style = MikaType.Hint, color = c.ink3)

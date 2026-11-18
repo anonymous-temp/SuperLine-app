@@ -1,5 +1,7 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.Product
+
 import com.wangzan101.mika.i18n.AppLanguage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -232,10 +234,13 @@ class MainActivity : ComponentActivity() {
         monitor.start()
         // 每次打开都悄悄查一次新版本(两分钟内连着打开的只查一次),失败不吭声
         val app = application as MikaApp
-        val check = app.updates.autoCheckInBackground()
-        updateWatch = lifecycleScope.launch {
-            check.join()
-            app.automaticUpdates.watch(app.updates.state)
+        // Super-Line: Upstream APKs have a different install identity.
+        if (Product.UPSTREAM_UPDATES) {
+            val check = app.updates.autoCheckInBackground()
+            updateWatch = lifecycleScope.launch {
+                check.join()
+                app.automaticUpdates.watch(app.updates.state)
+            }
         }
         // 电脑连接开着、服务却不在(被系统停过、从后台没能起来):界面在前台时补起来
         (application as MikaApp).mcp.ensureRunning()
@@ -541,14 +546,14 @@ private fun MikaRoot(
                 onSettings = { nav.pushFromDrawer(Route.Settings) },
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
-                updateAvailable = AboutCopy.drawerDot(updateState),
+                updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
                 reopen = nav.reopenDrawer,
                 onReopened = nav::drawerReopened,
                 onRegularChat = nav::reset,
                 resetKey = nav.resetSerial,
             ) { openDrawer ->
                 Box(Modifier.fillMaxSize()) {
-                    val readyRelease = readyUpdate?.takeIf { autoUpdate && it.apkUrl == updateState.update?.apkUrl }
+                    val readyRelease = readyUpdate?.takeIf { Product.UPSTREAM_UPDATES && autoUpdate && it.apkUrl == updateState.update?.apkUrl }
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (nav.current == Route.Personal) PersonalAgentScreen(

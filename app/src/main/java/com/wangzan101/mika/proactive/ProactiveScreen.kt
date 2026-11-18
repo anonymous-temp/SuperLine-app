@@ -145,7 +145,7 @@ fun ProactiveScreen(onBack: () -> Unit) {
         // Mika 自己的各个安装包(正式版、.dev 等)不给选
         apps = withContext(Dispatchers.IO) {
             runCatching { launchableApps(app.packageManager, app.packageName) }.getOrDefault(emptyList())
-                .filterNot { NoticeFilter.isSelf(it.first) }
+                .filterNot { NoticeFilter.isSelf(it.first, app.packageName) }
         }
     }
     val labels = apps.toMap()

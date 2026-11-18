@@ -56,7 +56,7 @@ class WechatService : Service() {
     }
 
     companion object {
-        const val ACTION_TURN_OFF = "com.wangzan101.mika.wechat.TURN_OFF"
+        const val ACTION_TURN_OFF = "com.superline.app.wechat.TURN_OFF"
         private const val NOTIFICATION_ID = 30_002
     }
 }

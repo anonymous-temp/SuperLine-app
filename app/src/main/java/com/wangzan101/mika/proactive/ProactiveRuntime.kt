@@ -140,7 +140,7 @@ class ProactiveRuntime(
         consent = { _consent.value },
         budgetLimit = flags::proactiveDailyTokenBudget,
         language = ::triageLanguage,
-        eligible = { pkg -> BlockedApps.learnEligible(pkg, allowed.current(), _learnOptOut.value, access().blocked) },
+        eligible = { pkg -> BlockedApps.learnEligible(pkg, allowed.current(), _learnOptOut.value, access().blocked, app.packageName) },
         suspended = { !access().known },
         slot = requests,
         sensitive = { _learnSensitive.value },
@@ -562,7 +562,7 @@ class ProactiveRuntime(
     /** 包名这一关在读通知内容之前:不在白名单里(或是 Mika 自己、或被应用访问禁用)的连内容都不读。 */
     private fun gatedRecord(sbn: StatusBarNotification): NoticeRecord? {
         val pkg = sbn.packageName ?: return null
-        if (!BlockedApps.readable(pkg, allowed.current(), access())) return null
+        if (!BlockedApps.readable(pkg, allowed.current(), access(), app.packageName)) return null
         return NoticeMapper.read(sbn)?.copy(importance = service?.importanceOf(sbn.key))?.toRecord()
     }
 
@@ -570,7 +570,7 @@ class ProactiveRuntime(
         inbox.noteReceived()
         // 清洗之后按 App 的写法把会话、说话的人、那句话拆开(QQ、微信;见 [NoticeShapes]),后面都用拆好的
         val r = NoticeShapes.apply(NoticeFilter.sanitize(raw))
-        if (!BlockedApps.admits(r, allowed.current(), access())) return
+        if (!BlockedApps.admits(r, allowed.current(), access(), app.packageName)) return
         // 被 App 一遍遍重发的状态显示(导航播报之类)不收;刚认出来时,它前面收进来的那几条也去掉(见 [LiveUpdates])
         when (live.observe(r)) {
             LiveUpdates.Verdict.Normal -> {}

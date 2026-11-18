@@ -1,5 +1,7 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.Product
+
 import com.wangzan101.mika.R
 import com.wangzan101.mika.export.ExportConversationDialog
 import com.wangzan101.mika.i18n.tr
@@ -427,7 +429,7 @@ fun ChatDrawer(
         ) {
             MikaLogo(36.dp, corner = 10.dp)
             Column(Modifier.weight(1f)) {
-                Text("Mika", style = MikaType.Title, color = c.ink)
+                Text(Product.NAME, style = MikaType.Title, color = c.ink)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
                     Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)

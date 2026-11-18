@@ -1011,28 +1011,28 @@ class TaskService : Service() {
         /** 追问等回答的时限:交给 AgentLoop,通知和卡片上写的分钟数也从这里来。 */
         const val INPUT_TIMEOUT_MS = AgentLoop.DEFAULT_INPUT_TIMEOUT_MS
         const val INPUT_TIMEOUT_MINUTES = INPUT_TIMEOUT_MS / 60_000
-        const val ACTION_START = "com.wangzan101.mika.task.START"
-        const val ACTION_ENQUEUE_FOLLOWUP = "com.wangzan101.mika.task.ENQUEUE_FOLLOWUP"
-        const val ACTION_DRAIN_FOLLOWUPS = "com.wangzan101.mika.task.DRAIN_FOLLOWUPS"
-        const val ACTION_START_TRIGGER = "com.wangzan101.mika.task.START_TRIGGER"
-        const val ACTION_START_MCP = "com.wangzan101.mika.task.START_MCP"
-        const val ACTION_START_CHANNEL = "com.wangzan101.mika.task.START_CHANNEL"
-        const val ACTION_CANCEL_MCP = "com.wangzan101.mika.task.CANCEL_MCP"
-        const val ACTION_CANCEL = "com.wangzan101.mika.task.CANCEL"
-        const val ACTION_RESUME = "com.wangzan101.mika.task.RESUME"
-        const val ACTION_TAKE_OVER = "com.wangzan101.mika.task.TAKE_OVER"
-        const val ACTION_HAND_BACK = "com.wangzan101.mika.task.HAND_BACK"
-        const val ACTION_FINISHED_MYSELF = "com.wangzan101.mika.task.FINISHED_MYSELF"
-        const val ACTION_SKIP = "com.wangzan101.mika.task.SKIP"
+        const val ACTION_START = "com.superline.app.task.START"
+        const val ACTION_ENQUEUE_FOLLOWUP = "com.superline.app.task.ENQUEUE_FOLLOWUP"
+        const val ACTION_DRAIN_FOLLOWUPS = "com.superline.app.task.DRAIN_FOLLOWUPS"
+        const val ACTION_START_TRIGGER = "com.superline.app.task.START_TRIGGER"
+        const val ACTION_START_MCP = "com.superline.app.task.START_MCP"
+        const val ACTION_START_CHANNEL = "com.superline.app.task.START_CHANNEL"
+        const val ACTION_CANCEL_MCP = "com.superline.app.task.CANCEL_MCP"
+        const val ACTION_CANCEL = "com.superline.app.task.CANCEL"
+        const val ACTION_RESUME = "com.superline.app.task.RESUME"
+        const val ACTION_TAKE_OVER = "com.superline.app.task.TAKE_OVER"
+        const val ACTION_HAND_BACK = "com.superline.app.task.HAND_BACK"
+        const val ACTION_FINISHED_MYSELF = "com.superline.app.task.FINISHED_MYSELF"
+        const val ACTION_SKIP = "com.superline.app.task.SKIP"
         /** 网页接管界面按了系统返回键:先放着,回到等待接管。 */
-        const val ACTION_PUT_ASIDE = "com.wangzan101.mika.task.PUT_ASIDE"
+        const val ACTION_PUT_ASIDE = "com.superline.app.task.PUT_ASIDE"
         /** 接管通知按钮带的「第几次等待」,见 [Takeover.waitKey]。 */
-        const val EXTRA_WAIT_KEY = "com.wangzan101.mika.task.WAIT_KEY"
-        const val ACTION_ANSWER = "com.wangzan101.mika.task.ANSWER"
-        const val ACTION_APPROVE = "com.wangzan101.mika.task.APPROVE"
+        const val EXTRA_WAIT_KEY = "com.superline.app.task.WAIT_KEY"
+        const val ACTION_ANSWER = "com.superline.app.task.ANSWER"
+        const val ACTION_APPROVE = "com.superline.app.task.APPROVE"
         /** 关掉任务结束后留在后台的那一页(通知上的按钮)。 */
-        const val ACTION_CLOSE_KEPT_PAGE = "com.wangzan101.mika.task.CLOSE_KEPT_PAGE"
-        const val ACTION_DECLINE = "com.wangzan101.mika.task.DECLINE"
+        const val ACTION_CLOSE_KEPT_PAGE = "com.superline.app.task.CLOSE_KEPT_PAGE"
+        const val ACTION_DECLINE = "com.superline.app.task.DECLINE"
         /** 定时任务连着失败到这么多次(含这次)起,结果通知里写明连续失败。 */
         internal const val FAILURE_STREAK_NOTICE = 3
         private const val EXTRA_GOAL = "goal"
@@ -1050,7 +1050,7 @@ class TaskService : Service() {
         private const val EXTRA_CHANNEL_MESSAGE_ID = "channel_message_id"
         private const val EXTRA_ANSWER = "answer"
         /** 通知按钮所属任务的编号([TaskRun.key])。 */
-        const val EXTRA_RUN = "com.wangzan101.mika.task.RUN"
+        const val EXTRA_RUN = "com.superline.app.task.RUN"
         /** 等用户回答确认最多这么久,到时按不同意(不在手机旁时任务不会一直挂着,也绝不自动同意)。 */
         const val CONFIRM_TIMEOUT_MS = 15 * 60_000L
         private const val KEY_REPLY = "reply"

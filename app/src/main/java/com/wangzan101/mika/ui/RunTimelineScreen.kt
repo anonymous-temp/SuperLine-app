@@ -118,7 +118,7 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
                     item("header") {
                         HeaderGroup(u.header, u.steps.size) {
                             try {
-                                saveLog.launch("mika-usage-${vm.runId}.jsonl")
+                                saveLog.launch("superline-usage-${vm.runId}.jsonl")
                             } catch (_: ActivityNotFoundException) {
                                 Toast.makeText(context, R.string.timeline_export_failed, Toast.LENGTH_SHORT).show()
                             }

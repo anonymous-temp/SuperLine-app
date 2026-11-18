@@ -299,7 +299,7 @@ object TriggerRuntime {
         }
     }
 
-    private const val ACTION = "com.wangzan101.mika.task.TRIGGER_ALARM"
+    private const val ACTION = "com.superline.app.task.TRIGGER_ALARM"
     private const val PREFS = "triggers"
     private const val PROMPTED = "exact_alarm_prompted"
     private const val KEY_DEVICE_ZONE = "device_timezone"
@@ -315,7 +315,7 @@ object ExactAlarmGuide {
 
 class TriggerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != "com.wangzan101.mika.task.TRIGGER_ALARM") return
+        if (intent.action != "com.superline.app.task.TRIGGER_ALARM") return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try { TriggerRuntime.fire(context.applicationContext) }

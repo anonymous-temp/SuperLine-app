@@ -35,19 +35,21 @@ object NoticeFilter {
     val DROPPED_CATEGORIES = setOf("progress", "transport", "service", "call", "alarm", "navigation", "stopwatch")
 
     /** Mika 自己的包:正式版、.dev、.dev.test 等等都算。 */
-    fun isSelf(packageName: String): Boolean = packageName.startsWith(SELF_PREFIX)
+    // Super-Line: Compare the actual host package when the Android caller supplies it.
+    fun isSelf(packageName: String, hostPackage: String? = null): Boolean =
+        if (hostPackage != null) packageName == hostPackage else packageName.startsWith(SELF_PREFIX)
 
     /** 只看包名的那一关;[blocked] 是「应用访问」里禁用的包名。 */
-    fun decidePackage(packageName: String, whitelist: Set<String>, blocked: Set<String>): NoticeDecision = when {
+    fun decidePackage(packageName: String, whitelist: Set<String>, blocked: Set<String>, hostPackage: String? = null): NoticeDecision = when {
         packageName !in whitelist -> NoticeDecision.NotWhitelisted
-        isSelf(packageName) -> NoticeDecision.SelfPackage
+        isSelf(packageName, hostPackage) -> NoticeDecision.SelfPackage
         packageName in blocked -> NoticeDecision.AppBlocked
         else -> NoticeDecision.Keep
     }
 
     /** 整条的结论。[record] 应已经过 [sanitize],只有控制字符的标题也算空。 */
-    fun decide(record: NoticeRecord, whitelist: Set<String>, blocked: Set<String>): NoticeDecision {
-        val byPackage = decidePackage(record.packageName, whitelist, blocked)
+    fun decide(record: NoticeRecord, whitelist: Set<String>, blocked: Set<String>, hostPackage: String? = null): NoticeDecision {
+        val byPackage = decidePackage(record.packageName, whitelist, blocked, hostPackage)
         if (byPackage != NoticeDecision.Keep) return byPackage
         return when {
             LearnText.sensitive(listOf(record.title, record.text, record.messages.joinToString(" ") { it.text }).joinToString(" ")) -> NoticeDecision.AuthenticationSecret

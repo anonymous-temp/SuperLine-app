@@ -20,19 +20,19 @@ data class AppGate(val known: Boolean, val blocked: Set<String>) {
 /** 「应用访问」里禁用的 App 在主动能力里的样子:不归纳;禁用之后,已经收下的一并去掉。都在 ProactiveRuntime 那条串行协程上调。 */
 internal object BlockedApps {
     /** 这个 App 的通知现在能不能读(包名这一关,在读内容之前):「应用访问」读不出来时一个都不读。 */
-    fun readable(pkg: String, allowed: Set<String>, gate: AppGate): Boolean =
-        gate.known && NoticeFilter.decidePackage(pkg, allowed, gate.blocked) == NoticeDecision.Keep
+    fun readable(pkg: String, allowed: Set<String>, gate: AppGate, hostPackage: String? = null): Boolean =
+        gate.known && NoticeFilter.decidePackage(pkg, allowed, gate.blocked, hostPackage) == NoticeDecision.Keep
 
     /** 这条通知现在收不收(清洗、拆好之后再过一遍);「应用访问」读不出来时一条都不收。 */
-    fun admits(r: NoticeRecord, allowed: Set<String>, gate: AppGate): Boolean =
-        gate.known && NoticeFilter.decide(r, allowed, gate.blocked) == NoticeDecision.Keep
+    fun admits(r: NoticeRecord, allowed: Set<String>, gate: AppGate, hostPackage: String? = null): Boolean =
+        gate.known && NoticeFilter.decide(r, allowed, gate.blocked, hostPackage) == NoticeDecision.Keep
 
     /**
      * 这个 App 现在能不能归纳:勾选了、不是「不从它归纳」、没在「应用访问」里禁用、不是 Mika 自己。
      * 「应用访问」读不出来不在这里管([blocked] 那时是空的):归纳那边拿这个去清待归纳的事件,读不出来时只该停着,不该清。
      */
-    fun learnEligible(pkg: String, allowed: Set<String>, optOut: Set<String>, blocked: Set<String>): Boolean =
-        pkg in allowed && pkg !in optOut && pkg !in blocked && !NoticeFilter.isSelf(pkg)
+    fun learnEligible(pkg: String, allowed: Set<String>, optOut: Set<String>, blocked: Set<String>, hostPackage: String? = null): Boolean =
+        pkg in allowed && pkg !in optOut && pkg !in blocked && !NoticeFilter.isSelf(pkg, hostPackage)
 
     /**
      * 禁用的 App 变了([blocked] 是现在的整份):它们的记录从收件箱里去掉(判定结果、提醒跟着收件箱走),
