@@ -1,5 +1,7 @@
 package com.superline.app.bootstrap
 
+import com.superline.core.personal.PersonalServerTime
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -10,7 +12,9 @@ class ServerClockRepository(private val fetch: suspend () -> ServerDate) {
     private val gate = Mutex()
     @Volatile private var latest = Snapshot(null)
 
-    suspend fun promptTime(): String? {
+    suspend fun promptTime(): String? = serverTime()?.prompt
+
+    suspend fun serverTime(): PersonalServerTime? {
         val observed = latest
         return gate.withLock {
             if (latest === observed) {
@@ -23,15 +27,16 @@ class ServerClockRepository(private val fetch: suspend () -> ServerDate) {
                 }
                 val line = date?.let {
                     val local = OffsetDateTime.parse(it.serverTime).atZoneSameInstant(SHANGHAI)
-                    "本轮服务端日期（今天）：${it.today}，当前服务端时间：${local.toOffsetDateTime()}（上海时间）。"
+                    PersonalServerTime(LocalDate.parse(it.today),
+                        "本轮服务端日期（今天）：${it.today}，当前服务端时间：${local.toOffsetDateTime()}（上海时间）。")
                 }
                 latest = Snapshot(line)
             }
-            latest.line
+            latest.time
         }
     }
 
-    private class Snapshot(val line: String?)
+    private class Snapshot(val time: PersonalServerTime?)
 
     private companion object {
         val SHANGHAI: ZoneId = ZoneId.of("Asia/Shanghai")

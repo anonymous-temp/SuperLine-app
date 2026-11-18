@@ -2,7 +2,10 @@ package com.superline.app.personal
 
 import com.superline.app.memory.ServerPersonalMemory
 import com.superline.core.inbox.InboxMessage
+import com.superline.core.personal.PersonalPromptContext
+import com.superline.core.personal.PersonalServerTime
 import com.superline.core.personal.PersonalToolRegistry
+import java.time.LocalDate
 import com.superline.core.personal.completePersonalTurn
 import com.wangzan101.mika.core.cap.mcp.*
 import com.wangzan101.mika.core.model.*
@@ -116,36 +119,79 @@ class R2ProbeConversationTest {
     }
 
     @Test fun checkinSourceMustComeFromCurrentPatientSpeech() = runTest {
-        val checkin = McpToolDescriptor("checkin", "打卡",
-            Json.parseToJsonElement("""{"type":"object","properties":{"pads":{"type":"integer"},"source_text":{"type":"string"}}}""").jsonObject,
-            McpAnnotations(readOnlyHint = false))
-        val quotes = mutableListOf<String>()
+        val fields = """{"pads":{"type":"integer"},"nocturia":{"type":"integer"},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
+        val (sent, feedback) = exerciseRecordWrite("checkin", fields, "昨晚起夜两次，前天用了一片。",
+            """{"pads":3,"source_text":"今天用了三片。"}""")
+        assertTrue(sent.isEmpty())
+        assertTrue(feedback.contains("澄清"))
+    }
+
+    @Test fun bindsPatientWordsAndChecksCountsNegationAndRelativeDates() = runTest {
+        val fields = """{"pads":{"type":"integer"},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
+        val words = "前天用了两片垫子。"
+        val (accepted, _) = exerciseRecordWrite("checkin", fields, words,
+            """{"pads":2,"observed_at":"2026-11-16","source_text":"模型编的引文"}""")
+        assertEquals(words, accepted.single()["source_text"]?.jsonPrimitive?.content)
+        assertEquals("2026-11-16", accepted.single()["observed_at"]?.jsonPrimitive?.content)
+        assertTrue(exerciseRecordWrite("checkin", fields, words, """{"pads":2,"observed_at":"2026-11-17"}""").first.isEmpty())
+        assertTrue(exerciseRecordWrite("checkin", fields, "今天没用垫子。", """{"pads":2}""").first.isEmpty())
+        assertTrue(exerciseRecordWrite("checkin", fields, "今天吃了两片药。", """{"pads":2}""").first.isEmpty())
+        val (zero, _) = exerciseRecordWrite("checkin", fields, "今天没用垫子。", """{"pads":0}""")
+        assertEquals(JsonPrimitive(0), zero.single()["pads"])
+    }
+
+    @Test fun verifiesLedgerValuesAndDatesAgainstThePatientSuppliedLine() = runTest {
+        val fields = """{"point":{"type":"string"},"value":{},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
+        val line = "2026年11月16日，总PSA 0.24 ng/mL"
+        val (accepted, _) = exerciseRecordWrite("ledger_add", fields, line,
+            """{"point":"x_tpsa","value":0.24,"source_text":"伪造化验单"}""")
+        assertEquals(line, accepted.single()["source_text"]?.jsonPrimitive?.content)
+        assertEquals("2026-11-16", accepted.single()["observed_at"]?.jsonPrimitive?.content)
+        assertTrue(exerciseRecordWrite("ledger_add", fields, line, """{"point":"x_tpsa","value":0.42}""").first.isEmpty())
+        assertTrue(exerciseRecordWrite("ledger_add", fields, "昨天不是0.24。", """{"point":"x_tpsa","value":0.24}""").first.isEmpty())
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.exerciseRecordWrite(
+        name: String, fields: String, source: String, args: String,
+    ): Pair<List<JsonObject>, String> {
+        val tool = McpToolDescriptor(name, "写入",
+            Json.parseToJsonElement("""{"type":"object","properties":$fields}""").jsonObject, McpAnnotations(readOnlyHint = false))
+        val dispatched = mutableListOf<JsonObject>()
         val registry = PersonalToolRegistry {
-            PersonalToolRegistry.snapshot("superline", listOf(checkin), emptySet(), null, true) { _, _, args ->
-                quotes += args.getValue("source_text").jsonPrimitive.content
+            PersonalToolRegistry.snapshot("superline", listOf(tool), emptySet(), null, true) { _, _, sent ->
+                dispatched += sent
                 McpResult("No write performed", isError = true)
             }
         }
         var step = 0
-        val client = model { _, _ ->
-            if (++step == 1) listOf(Part.ToolCall("c", "checkin", """{"pads":3,"source_text":"今天用了三片。"}"""))
-            else listOf(Part.Text("已停止。"))
+        var feedback = ""
+        val client = model(observe = { history ->
+            feedback = (history.last().parts.singleOrNull() as? Part.ToolResult)?.content.orEmpty()
+        }) { _, _ ->
+            if (++step == 1) listOf(Part.ToolCall("c", name, args)) else listOf(Part.Text("我再核对一下。"))
         }
-        val source = "今天用了一片。"
-        val agent = PersonalAgent(Store(), backgroundScope, { client }, actions, toolRegistry = registry)
+        val clock = PersonalPromptContext("你叫小茵。", "") {
+            PersonalServerTime(LocalDate.parse("2026-11-18"), "本轮服务端日期：2026-11-18")
+        }
+        val agent = PersonalAgent(Store(), backgroundScope, { client }, actions, promptContext = clock, toolRegistry = registry)
         agent.send(source)
         runCurrent()
-        assertEquals("Quotes not grounded in this turn", 0, quotes.count { it !in source })
+        return dispatched to feedback
     }
 
     @Test fun memoryWriteMustMatchRequestedPreference() = runTest {
-        var dispatched = 0
-        val memory = ServerPersonalMemory({ true }, { "subject" }) { _, _ ->
-            dispatched++
+        val dispatched = mutableListOf<JsonObject>()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { _, args ->
+            dispatched += args
             McpResult("No write performed", isError = true)
         }
         val source = PersonalMessage("u", "user", "记住我喜欢上午。", 1)
-        memory.remember("我喜欢晚上。", listOf(source))
-        assertEquals("Dispatches of a contradictory preference", 0, dispatched)
+        assertTrue(memory.remember("我喜欢晚上。", listOf(source)).contains("澄清"))
+        val negative = source.copy(text = "记住我不喜欢上午。")
+        assertTrue(memory.remember("我喜欢上午。", listOf(negative)).contains("澄清"))
+        assertTrue(memory.remember("我不喜欢上午喝茶。", listOf(negative)).contains("澄清"))
+        assertTrue(dispatched.isEmpty())
+        memory.remember("不喜欢上午", listOf(negative))
+        assertEquals(negative.text, dispatched.single()["source_text"]?.jsonPrimitive?.content)
     }
 }

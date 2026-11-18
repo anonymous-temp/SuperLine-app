@@ -327,13 +327,14 @@ class McpServerStore(
 
     internal suspend fun openManagedRead(config: McpServerConfig, expectedToken: String) =
         if (managedReadConfig(config.url, expectedToken) != config) null
-        else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE).getOrNull()
+        else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE, patientRecordWrites = true).getOrNull()
 
     private suspend fun open(
         config: McpServerConfig,
         headers: Map<String, String>,
         workspace: String,
         internalMemory: Boolean = false,
+        patientRecordWrites: Boolean = false,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
         // Super-Line: Match the authenticated destination even under a different settings ID.
         val isManaged = isManagedMcpRoute(config.url, managedUrl?.invoke())
@@ -347,8 +348,9 @@ class McpServerStore(
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
-                    !name.startsWith("mem_") || managedMemoryEnabled() &&
-                        (internalMemory || name !in setOf("mem_remember", "mem_forget"))
+                    (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
+                        (!name.startsWith("mem_") || managedMemoryEnabled() &&
+                            (internalMemory || name !in setOf("mem_remember", "mem_forget")))
                 }, approve = managedConfirm)
             }
         } else when (config.transport) {

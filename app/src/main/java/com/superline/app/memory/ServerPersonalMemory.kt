@@ -6,6 +6,7 @@ import com.superline.core.mcp.wireString
 import com.superline.core.personal.PersonalMemory
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.personal.PersonalMessage
+import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
@@ -39,14 +40,23 @@ internal class ServerPersonalMemory(
         val identity = owner() ?: return unavailable
         val content = bounded(text.trim(), 200)
         if (content.isBlank()) return "要记的内容不能为空。"
-        val asked = users.filter { it.role == "user" && explicitRequest.containsMatchIn(it.text) &&
-            !negativeRequest.containsMatchIn(it.text) }
-        val source = asked.singleOrNull() ?: asked.singleOrNull { content in it.text }
-            ?: return "只有明确要求记住的内容才会存入长期记忆。请单独说明要记哪一项。"
+        val asked = users.filter {
+            it.role == "user" && it.taskId == null && !it.error && explicitRequest.containsMatchIn(it.text) &&
+                !negativeRequest.containsMatchIn(it.text)
+        }
+        if (asked.isEmpty()) return "只有明确要求记住的内容才会存入长期记忆。请单独说明要记哪一项。"
+        val requestedContent = preference(content)
+        val source = asked.singleOrNull { message ->
+            val request = explicitRequest.find(message.text) ?: return@singleOrNull false
+            val words = message.text.removeRange(request.range)
+            requestedContent.isNotBlank() && preference(words) == requestedContent
+        } ?: return clarify
+        val quote = safeConfirmationText(source.text)
+        if (quote.codePointCount(0, quote.length) > 200) return clarify
         val requestId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
         val data = invoke("mem_remember", buildJsonObject {
             put("text", content)
-            put("source_text", bounded(source.text, 200))
+            put("source_text", quote)
             put("request_id", "memory-$requestId")
         }) ?: return unavailable
         return when (data.wireString("status")) {
@@ -90,10 +100,17 @@ internal class ServerPersonalMemory(
         return clean.substring(0, clean.offsetByCodePoints(0, count))
     }
 
+    private fun preference(words: String): String =
+        Normalizer.normalize(safeConfirmationText(words), Normalizer.Form.NFKC)
+            .trim { it.isWhitespace() || it in "，,。.!！：:；;「」“”" }
+            .removePrefix("请").removePrefix("我").removePrefix("以后").trim()
+            .replace("都约", "约")
+
     private companion object {
+        const val clarify = "待记内容与本轮明确要求无法核对，请先向患者澄清要记住什么。"
         const val unavailable = "现在取不到长期记忆，请稍后再试。"
         const val disabled = "长期记忆已关闭，可在记忆与技能里开启。"
-        val explicitRequest = Regex("记住|记一下|记下来|别忘|帮我记|\\bremember\\b", RegexOption.IGNORE_CASE)
+        val explicitRequest = Regex("帮我记(?:住|一下|下来)?|记住|记一下|记下来|别忘|\\bremember\\b", RegexOption.IGNORE_CASE)
         val negativeRequest = Regex("(不要|别|不用|无需)[^，。！？\\n]{0,5}记(?:住|一下|下来)?|\\b(don't|do not) remember\\b", RegexOption.IGNORE_CASE)
     }
 }

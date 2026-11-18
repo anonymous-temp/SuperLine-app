@@ -58,7 +58,7 @@ class ServerPersonalMemoryTest {
         assertTrue(memory.remember("周四", listOf(user.copy(role = "assistant"))).contains("明确"))
         assertEquals(0, calls)
         assertTrue(memory.open().contains("现在取不到"))
-        assertTrue(memory.remember("周四", listOf(user)).contains("现在取不到"))
+        assertTrue(memory.remember("我喜欢周四上午", listOf(user)).contains("现在取不到"))
         assertTrue(memory.recall("周四").contains("现在取不到"))
         assertEquals(3, calls)
     }

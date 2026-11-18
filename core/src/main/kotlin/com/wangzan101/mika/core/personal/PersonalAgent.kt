@@ -3,6 +3,7 @@ package com.wangzan101.mika.core.personal
 import com.superline.core.inbox.*
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.personal.PersonalPromptContext
+import com.superline.core.personal.PatientWriteTurn
 import com.superline.core.personal.PersonalMemory
 import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
@@ -273,7 +274,9 @@ class PersonalAgent(
                 val reads = toolRegistry?.snapshot()
                 val localTools = if (serverMemory == null) TOOLS else MANAGED_TOOLS
                 val tools = localTools + reads?.specs.orEmpty()
-                val system = system(snapshot, memory, waiting.last().at, promptContext?.promptTime())
+                var serverTime = promptContext?.serverTime()
+                fun timePrompt() = serverTime?.prompt ?: promptContext?.let { PersonalPromptContext.DATE_UNAVAILABLE }
+                val system = system(snapshot, memory, waiting.last().at, timePrompt())
                 var remaining = (client.capabilities.contextTokens - TokenEstimate.of(system)
                     - tools.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2000).coerceAtLeast(1200)
                 fun fits(text: String): Boolean {
@@ -294,14 +297,18 @@ class PersonalAgent(
                     .takeWhile { (_, text) -> fits(text) }
                     .map { (m, text) -> m.toModelMessage(text) }.toList().asReversed().toMutableList()
                 history += batch.map { it.toModelMessage(it.text) }
-                val source = batch.last().copy(text = batch.joinToString("\n") { it.text })
+                val latestPatient = batch.last()
+                val source = latestPatient.copy(text = batch.joinToString("\n") { it.text })
+                val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text, serverTime?.today)
                 val receipts = mutableMapOf<String, Part.ToolResult>()
                 var answered = false
                 repeat(8) {
                     if (answered) return@repeat
                     // Super-Line: Tool continuations are also generation boundaries.
-                    val prompt = if (it == 0 || promptContext == null) system
-                    else system(snapshot, memory, waiting.last().at, promptContext.promptTime())
+                    val prompt = if (it == 0 || promptContext == null) system else {
+                        serverTime = promptContext.serverTime()
+                        system(snapshot, memory, waiting.last().at, timePrompt())
+                    }
                     val reply = client.complete(prompt, history, tools)
                     val calls = reply.parts.filterIsInstance<Part.ToolCall>()
                     history += Message(Role.Assistant, reply.parts, Author.Mika)
@@ -324,7 +331,7 @@ class PersonalAgent(
                             val result = receipts.getOrPut(key) {
                                 try {
                                     if (local) Part.ToolResult(call.id, execute(call, source, batch), false)
-                                    else reads?.call(call, source.id)?.let { Part.ToolResult(call.id, it.text, it.isError) }
+                                    else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
                                         ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
                                 } catch (e: CancellationException) {
                                     throw e
@@ -491,7 +498,7 @@ else "较早的长期记忆用 recall_history 从服务端查找，不承诺找�
         // Super-Line: Explicitly steer dated questions to reads in the current turn.
         private val MANAGED_READ_PROMPT = """
 查询和记录用已提供的受管工具直接调用，不创建后台任务。手机操作、上网等其他行动才委派任务。
-他说起某天的垫片数、夜里起夜次数、练了几组或哪里不舒服，就用 checkin 记下（他说了是哪天才填 observed_at）。回执里有到期的问卷时，接着一题一题问他，答完用 scale_submit 提交。他要你记住的事用 remember。
+他说起某天的垫片数、夜里起夜次数、练了几组或哪里不舒服，就用 checkin 记下（他说了是哪天才填 observed_at，App 会绑定本轮原话）。回执里有到期的问卷时，接着一题一题问他，答完用 scale_submit 提交。他要你记住的事用 remember。工具要求澄清时，先问他，等下一轮答复后再写入。
 他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案，随后直接调用 booking_submit：App 会弹出确认卡，只有他本人点同意才会提交，聊天里说“好”不算同意。回执说明结果前不说已约好。需要提醒用 reminder_set。
 问下一针哪天，先用 status_read（必要时用 today）；其他病程或安排数字也在本轮现查，只用带 as_of 的结果，注明估计。查询失败就说现在取不到，不引用旧数。
 若工具返回 card，把三反引号、superline-card、空格、卡片编号、三反引号写在独占一行的标记里。

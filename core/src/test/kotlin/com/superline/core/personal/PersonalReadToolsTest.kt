@@ -26,10 +26,11 @@ class PersonalReadToolsTest {
             val original = catalogue.single { it.name == spec.name }
             val schema = Json.parseToJsonElement(spec.parametersJsonSchema).jsonObject
             if (spec.name in writes) {
-                // The app owns write request IDs; everything else in the schema is the server's.
-                assertFalse("request_id" in schema.getValue("properties").jsonObject)
-                assertFalse(JsonPrimitive("request_id") in schema["required"]?.jsonArray.orEmpty())
-                assertEquals(original.inputSchema.getValue("properties").jsonObject - "request_id", schema.getValue("properties"))
+                val owned = if (spec.name in setOf("checkin", "ledger_add"))
+                    setOf("request_id", "source_text") else setOf("request_id")
+                val required = schema["required"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+                assertTrue(required.none { it in owned })
+                assertEquals(original.inputSchema.getValue("properties").jsonObject - owned, schema.getValue("properties"))
             } else assertEquals(original.inputSchema, schema)
         }
         // A raw protected tool still advertising its confirmation token is never offered.
@@ -149,7 +150,8 @@ class PersonalReadToolsTest {
         val turn = snapshot(catalogue.filterNot { it.name == "booking_submit" } + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
         assertTrue("booking_submit" in turn.writes)
 
-        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""), "message-1")
+        val patient = PatientWriteTurn("message-1", "今天用了两片垫子，夜里起了两次", java.time.LocalDate.parse("2026-11-18"))
+        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""), patient)
         assertFalse(checkin.isError)
         assertEquals(JsonPrimitive("2026-11-18"), Json.parseToJsonElement(checkin.text).jsonObject.getValue("data").jsonObject["observed_at"])
         val (name, args) = sent.single()
@@ -158,16 +160,16 @@ class PersonalReadToolsTest {
         assertEquals(JsonPrimitive(2), args["pads"])
 
         // The model can neither choose a request ID nor reach a raw protected schema.
-        assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}"""), "message-1").isError)
+        assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}"""), patient).isError)
         assertEquals(1, sent.size)
-        turn.call(Part.ToolCall("c", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), "message-1")
+        turn.call(Part.ToolCall("c", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), patient)
         assertEquals(JsonPrimitive("他说记错了"), sent.last().second["reason"])
         val firstCorrection = sent.last().second["request_id"]
-        turn.call(Part.ToolCall("d", "ledger_correct", """{"reason":"他说记错了","value":1,"fact_id":"f1"}"""), "message-1")
+        turn.call(Part.ToolCall("d", "ledger_correct", """{"reason":"他说记错了","value":1,"fact_id":"f1"}"""), patient)
         assertEquals(firstCorrection, sent.last().second["request_id"])
-        turn.call(Part.ToolCall("e", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"单据已更正"}"""), "message-1")
+        turn.call(Part.ToolCall("e", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"单据已更正"}"""), patient)
         assertNotEquals(firstCorrection, sent.last().second["request_id"])
-        turn.call(Part.ToolCall("f", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), "message-2")
+        turn.call(Part.ToolCall("f", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), patient.copy(messageId = "message-2"))
         assertNotEquals(firstCorrection, sent.last().second["request_id"])
 
         // A declined or blocked submission comes back from the gate as plain text.

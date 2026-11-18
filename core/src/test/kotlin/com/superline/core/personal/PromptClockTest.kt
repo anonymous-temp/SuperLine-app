@@ -16,7 +16,9 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PromptClockTest {
     @Test fun personalTaskAndContinuationUseTheLatestServerDateWithoutADeviceFallback() = runTest {
-        val dates = listOf("本轮服务端日期：2026-11-18", "本轮服务端日期：2026-11-20", null).iterator()
+        val dates = listOf("2026-11-18", "2026-11-20", null).map { date ->
+            date?.let { PersonalServerTime(java.time.LocalDate.parse(it), "本轮服务端日期：$it") }
+        }.iterator()
         val prompts = mutableListOf<String>()
         val taskPrompts = mutableListOf<String>()
         val context = PersonalPromptContext("你叫小茵，称呼患者周叔。", "周叔，我是小茵。", dates::next)

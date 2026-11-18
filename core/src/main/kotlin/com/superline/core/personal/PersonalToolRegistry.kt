@@ -59,24 +59,33 @@ fun interface PersonalToolRegistry {
                     descriptor.inputSchema.text("type") == "object" &&
                     modelProperties(descriptor).keys.none { it in reservedArguments }
             }
+            var recordNeedsClarification = false
             return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, modelSchema(it).toString()) },
-                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call, patientMessageId ->
+                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call, patient ->
                 val descriptor = tools.firstOrNull { it.name == call.name } ?: return@ReadToolTurn unavailableRead()
                 val args = runCatching { Json.parseToJsonElement(call.argsJson) as? JsonObject }.getOrNull()
                     ?: return@ReadToolTurn unavailableRead()
                 val properties = modelProperties(descriptor)
-                if (args.keys.any { it !in properties && it != "reason" }) return@ReadToolTurn unavailableRead()
                 val name = descriptor.name
+                if (args.keys.any { it !in properties && it != "reason" && !(name in patientRecordTools && it == "source_text") }) {
+                    return@ReadToolTurn unavailableRead()
+                }
                 if (!writes(name)) {
                     val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
                 if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args))
-                if (patientMessageId == null) return@ReadToolTurn unavailableRead()
-
-                val business = canonicalJson(if (name == "ledger_correct") args else JsonObject(args - "reason")) as JsonObject
-                val identity = JsonArray(listOf(JsonPrimitive(patientMessageId), JsonPrimitive(name), business))
+                if (patient == null) return@ReadToolTurn unavailableRead()
+                val verified = if (name in patientRecordTools) {
+                    if (recordNeedsClarification) return@ReadToolTurn clarificationRequired()
+                    bindPatientRecord(name, args, patient) ?: run {
+                        recordNeedsClarification = true
+                        return@ReadToolTurn clarificationRequired()
+                    }
+                } else args
+                val business = canonicalJson(if (name == "ledger_correct") verified else JsonObject(verified - "reason")) as JsonObject
+                val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
                 val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
                 val noted = if (name == "ledger_correct") business
                     else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
@@ -91,9 +100,9 @@ class ReadToolTurn internal constructor(
     val specs: List<ToolSpec>,
     /** Model-facing names whose call changes his records or submits something. */
     val writes: Set<String>,
-    private val execute: suspend (Part.ToolCall, String?) -> McpResult,
+    private val execute: suspend (Part.ToolCall, PatientWriteTurn?) -> McpResult,
 ) {
-    suspend fun call(call: Part.ToolCall, patientMessageId: String? = null) = execute(call, patientMessageId)
+    suspend fun call(call: Part.ToolCall, patient: PatientWriteTurn? = null) = execute(call, patient)
 }
 
 private fun canonicalJson(value: JsonElement): JsonElement = when (value) {
@@ -109,15 +118,18 @@ private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
     return JsonObject(schema + buildMap {
         put("properties", modelProperties(descriptor))
         (schema["required"] as? JsonArray)?.let { required ->
-            put("required", JsonArray(required.filterNot { (it as? JsonPrimitive)?.content == "request_id" }))
+            put("required", JsonArray(required.filterNot { (it as? JsonPrimitive)?.content in ownedArguments(descriptor) }))
         }
     })
 }
 
 private fun modelProperties(descriptor: McpToolDescriptor): JsonObject {
     val properties = descriptor.inputSchema["properties"] as? JsonObject ?: JsonObject(emptyMap())
-    return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - "request_id") else properties
+    return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - ownedArguments(descriptor)) else properties
 }
+
+private fun ownedArguments(descriptor: McpToolDescriptor) =
+    if (descriptor.name in patientRecordTools) setOf("request_id", "source_text") else setOf("request_id")
 
 /** Keep the receipt the model needs. A refused or unconfirmed submission arrives as plain text. */
 private fun parseWriteResult(result: McpResult): McpResult {

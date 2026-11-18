@@ -1,6 +1,7 @@
 package com.superline.core.inbox
 
 import com.superline.core.personal.PersonalPromptContext
+import com.superline.core.personal.PersonalServerTime
 import com.superline.core.personal.PersonalToolRegistry
 import com.wangzan101.mika.core.cap.mcp.mcpToolDescriptor
 import com.wangzan101.mika.core.model.*
@@ -259,6 +260,6 @@ class InboxConsumerTest {
     }
 
     companion object {
-        private val PersonWithGreeting = PersonalPromptContext("你叫小茵。", "周叔，我是小茵。") { "2026-11-20" }
+        private val PersonWithGreeting = PersonalPromptContext("你叫小茵。", "周叔，我是小茵。") { PersonalServerTime(java.time.LocalDate.parse("2026-11-20"), "2026-11-20") }
     }
 }
