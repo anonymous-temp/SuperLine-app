@@ -130,8 +130,8 @@ internal class ManagedReadTools(
 
     private companion object {
         const val PERSONAL_CONVERSATION = "personal-main"
-        // Server reads such as mem_list and kb_label take 1.5-3.5 s on the lab.
-        const val READ_MS = 10_000L
+        // On the lab, sched_constraints waits on the server's memory service and took 12-40 s.
+        const val READ_MS = 30_000L
         const val WRITE_MS = 30_000L
         // The coordinator waits 120 s for his decision plus its own API calls.
         const val CONFIRM_MS = 170_000L

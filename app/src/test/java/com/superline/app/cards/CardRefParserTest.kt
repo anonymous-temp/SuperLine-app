@@ -16,6 +16,16 @@ class CardRefParserTest {
         assertEquals("\r\n| A |\n|---|\n| B |\n\n", (parts[2] as CardMarkdown).text)
     }
 
+    @Test fun acceptsTheWholeMarkerInsideABareFence() {
+        // What the model wrote on the lab for the forecast card.
+        val parts = CardRefParser.parse("差别主要在中后段。\n```\nsuperline-card $id\n```\n您今天还没打卡呢。")
+        assertEquals(listOf(CardMarkdown("差别主要在中后段。\n"), CardRef(id), CardMarkdown("您今天还没打卡呢。")), parts)
+        for (text in listOf("```\nsuperline-card card_bad\n```", "```text\nsuperline-card $id\n```",
+            "```\nsuperline-card $id\nmore\n```", "> ```\n> superline-card $id\n> ```")) {
+            assertEquals(text, listOf(CardMarkdown(text)), CardRefParser.parse(text))
+        }
+    }
+
     @Test fun ignoresNestedQuotedIndentedInvalidAndIncompleteReferences() {
         val cases = listOf(
             "````text\n$inline\n````", "> $inline", "- $inline", "    $inline",

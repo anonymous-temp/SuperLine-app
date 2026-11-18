@@ -18,6 +18,8 @@ internal object CardRefParser {
     private val inline = Regex(""" {0,3}```superline-card[ \t]+(card_[0-9a-f]{12})```[ \t]*""")
     private val opening = Regex(""" {0,3}(`{3,})superline-card(?:[ \t]+(card_[0-9a-f]{12}))?[ \t]*""")
     private val closing = Regex(""" {0,3}(`{3,})[ \t]*""")
+    // Models also put the whole marker inside a bare fence: ``` / superline-card card_x / ```.
+    private val bareBody = Regex("""superline-card[ \t]+(card_[0-9a-f]{12})""")
     private val lineBreak = Regex("\r\n|\r|\n")
 
     fun parse(text: String): List<ReplyPart> {
@@ -37,14 +39,16 @@ internal object CardRefParser {
                 }
             } else if (block is FencedCodeBlock) {
                 val first = block.sourceSpans.firstOrNull()?.lineIndex ?: continue
-                val start = opening.matchEntire(lines[first]) ?: continue
                 val body = block.literal.removeSuffix("\n")
-                val idOnOpening = start.groupValues[2]
-                val id = idOnOpening.ifEmpty { body.trim() }
+                val labelled = opening.matchEntire(lines[first])
+                val bare = if (labelled == null) bareBody.matchEntire(body)?.takeIf { closing.matches(lines[first]) } else null
+                val fence = (labelled ?: bare?.let { closing.matchEntire(lines[first]) })?.groupValues?.get(1) ?: continue
+                val idOnOpening = labelled?.groupValues?.get(2).orEmpty()
+                val id = bare?.groupValues?.get(1) ?: idOnOpening.ifEmpty { body.trim() }
                 if (!CardReference.valid(id) || idOnOpening.isNotEmpty() && body.isNotBlank()) continue
                 val last = first + 1 + if (block.literal.isEmpty()) 0 else block.literal.count { it == '\n' }
                 val end = lines.getOrNull(last)?.let(closing::matchEntire) ?: continue
-                if (end.groupValues[1].length < start.groupValues[1].length) continue
+                if (end.groupValues[1].length < fence.length) continue
                 references += Triple(first, last, id)
             }
         }
