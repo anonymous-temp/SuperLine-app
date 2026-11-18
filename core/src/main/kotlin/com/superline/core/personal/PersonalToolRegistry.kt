@@ -1,5 +1,6 @@
 package com.superline.core.personal
 
+import com.superline.core.cards.CardReference
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.cap.mcp.McpToolDescriptor
 import com.wangzan101.mika.core.model.Part
@@ -62,7 +63,6 @@ class ReadToolTurn internal constructor(
 }
 
 private const val RESULT_LIMIT = 3500
-private val cardId = Regex("card_[0-9a-f]{12}")
 
 fun unavailableRead() = McpResult("""{"error":"现在取不到查询结果，请稍后再试。"}""", isError = true)
 
@@ -92,19 +92,27 @@ private fun parseReadResult(result: McpResult): McpResult {
     }
     if ("data" !in envelope || "error" in envelope ||
         ("say" in envelope && envelope.text("say") == null) ||
-        ("card" in envelope && envelope.text("card")?.matches(cardId) != true) ||
+        ("card" in envelope && envelope.text("card")?.let(CardReference::valid) != true) ||
         ("warnings" in envelope && (envelope["warnings"] as? JsonArray)?.all { it is JsonPrimitive && it.isString } != true)
     ) return unavailableRead()
+    if ("as_of" !in envelope && containsNumber(envelope.getValue("data"))) return unavailableRead()
     val full = JsonObject(base).toString()
     if (full.length <= RESULT_LIMIT) return McpResult(full)
     val limited = base.filterKeys { it !in setOf("data", "warnings", "say") }.toMutableMap()
     val data = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
     limited["data"] = JsonObject(data)
     for ((key, value) in (envelope["data"] as? JsonObject).orEmpty()) {
+        if (key == "truncated") continue
         data[key] = value
         if (JsonObject(limited).toString().length > RESULT_LIMIT) data.remove(key)
     }
     return McpResult(JsonObject(limited).toString())
+}
+
+private fun containsNumber(value: JsonElement): Boolean = when (value) {
+    is JsonObject -> value.values.any(::containsNumber)
+    is JsonArray -> value.any(::containsNumber)
+    is JsonPrimitive -> !value.isString && value.doubleOrNull != null
 }
 
 private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content

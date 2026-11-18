@@ -59,6 +59,34 @@ class InboxConsumerTest {
         assertTrue(store.state.value.inbox.pendingAcks.isEmpty())
     }
 
+    @Test fun expeditesAfterNetworkFailureAndCancelsDuringLongPoll() = runTest {
+        val outage = CompletableDeferred<Unit>()
+        val waiting = CompletableDeferred<Unit>()
+        val store = Disk().open()
+        var calls = 0
+        val worker = InboxConsumer(
+            cursor = { store.state.value.inbox },
+            fetch = {
+                when (++calls) {
+                    1 -> { outage.complete(Unit); throw java.io.IOException() }
+                    2 -> page(row(77))
+                    else -> { waiting.complete(Unit); awaitCancellation() }
+                }
+            },
+            accept = { m -> store.update { it.acceptInbox(patient, m) } },
+            ack = {},
+            acked = { id -> store.update { it.copy(inbox = it.inbox.acknowledge(id)) } },
+        )
+        val job = launch { worker.run() }
+        outage.await()
+        worker.expedite()
+        withTimeout(100) { waiting.await() }
+        job.cancelAndJoin()
+        assertEquals("inbox:77", store.state.value.messages.single().id)
+        assertEquals(77L, store.state.value.inbox.cursor)
+        assertTrue(store.state.value.inbox.pendingAcks.isEmpty())
+    }
+
     @Test fun restartBeforeSaveAfterSaveAndDuringContinuationStillCommitsOneAssistantReply() = runTest {
         val disk = Disk()
         var store = disk.open()

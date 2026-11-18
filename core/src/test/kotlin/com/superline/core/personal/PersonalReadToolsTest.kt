@@ -53,6 +53,29 @@ class PersonalReadToolsTest {
         assertEquals(JsonArray(listOf(JsonPrimitive("lab"), JsonPrimitive("inject"))), requests.single()["services"])
     }
 
+    @Test fun validatesFreshnessAndRetainsCardAndTimeWhenBoundingResults() = runBlocking {
+        val raw = Json.parseToJsonElement(result(19)).jsonObject
+        val undated = JsonObject(raw - "as_of" + ("data" to buildJsonObject { put("value", 19) }))
+        val large = JsonObject(raw + ("card" to JsonPrimitive("card_a1b2c3d4e5f6")) + ("data" to buildJsonObject {
+            put("truncated", false)
+            put("long", "X".repeat(5000))
+            put("next_injection", "2026-11-19")
+        }))
+        var response = undated
+        val snapshot = snapshot(catalogue) { _, _, _ -> McpResult(response.toString()) }
+        val call = Part.ToolCall("fresh", "status_read", "{}")
+        assertTrue(snapshot.call(call).isError)
+        response = large
+        val bounded = snapshot.call(call)
+        assertFalse(bounded.isError)
+        assertTrue(bounded.text.length <= 3500)
+        val envelope = Json.parseToJsonElement(bounded.text).jsonObject
+        assertEquals(raw["as_of"], envelope["as_of"])
+        assertEquals(large["card"], envelope["card"])
+        assertEquals(JsonPrimitive(true), envelope.getValue("data").jsonObject["truncated"])
+        assertEquals(JsonPrimitive("2026-11-19"), envelope.getValue("data").jsonObject["next_injection"])
+    }
+
     @Test fun twoInjectionQuestionsFetchFreshValuesWithoutStartingTasks() = runBlocking {
         val asked = mutableListOf<Int>()
         val registry = PersonalToolRegistry {

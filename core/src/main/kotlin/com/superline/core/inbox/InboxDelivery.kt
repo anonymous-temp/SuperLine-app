@@ -31,6 +31,7 @@ data class InboxFollowup(
     val failures: Int = 0,
     val retryAt: Long = 0,
 ) {
+    val availableAt get() = if (stage == InboxStage.IN_FLIGHT) 0 else retryAt
     val replyId get() = "inbox:$id:reply"
     val speakId get() = "inbox:$id"
 

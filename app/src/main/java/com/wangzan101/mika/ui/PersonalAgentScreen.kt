@@ -195,8 +195,11 @@ fun PersonalAgentScreen(
         installation?.dismissPermissionPrompt()
     }
     // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.
-    androidx.compose.runtime.SideEffect { runtime.setInboxDraft(draft.isNotBlank()) }
-    androidx.compose.runtime.DisposableEffect(runtime) { onDispose { runtime.setInboxDraft(false) } }
+    val drafting = draft.isNotBlank()
+    androidx.lifecycle.compose.LifecycleStartEffect(runtime, drafting) {
+        runtime.setInboxDraft(drafting)
+        onStopOrDispose { runtime.setInboxDraft(false) }
+    }
     val sendFailed = stringResource(R.string.personal_send_failed)
     fun send() {
         val text = draft.trim()

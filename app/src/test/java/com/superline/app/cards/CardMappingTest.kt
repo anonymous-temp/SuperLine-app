@@ -25,8 +25,11 @@ class CardMappingTest {
         val base = fixture.last().jsonObject
         val data = base.getValue("data").jsonObject
         val scenario = JsonObject(data.getValue("current").jsonObject + ("label" to JsonPrimitive("每天三组")))
-        val both = JsonObject(base + ("data" to JsonObject(data + ("scenario" to scenario))))
-        assertEquals("每天三组", CardDto.decode(id, both).recovery?.scenario?.label)
+        val history = Json.parseToJsonElement("""[{"week":11,"pads":2.3}]""")
+        val both = JsonObject(base + ("data" to JsonObject(data + ("scenario" to scenario) + ("history" to history))))
+        val plotted = CardDto.decode(id, both)
+        assertEquals("每天三组", plotted.recovery?.scenario?.label)
+        assertTrue(plotted.plainText().contains("历史记录：第 11 周 2.3 片"))
         val bad = JsonObject(data + ("current" to JsonObject(scenario + ("p10" to JsonArray(listOf(JsonPrimitive(9)))))))
         assertThrows(IllegalArgumentException::class.java) { CardDto.decode(id, JsonObject(base + ("data" to bad))) }
     }

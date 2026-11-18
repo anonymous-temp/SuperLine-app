@@ -22,7 +22,7 @@ internal class ManagedReadTools(
     private val token: String,
     private val memoryEnabled: () -> Boolean,
 ) : PersonalToolRegistry {
-    private data class Session(val config: McpServerConfig, val endpoint: McpEndpoint)
+    private data class Session(val config: McpServerConfig, val endpoint: McpEndpoint, val createdAt: Long)
     private val mutex = Mutex()
     private var session: Session? = null
     private var expiry: Job? = null
@@ -48,21 +48,21 @@ internal class ManagedReadTools(
             PersonalToolRegistry.snapshot(endpoint?.serverId.orEmpty(), descriptors, localNames,
                 config?.allowedTools?.toSet(), memory) { server, name, args ->
                 withContext(Dispatchers.IO) {
-                    mutex.withLock {
+                    mutex.withLock dispatch@{
                         if (config == null || current() != config || (name.startsWith("mem_") && !memoryEnabled())) {
-                            return@withLock unavailableRead()
+                            return@dispatch unavailableRead()
                         }
                         val expected = descriptors.single { it.name == name }
                         fun matches(connection: McpEndpoint?) = connection != null && connection.serverId == server &&
                             connection.tools().singleOrNull { it.name == name } == expected && current() == config &&
                             (!name.startsWith("mem_") || memoryEnabled())
                         val active = acquire(config)
-                        if (!matches(active) || active == null) return@withLock unavailableRead()
+                        if (!matches(active) || active == null) return@dispatch unavailableRead()
                         val result = read(active, name, args)
-                        if (!result.transportFailure) return@withLock result
+                        if (!result.transportFailure) return@dispatch result
                         close()
                         val fresh = acquire(config)
-                        if (!matches(fresh) || fresh == null) return@withLock unavailableRead()
+                        if (!matches(fresh) || fresh == null) return@dispatch unavailableRead()
                         read(fresh, name, args).also {
                             if (it.transportFailure) {
                                 close()
@@ -78,7 +78,7 @@ internal class ManagedReadTools(
     private fun current(): McpServerConfig? = servers.managedReadConfig(managedUrl(), token)
 
     private suspend fun acquire(config: McpServerConfig): McpEndpoint? {
-        session?.takeIf { it.config == config }?.let {
+        session?.takeIf { it.config == config && monotonicMs() - it.createdAt < 120_000 }?.let {
             keepAlive()
             return it.endpoint
         }
@@ -90,7 +90,7 @@ internal class ManagedReadTools(
             retryAt = monotonicMs() + 3000
             return null
         }
-        session = Session(config, endpoint)
+        session = Session(config, endpoint, monotonicMs())
         keepAlive()
         return endpoint
     }

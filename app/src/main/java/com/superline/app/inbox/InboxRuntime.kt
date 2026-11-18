@@ -69,7 +69,9 @@ internal class InboxRuntime(
 
     private fun createConsumer(runtime: PersonalRuntime, patient: String): InboxConsumer {
         suspend fun notifyPending() {
-            InboxNotificationPolicy.drain(patient, runtime.state.value.inbox.pendingNotifications,
+            val inbox = runtime.state.value.inbox
+            check(inbox.patient == null || inbox.patient == patient)
+            InboxNotificationPolicy.drain(patient, inbox.pendingNotifications,
                 visible = { visible.value.isNotEmpty() }, show = notifier::show,
                 complete = runtime::notificationCompleted,
                 onFailure = { Log.w("SuperLineInbox", "Notification delivery will retry") },
