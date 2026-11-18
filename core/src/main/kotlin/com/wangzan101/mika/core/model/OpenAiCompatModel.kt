@@ -19,6 +19,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.logging.Logger
 
 /**
  * OpenAI Chat Completions 兼容端点(DeepSeek/Qwen/Kimi/GLM/OpenRouter/本地服务等)。差异只放在 [capabilities]。
@@ -50,12 +51,17 @@ class OpenAiCompatModel(
     private companion object {
         val MARKABLE_ROLES = setOf("system", "user", "tool")
         val EPHEMERAL = buildJsonObject { put("type", "ephemeral") }
+        val logger = Logger.getLogger(OpenAiCompatModel::class.java.name)
         /** SSE 的最后一件:收到它才算说完。 */
         const val STREAM_DONE = "[DONE]"
     }
 
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
-        val response = HttpSupport.execute(http, request(system, messages, tools, stream = false))
+        return completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
+    }
+
+    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>): ModelReply {
+        val response = HttpSupport.execute(http, request(wire, tools, stream = false))
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
         // 有的兼容端点不守 OpenAI 的默认值:没让流式也照样回 SSE(本地、局域网上的自建服务常见)。按流读完再拼,别把 `data:` 当成坏 JSON。
@@ -68,17 +74,18 @@ class OpenAiCompatModel(
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply {
+        val wire = wireMessages(system, messages, tools.isNotEmpty())
         var stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-        var response = HttpSupport.stream(http, request(system, messages, tools, stream = true), stream::accept)
+        var response = HttpSupport.stream(http, request(wire, tools, stream = true), stream::accept)
         if (response.status == 400 && response.body.contains("stream_options")) {
             // 一些兼容端点能流式生成，却没有用量选项。
             stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-            response = HttpSupport.stream(http, request(system, messages, tools, stream = true, includeUsage = false), stream::accept)
+            response = HttpSupport.stream(http, request(wire, tools, stream = true, includeUsage = false), stream::accept)
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) {
             // 不支持流式传输的兼容端点仍可按原接口完成任务。
-            if (status == 400 && text.contains("stream", ignoreCase = true)) return complete(system, messages, tools).also {
+            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(wire, tools).also {
                 it.parts.filterIsInstance<Part.Text>().joinToString("") { part -> part.text }.takeIf(String::isNotEmpty)?.let(onText)
             }
             throw mapError(status, retryAfter, text)
@@ -89,15 +96,19 @@ class OpenAiCompatModel(
         return stream.finish()
     }
 
-    private suspend fun request(system: String, messages: List<Message>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true): Request {
+    private fun wireMessages(system: String, messages: List<Message>, replayReasoning: Boolean): List<JsonObject> {
+        // Only requests with tools replay reasoning from an earlier tool step.
+        val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
+            messages.flatMap { serialize(it, replayReasoning) }
+        val repaired = repairToolSequence(wire)
+        return if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(repaired) else repaired
+    }
+
+    private suspend fun request(wire: List<JsonObject>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true): Request {
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
-            // 思考只在带工具的请求里回传(工具调用一步接一步时要接着想);不带工具的旁路调用不需要
-            val replayReasoning = tools.isNotEmpty()
-            val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
-                messages.flatMap { serialize(it, replayReasoning) }
-            put("messages", JsonArray(if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(wire) else wire))
+            put("messages", JsonArray(wire))
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
             if (stream) {
                 put("stream", true)
@@ -113,6 +124,52 @@ class OpenAiCompatModel(
             .apply { if (!apiKey.isNullOrEmpty()) headerOrReject("Authorization", "Bearer $apiKey") }
             .postInference(InferenceProtocol.Chat, payload)
             .build()
+    }
+
+    /** Close each assistant tool group before the next non-tool message. */
+    private fun repairToolSequence(wire: List<JsonObject>): List<JsonObject> = buildList {
+        val pending = mutableListOf<String>()
+        val orphans = mutableListOf<String>()
+        var missingCount = 0
+        var orphanCount = 0
+
+        fun closeGroup() {
+            missingCount += pending.size
+            for (id in pending) {
+                add(buildJsonObject {
+                    put("role", "tool")
+                    put("tool_call_id", id)
+                    put("content", """{"ok":false,"error":{"code":"not_executed","message":"未执行"}}""")
+                })
+            }
+            pending.clear()
+            if (orphans.isNotEmpty()) {
+                add(buildJsonObject {
+                    put("role", "assistant")
+                    put("content", orphans.joinToString("\n\n", prefix = "以下历史工具结果缺少对应调用，仅供参考。\n"))
+                })
+                orphanCount += orphans.size
+                orphans.clear()
+            }
+        }
+
+        for (message in wire) {
+            if (message.getValue("role").jsonPrimitive.content == "tool") {
+                val id = message.getValue("tool_call_id").jsonPrimitive.content
+                if (pending.remove(id)) add(message)
+                else orphans += message.getValue("content").jsonPrimitive.content
+            } else {
+                closeGroup()
+                add(message)
+                (message["tool_calls"] as? JsonArray)?.forEach { call ->
+                    pending += call.jsonObject.getValue("id").jsonPrimitive.content
+                }
+            }
+        }
+        closeGroup()
+        if (missingCount + orphanCount > 0) {
+            logger.warning("Repaired model tool history (missing results: $missingCount, orphan results: $orphanCount)")
+        }
     }
 
     /**
@@ -427,9 +484,17 @@ internal enum class ReasoningVia(val wire: String, val field: String?) {
 
         fun ofField(name: String?): ReasoningVia? = fields.firstOrNull { it.field == name }
 
+        private fun metadata(opaque: String?): JsonObject? =
+            opaque?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+
+        /** App-authored tool calls have no reasoning trace, but a reasoning replay can require the field. */
+        fun emptyAppToolReplay(parts: List<Part>): Part.Thinking? = parts.filterIsInstance<Part.Thinking>()
+            .firstOrNull { metadata(it.opaque)?.get("via") == JsonPrimitive(ReasoningContent.wire) }
+            ?.copy(text = "")
+
         /** [opaque] 是从 [endpoint] 收到的思考时给出它的位置;别处来的、认不出的为 null。 */
         fun of(opaque: String?, endpoint: String): ReasoningVia? {
-            val o = opaque?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return null
+            val o = metadata(opaque) ?: return null
             if ((o["endpoint"] as? JsonPrimitive)?.contentOrNull != endpoint) return null
             val via = (o["via"] as? JsonPrimitive)?.contentOrNull
             return entries.firstOrNull { it.wire == via }

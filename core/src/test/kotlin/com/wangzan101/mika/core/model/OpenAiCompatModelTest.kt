@@ -11,6 +11,10 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -231,6 +235,62 @@ class OpenAiCompatModelTest {
     }
 
     private val tools = listOf(ToolSpec("phone_tap", "d", """{"type":"object"}"""))
+
+    @Test fun repairsPartialToolGroupsAndOrphanResultsOnBothRequestPaths() = runTest {
+        val history = listOf(
+            Message(Role.Tool, listOf(Part.ToolResult("trimmed", "保留旧结果", false)), Author.Mika),
+            user.single(),
+            Message(Role.Assistant, listOf(
+                Part.ToolCall("present", "phone_tap", "{}"), Part.ToolCall("missing", "phone_tap", "{}"),
+            ), Author.Mika),
+            Message(Role.Tool, listOf(
+                Part.ToolResult("stray", "另一条旧结果", false),
+                Part.ToolResult("present", "已经执行", false),
+                Part.ToolResult("present", "额外回执", false),
+            ), Author.Mika),
+            user.single(),
+            Message(Role.Assistant, listOf(Part.ToolCall("present", "phone_tap", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("present", "同编号的新回执", false)), Author.Mika),
+            Message(Role.Assistant, listOf(Part.ToolCall("last", "phone_tap", "{}")), Author.Mika),
+        )
+        val warnings = mutableListOf<String>()
+        val logger = Logger.getLogger(OpenAiCompatModel::class.java.name)
+        val handler = object : Handler() {
+            override fun publish(record: LogRecord) { if (record.level == Level.WARNING) warnings += record.message }
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        logger.addHandler(handler)
+        try {
+            val model = model()
+            for (stream in listOf(false, true)) {
+                warnings.clear()
+                if (stream) server.enqueue(ok("""{"error":{"message":"Unsupported stream_options"}}""").setResponseCode(400))
+                server.enqueue(ok("""{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}"""))
+                if (stream) model.completeStreaming("s", history, tools) {} else model.complete("s", history, tools)
+                val first = body()
+                if (stream) {
+                    val retry = body()
+                    assertFalse("stream_options" in retry)
+                    assertEquals(first.getValue("messages"), retry.getValue("messages"))
+                }
+                val messages = first.getValue("messages").jsonArray.map { it.jsonObject }
+                assertEquals(listOf("system", "assistant", "user", "assistant", "tool", "tool", "assistant",
+                    "user", "assistant", "tool", "assistant", "tool"), messages.map { it.getValue("role").jsonPrimitive.content })
+                assertEquals(listOf("present", "missing", "present", "last"), messages.mapNotNull { it["tool_call_id"]?.jsonPrimitive?.content })
+                assertEquals("已经执行", messages[4].getValue("content").jsonPrimitive.content)
+                assertEquals("同编号的新回执", messages[9].getValue("content").jsonPrimitive.content)
+                for (index in listOf(5, 11)) assertTrue("未执行" in messages[index].getValue("content").jsonPrimitive.content)
+                assertTrue("保留旧结果" in messages[1].getValue("content").jsonPrimitive.content)
+                val orphanText = messages[6].getValue("content").jsonPrimitive.content
+                assertTrue("另一条旧结果" in orphanText && "额外回执" in orphanText)
+                assertEquals(listOf("Repaired model tool history (missing results: 2, orphan results: 3)"), warnings)
+            }
+        } finally {
+            logger.removeHandler(handler)
+        }
+    }
+
     private val endpoint get() = server.url("/v1/chat/completions").toString()
     private fun texts(parts: List<Part>) = parts.map { if (it is Part.Thinking) it.text else it }
 

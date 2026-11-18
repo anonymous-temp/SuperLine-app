@@ -406,8 +406,9 @@ class PersonalAgent(
                                 appCalls += submit to toolResult(submit)
                             }
                         }
+                        val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)
                         for ((call, result) in appCalls) {
-                            history += Message(Role.Assistant, listOf(call), Author.Mika)
+                            history += Message(Role.Assistant, listOfNotNull(appReplay, call), Author.Mika)
                             history += Message(Role.Tool, listOf(result), Author.Mika)
                         }
                     }
