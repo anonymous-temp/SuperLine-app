@@ -135,6 +135,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
                 { BuildConfig.SUPERLINE_BASE_URL.trimEnd('/') + "/mcp" }
             } else null,
             // Super-Line: A device-scoped native decision supplies a one-use credential.
+            managedMemoryEnabled = { memory.settings().switches.value.useMemory },
             managedConfirm = { run, operation ->
                 managedInstallation.confirmation?.await(run, operation)
                     ?: com.superline.core.mcp.ConfirmGrant.Blocked("请打开 Super-Line 确认后再办。")

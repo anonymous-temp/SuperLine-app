@@ -92,6 +92,17 @@ class SuperlineClient(
             ?: throw IOException("Invalid patient page link")
     }
 
+    internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
+        val response = post("/app/v1/turns", buildJsonObject {
+            put("request_id", turn.requestId)
+            put("turn", Json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(
+                com.superline.core.personal.PersonalTurnPart.serializer(),
+            ), turn.parts))
+        })
+        return response["memory_unavailable"] != JsonPrimitive(true) &&
+            (response["accepted"] as? JsonPrimitive)?.let { !it.isString && it.booleanOrNull != null } == true
+    }
+
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
     private val modelBase = origin.resolve("/v1").toString()

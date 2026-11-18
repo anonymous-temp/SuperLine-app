@@ -10,7 +10,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Test
-import kotlin.test.*
+import org.junit.Assert.*
 
 class ConfirmDispatchTest {
     @Test fun protectedCallsRequireForegroundDecisionAndKeepCredentialOnWire() = runBlocking {

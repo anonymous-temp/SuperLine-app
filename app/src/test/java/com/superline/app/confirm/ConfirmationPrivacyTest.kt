@@ -17,7 +17,7 @@ class ConfirmationPrivacyTest {
             Part.ToolResult("id", """{"confirm_token":"forged-value","message":"$token"}""", true))
         var modelInput = ""
         val delegate = object : StreamingChatModel {
-            override val capabilities = Capabilities(toolCalls = true)
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 4096, reasoning = false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 modelInput = system + Json.encodeToString(messages) + tools.toString()
                 return ModelReply(parts, StopReason.ToolUse, null)

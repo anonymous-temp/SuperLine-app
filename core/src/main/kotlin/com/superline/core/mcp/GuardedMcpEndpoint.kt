@@ -49,17 +49,19 @@ sealed interface ConfirmGrant {
 
 class GuardedMcpEndpoint(
     private val raw: McpEndpoint,
+    private val allowTool: (String) -> Boolean = { true },
     private val approve: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant,
 ) : McpEndpoint by raw, Closeable {
     private val catalogue = raw.tools().groupBy { it.name }
 
-    override fun tools() = raw.tools().map { tool ->
+    override fun tools() = raw.tools().filter { allowTool(it.name) }.map { tool ->
         if (tool.name in protected || tool.annotations.superlineConfirm != null) tool.copy(
             inputSchema = withoutConfirmationSchema(tool.inputSchema),
         ) else tool
     }
 
     override suspend fun call(name: String, arguments: JsonObject): McpResult {
+        if (!allowTool(name)) return failure("这项操作当前不可用。")
         val descriptors = catalogue[name].orEmpty()
         val kind = protected[name]
         if (kind == null && descriptors.none { it.annotations.superlineConfirm == true }) {

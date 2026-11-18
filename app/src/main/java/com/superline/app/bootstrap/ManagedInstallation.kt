@@ -60,6 +60,12 @@ class ManagedInstallation(private val app: MikaApp) {
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
 
+    internal fun memoryOwner(config: BootstrapConfig? = this.config): String? =
+        config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
+
+    internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
+        if (memoryOwner() != turn.owner) false else client?.submitTurn(turn) ?: false
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

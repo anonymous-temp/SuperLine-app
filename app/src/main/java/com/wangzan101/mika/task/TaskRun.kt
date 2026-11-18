@@ -868,7 +868,12 @@ class TaskRun(
             val speed = FeatureFlags.get(service).speedFlags()
             // 记忆与个人技能:进程内同一份;总开关关着就不给记忆(不检索、不注入、不提取、没有记忆工具)
             val switches = memoryRuntime.settings().switches.value.let { sw ->
-                sw.copy(learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills, autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember)
+                // Super-Line: Managed conversations use server memory, including delegated work.
+                sw.copy(
+                    useMemory = sw.useMemory && !com.superline.app.bootstrap.ManagedInstallation.enabled,
+                    learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills,
+                    autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember,
+                )
             }
             val memory = if (switches.useMemory) withContext(Dispatchers.IO) { memoryRuntime.store() } else null
             val taskMemory = if (switches.taskMemoryEnabled) withContext(Dispatchers.IO) { memoryRuntime.taskMemory() } else null
@@ -1496,6 +1501,8 @@ class TaskRun(
      * 开关关着、没有运行编号、没读到事件、没什么可记的都不记。
      */
     private suspend fun rememberTask() {
+        // Super-Line: Do not write delegated task summaries into upstream local memory.
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled) return
         val runId = _runId.value ?: return
         val settings = memoryRuntime.settings()
         if (!settings.switches.value.taskMemoryEnabled) return
