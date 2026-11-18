@@ -69,7 +69,12 @@ class ManagedInstallation(private val app: MikaApp) {
         config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
-        if (memoryOwner() != turn.owner) false else client?.submitTurn(turn) ?: false
+        if (memoryOwner() != turn.owner) false else try {
+            client?.submitTurn(turn) ?: false
+        } catch (e: com.superline.app.net.SuperlineHttpError) {
+            // A refused turn would block every later one; only transient statuses are retried.
+            if (com.superline.app.net.SuperlineClient.permanentRejection(e.status)) true else throw e
+        }
 
     // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
     internal fun readTools(scope: kotlinx.coroutines.CoroutineScope) =

@@ -224,6 +224,8 @@ class SuperlineClient(
     private fun JsonObject.date() = ServerDate(string("today"), string("server_time"))
 
     companion object {
+        /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */
+        fun permanentRejection(status: Int) = status in 400..499 && status !in setOf(401, 403, 408, 425, 429)
         val modelCapabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 32_768, reasoning = false)
     }
 }

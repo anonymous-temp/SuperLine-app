@@ -52,7 +52,9 @@ fun completePersonalTurn(
         }
     val userParts = users.filter { it.role == "user" && it.taskId == null && !it.error }.flatMap(::partsOf)
     val parts = userParts + partsOf(answer).take(MAX_PARTS - userParts.size)
-    return next.copy(turnOutbox = state.turnOutbox + PersonalOutboxTurn(owner, "turn-${answer.id}", parts))
+    // Inbox reply IDs repeat for the same patient after a reinstall; the creation time keeps the server's
+    // request ID unique while the stored outbox entry keeps it stable across retries.
+    return next.copy(turnOutbox = state.turnOutbox + PersonalOutboxTurn(owner, "turn-${answer.id}-${answer.at}", parts))
 }
 
 private fun splitText(text: String): List<String> = buildList {

@@ -32,6 +32,19 @@ class TurnOutboxTest {
         assertEquals(turn.requestId, done.turnOutbox.single().requestId)
     }
 
+    @Test fun theSameInboxReplyOnAReinstalledAppGetsANewServerRequestId() {
+        // Inbox reply IDs come from the server message ID, so a reinstall reproduces them with other text.
+        val first = completePersonalTurn(PersonalState(), emptyList(),
+            PersonalMessage("inbox:1:reply", "assistant", "第一次续说", 1_000), "subject").turnOutbox.single()
+        val second = completePersonalTurn(PersonalState(), emptyList(),
+            PersonalMessage("inbox:1:reply", "assistant", "重装后的续说", 9_000), "subject").turnOutbox.single()
+        assertNotEquals(first.requestId, second.requestId)
+        for (id in listOf(first.requestId, second.requestId)) assertTrue(id, id.matches(Regex("[A-Za-z0-9_.:-]{8,80}")))
+        val uuid = completePersonalTurn(PersonalState(), emptyList(),
+            PersonalMessage(java.util.UUID.randomUUID().toString(), "assistant", "回答", Long.MAX_VALUE), "subject")
+        assertTrue(uuid.turnOutbox.single().requestId.length <= 80)
+    }
+
     @Test fun responseLossRestartAndConcurrentEnqueueRetrySameIdInOrderAndIsolateOwner() = runTest {
         val u = PersonalMessage("u", "user", "原话", 2000, handled = false)
         val s = PersonalState(messages = listOf(u))
