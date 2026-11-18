@@ -48,6 +48,9 @@ data class McpAnnotations(
     val destructiveHint: Boolean? = null,
     val openWorldHint: Boolean? = null,
     val title: String? = null,
+    // Super-Line: Let strict read-only callers reject confirmation and malformed risk hints.
+    val confirmRequired: Boolean? = null,
+    val malformedRisk: Boolean = false,
 )
 
 data class McpToolDescriptor(
@@ -59,7 +62,11 @@ data class McpToolDescriptor(
     val title: String? = null,
 )
 
-data class McpResult(val text: String, val isError: Boolean = false, val costUnits: Long = 0)
+data class McpResult(
+    val text: String, val isError: Boolean = false, val costUnits: Long = 0,
+    // Super-Line: Retry a read only for an RPC/transport failure, not a tool error envelope.
+    val transportFailure: Boolean = false,
+)
 
 /** resources/list 的一项;v1 只用 uri/name/description 给模型看。 */
 data class McpResourceDescriptor(

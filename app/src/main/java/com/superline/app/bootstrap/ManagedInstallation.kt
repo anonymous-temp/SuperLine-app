@@ -42,6 +42,13 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
+    // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
+    internal fun readTools(scope: kotlinx.coroutines.CoroutineScope) =
+        if (!enabled) null else com.superline.app.personal.ManagedReadTools(scope, app.mcpServers,
+            { config?.mcp?.takeIf { it.trustReadonly }?.url }, token) {
+            app.memory.settings().switches.value.useMemory
+        }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

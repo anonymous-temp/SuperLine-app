@@ -294,6 +294,22 @@ class McpServerStore(
         return connection
     }
 
+    // Super-Line: Open only the authenticated managed server for personal reads.
+    @Synchronized internal fun managedReadConfig(url: String?, expectedToken: String): McpServerConfig? {
+        val id = com.superline.app.bootstrap.ManagedSettings.MCP_ID
+        val config = servers.value.singleOrNull { it.id == id } ?: return null
+        return config.takeIf {
+            url != null && url == managedUrl?.invoke() && it.url == url && it.enabled &&
+                it.transport == "streamable-http" && it.auth == "token" && it.headers.isEmpty() &&
+                it.trust == "trust-annotations" && validate(it) == null &&
+                expectedToken.isNotBlank() && token(id) == expectedToken
+        }
+    }
+
+    internal suspend fun openManagedRead(config: McpServerConfig, expectedToken: String) =
+        if (managedReadConfig(config.url, expectedToken) != config) null
+        else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE).getOrNull()
+
     private suspend fun open(
         config: McpServerConfig,
         headers: Map<String, String>,

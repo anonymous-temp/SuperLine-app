@@ -10,6 +10,10 @@ import kotlinx.serialization.json.longOrNull
 /** 服务端工具描述的统一解析;HTTP/SSE 两种传输共用同一套风险注解读取。 */
 internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
     val annotations = o["annotations"] as? JsonObject
+    // Super-Line: Keep legacy MCP risk parsing and expose malformed flags for strict managed reads.
+    val riskFields = listOf("readOnlyHint", "destructiveHint", "openWorldHint", "x-superline-confirm")
+    fun strictFlag(key: String) =
+        (annotations?.get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
     return McpToolDescriptor(
         name = (o["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
         description = (o["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
@@ -18,6 +22,8 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
             readOnlyHint = (annotations?.get("readOnlyHint") as? JsonPrimitive)?.booleanOrNull,
             destructiveHint = (annotations?.get("destructiveHint") as? JsonPrimitive)?.booleanOrNull,
             openWorldHint = (annotations?.get("openWorldHint") as? JsonPrimitive)?.booleanOrNull,
+            confirmRequired = strictFlag("x-superline-confirm"),
+            malformedRisk = riskFields.any { annotations?.containsKey(it) == true && strictFlag(it) == null },
             title = (annotations?.get("title") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
         ),
         estimatedCostUnits = (o["estimatedCostUnits"] as? JsonPrimitive)?.longOrNull ?: 0,

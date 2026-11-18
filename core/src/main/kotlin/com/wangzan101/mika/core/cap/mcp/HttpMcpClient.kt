@@ -93,9 +93,10 @@ class HttpMcpEndpoint private constructor(
                 put("arguments", arguments)
             })
         } catch (e: McpClientException) {
-            return McpResult(e.message.orEmpty(), isError = true)
+            // Super-Line: Managed reads can refresh a disconnected session once.
+            return McpResult(e.message.orEmpty(), isError = true, transportFailure = true)
         } catch (e: IOException) {
-            return McpResult("MCP server request failed: ${e.message ?: e.javaClass.simpleName}", isError = true)
+            return McpResult("MCP server request failed: ${e.message ?: e.javaClass.simpleName}", isError = true, transportFailure = true)
         }
         return try {
             mcpToolResult(result)

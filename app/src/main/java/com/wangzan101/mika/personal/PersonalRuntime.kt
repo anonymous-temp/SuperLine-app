@@ -97,8 +97,9 @@ class PersonalRuntime(private val app: MikaApp) {
         }
     }
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
+    private val readTools = app.managedInstallation.readTools(scope)
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
-        promptContext = app.managedInstallation.promptContext())
+        promptContext = app.managedInstallation.promptContext(), toolRegistry = readTools)
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }
@@ -122,6 +123,8 @@ class PersonalRuntime(private val app: MikaApp) {
     }
 
     init {
+        // Super-Line: Warm the managed catalogue independently of the first question.
+        scope.launch { readTools?.snapshot() }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }
