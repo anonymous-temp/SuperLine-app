@@ -48,6 +48,8 @@ data class McpAnnotations(
     val destructiveHint: Boolean? = null,
     val openWorldHint: Boolean? = null,
     val title: String? = null,
+    // Super-Line: Custom server confirmation marker.
+    val superlineConfirm: Boolean? = null,
 )
 
 data class McpToolDescriptor(

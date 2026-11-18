@@ -15,6 +15,9 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
         description = (o["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
         inputSchema = o["inputSchema"] as? JsonObject ?: JsonObject(emptyMap()),
         annotations = McpAnnotations(
+            // Super-Line: Only a JSON boolean can opt in to protected dispatch.
+            superlineConfirm = (annotations?.get("x-superline-confirm") as? JsonPrimitive)
+                ?.takeUnless { it.isString }?.booleanOrNull,
             readOnlyHint = (annotations?.get("readOnlyHint") as? JsonPrimitive)?.booleanOrNull,
             destructiveHint = (annotations?.get("destructiveHint") as? JsonPrimitive)?.booleanOrNull,
             openWorldHint = (annotations?.get("openWorldHint") as? JsonPrimitive)?.booleanOrNull,
