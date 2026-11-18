@@ -303,10 +303,11 @@ class McpServerStore(
         return connection
     }
 
-    // Super-Line: Internal memory shares the same destination check and protected transport.
-    internal suspend fun managedMemoryCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
-        require(name in setOf("mem_open", "mem_remember", "mem_recall"))
+    // Super-Line: Internal memory and trial recovery share the protected transport.
+    internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
+        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result"))
         val config = _servers.value.single { it.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID && it.enabled }
+        check(config.url == managedUrl?.invoke())
         val endpoint = open(config, authHeaders(config), SETTINGS_WORKSPACE, internalMemory = true).getOrThrow()
         try { return endpoint.call(name, arguments) }
         finally { (endpoint as? Closeable)?.close() }

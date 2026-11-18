@@ -105,6 +105,7 @@ class SuperlineClient(
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
+    internal val managedMcpUrl = origin.resolve("/mcp").toString()
     private val modelBase = origin.resolve("/v1").toString()
 
     fun model(name: String, apiKey: String = token()) = ManagedProxyModel(OpenAiCompatModel(

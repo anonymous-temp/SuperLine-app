@@ -32,7 +32,7 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
         is Part.Thinking -> part.copy(text = safeConfirmationText(part.text), opaque = part.opaque?.let(::safeConfirmationText))
         is Part.ToolCall -> part.copy(
             argsJson = parseObject(part.argsJson)?.let { safeConfirmationJson(it).toString() }
-                ?: safeConfirmationText(part.argsJson),
+                ?: if ("confirm_token" in part.argsJson.lowercase()) "{}" else safeConfirmationText(part.argsJson),
             opaque = part.opaque?.let(::safeConfirmationText),
         )
         is Part.ToolResult -> part.copy(

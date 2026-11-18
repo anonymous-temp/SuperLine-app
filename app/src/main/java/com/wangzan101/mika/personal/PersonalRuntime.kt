@@ -105,7 +105,7 @@ class PersonalRuntime(private val app: MikaApp) {
     private val memorySettings by lazy { app.memory.settings().switches }
     private val serverMemory = managed?.let {
         ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }) { name, arguments ->
-            app.mcpServers.managedMemoryCall(name, arguments)
+            app.mcpServers.managedInternalCall(name, arguments)
         }
     }
 

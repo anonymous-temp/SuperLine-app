@@ -72,6 +72,24 @@ class ConfirmCoordinatorTest {
         assertEquals(original.requestId, (retry.await() as ConfirmGrant.Approved).requestId)
     }
 
+    @Test fun recoveredTrialChecksItsResultBeforeIssuingAnotherCard() = runBlocking {
+        val journal = InMemoryConfirmJournal().apply { save("trial:SLT-0007", "request-previous") }
+        var checks = 0
+        val coordinator = ConfirmCoordinator({ summary }, { _, _ -> error("unexpected mint") }, journal,
+            recoverTrial = {
+                assertEquals(op, it)
+                checks++
+                if (checks == 1) TrialRecovery.Unknown else TrialRecovery.Submitted
+            },
+        )
+        coordinator.foreground(owner, true)
+        assertTrue((coordinator.await(run, op) as ConfirmGrant.Blocked).feedback.contains("正在核对"))
+        assertTrue((coordinator.await(run, op) as ConfirmGrant.Blocked).feedback.contains("已在核对"))
+        assertEquals(2, checks)
+        assertNull(journal.requestId("trial:SLT-0007"))
+        assertNull(coordinator.pending.value)
+    }
+
     @Test fun appApiFetchesIndependentSummaryAndMintsOnlyOnExplicitDecision() = runBlocking {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)

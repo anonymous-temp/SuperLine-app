@@ -31,7 +31,7 @@ class ConfirmDispatchTest {
                 ]}"""
                 "tools/call" -> {
                     calls += msg.getValue("params").jsonObject
-                    """{"structuredContent":{"ok":true,"data":{"confirm_token":"$token","safe":"$token","another":"receipt"}}}"""
+                    """{"content":[{"type":"text","text":"兼容提示"}],"structuredContent":{"ok":true,"data":{"confirm_token":"$token","safe":"$token","another":"receipt"}}}"""
                 }
                 else -> "{}"
             }
@@ -55,6 +55,23 @@ class ConfirmDispatchTest {
         val run = ConfirmRun("test-run", "test-conversation")
         assertTrue(endpoint.call("booking_submit", args).isError)
         assertTrue(withManagedInvocation(run, Origin.Batch(0)) { endpoint.call("booking_submit", args) }.isError)
+        withConfirmRun(run) {
+            withManagedAction(Origin.Model(0), autonomous = false) {
+                for (origin in listOf(Origin.Batch(0), Origin.Script(0), Origin.Replay, Origin.McpTool(0))) {
+                    assertTrue(withManagedAction(origin, autonomous = false) { endpoint.call("booking_submit", args) }.isError)
+                }
+            }
+            assertTrue(withManagedAction(Origin.Model(0), autonomous = true) { endpoint.call("booking_submit", args) }.isError)
+        }
+        val missingAnnotation = object : com.wangzan101.mika.core.cap.mcp.McpEndpoint by raw {
+            override fun tools() = raw.tools().map { tool ->
+                if (tool.name != "booking_submit") tool else tool.copy(
+                    annotations = tool.annotations.copy(superlineConfirm = null),
+                )
+            }
+        }
+        val unavailable = GuardedMcpEndpoint(missingAnnotation) { _, _ -> error("unreviewed submission") }
+        assertTrue(withManagedInvocation(run, Origin.Model(0)) { unavailable.call("booking_submit", args) }.isError)
         assertTrue(withManagedInvocation(null, Origin.Model(0)) { endpoint.call("booking_submit", args) }.isError)
         for (name in listOf("unknown", "broken")) {
             assertTrue(withManagedInvocation(run, Origin.Model(0)) { endpoint.call(name, args) }.isError)

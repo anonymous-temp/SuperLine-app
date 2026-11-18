@@ -75,15 +75,17 @@ suspend fun drainPersonalTurns(
         while (true) {
             val turn = store.state.map { s -> s.turnOutbox.firstOrNull { it.owner == owner } }.first { it != null }
                 ?: continue
-            val accepted = try { send(turn) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
-            if (accepted) {
-                store.update { state ->
-                    state.copy(turnOutbox = state.turnOutbox.filterNot { it.owner == owner && it.requestId == turn.requestId })
+            val accepted = try {
+                send(turn).also { acknowledged ->
+                    if (acknowledged) store.update { state ->
+                        state.copy(turnOutbox = state.turnOutbox.filterNot { it.owner == owner && it.requestId == turn.requestId })
+                    }
                 }
-                backoff = 2_000L
-            } else {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            if (accepted) backoff = 2_000L
+            else {
                 delay(backoff)
                 backoff = (2 * backoff).coerceAtMost(300_000)
             }

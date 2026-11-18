@@ -408,6 +408,10 @@ class AndroidScreen(
     }
 
     override suspend fun systemCommand(command: String): SystemCommandResult? = withContext(Dispatchers.IO) {
+        // Super-Line: Unrestricted system commands cannot be scoped to the consent-free task display.
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
+            return@withContext SystemCommandResult(-1, "System commands are unavailable in managed tasks.")
+        }
         if (!hasDisplay) return@withContext null
         val result = shell.runSystemCommand(displayId, command)
         SystemCommandResult(result.getInt("exitCode", -1), result.getString("output").orEmpty())

@@ -132,7 +132,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             java.io.File(filesDir, "settings"),
             com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-servers"),
             managedUrl = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
-                { BuildConfig.SUPERLINE_BASE_URL.trimEnd('/') + "/mcp" }
+                { managedInstallation.mcpUrl }
             } else null,
             // Super-Line: A device-scoped native decision supplies a one-use credential.
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal enum class TrialRecovery { None, Submitted, Unknown }
 internal enum class ConfirmChoice { Approve, Decline, Dismiss }
 
 internal data class PendingConfirm(
@@ -34,6 +35,7 @@ internal class ConfirmCoordinator(
     private val decideOnServer: suspend (ConfirmOperation, Boolean) -> String?,
     private val journal: ConfirmJournal,
     private val waitMs: Long = 120_000,
+    private val recoverTrial: suspend (ConfirmOperation) -> TrialRecovery = { TrialRecovery.None },
 ) {
     private val queue = Mutex()
     private val lock = Any()
@@ -85,6 +87,16 @@ internal class ConfirmCoordinator(
         }
         check(summary is ConfirmSummary)
         val previous = journal.requestId(key)
+        if (previous != null && operation.kind == ConfirmKind.Trial) {
+            when (recoverTrial(operation)) {
+                TrialRecovery.Unknown -> return blocked("正在核对提交结果，请先查看当前状态。")
+                TrialRecovery.Submitted -> {
+                    journal.complete(key)
+                    return blocked("这项试验已在核对或已完成，请查看核对结果。")
+                }
+                TrialRecovery.None -> Unit
+            }
+        }
         val parent = checkNotNull(currentCoroutineContext()[Job])
         val response = CompletableDeferred<ConfirmChoice>()
         val request = Active(UUID.randomUUID().toString(), parent, response)

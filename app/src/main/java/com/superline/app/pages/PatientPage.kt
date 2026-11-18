@@ -21,15 +21,23 @@ internal class PatientPagePolicy(private val origin: HttpUrl, private val page: 
         }
     }
 
-    fun isPage(url: HttpUrl): Boolean = sameOrigin(url) && url.encodedPath == page.path && url.query == null
+    fun linkedPage(url: HttpUrl): PatientPage? {
+        if (!sameOrigin(url) || url.query != null || url.fragment != null) return null
+        return PatientPage.entries.firstOrNull { it.path == url.encodedPath }
+    }
+
+    fun isPage(url: HttpUrl): Boolean = linkedPage(url) == page
 
     fun isResource(url: HttpUrl): Boolean = sameOrigin(url) &&
         (url.encodedPath == page.path || url.encodedPath.startsWith("/m/api/") ||
-            url.encodedPath.startsWith("/static/"))
+            url.encodedPath.startsWith("/static/m/") || url.encodedPath.startsWith("/static/vendor/"))
 
     fun isExternalSource(url: HttpUrl, ticket: String, userGesture: Boolean = true): Boolean =
         userGesture && !sameOrigin(url) && url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() &&
-            "t" !in url.queryParameterNames && ticket.isNotEmpty() && ticket !in url.toString()
+            "t" !in url.queryParameterNames && ticket.isNotEmpty() && ticket !in url.toString() &&
+            url.pathSegments.none { ticket in it } && url.queryParameterNames.none { key ->
+                url.queryParameterValues(key).any { value -> value != null && ticket in value }
+            }
 
     private fun sameOrigin(url: HttpUrl): Boolean =
         url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port &&

@@ -111,5 +111,6 @@ internal fun mcpToolResult(result: JsonObject): McpResult {
     val structured = result["structuredContent"]
     val full = if (text.isNotEmpty()) text else structured?.toString().orEmpty()
     val cost = (result["_meta"] as? JsonObject)?.get("costUnits")?.jsonPrimitive?.longOrNull ?: 0L
-    return McpResult(full, isError = isError, costUnits = cost)
+    // Super-Line: Preserve the envelope when the human-readable content is different.
+    return McpResult(full, isError = isError, costUnits = cost, structuredContent = structured as? JsonObject)
 }

@@ -36,6 +36,20 @@ internal class ConfirmApi(private val client: SuperlineClient) {
             put("decision", if (approved) "confirm" else "decline")
         }).wireString("confirm_token")
 
+    companion object {
+        fun trialRecovery(result: com.wangzan101.mika.core.cap.mcp.McpResult): TrialRecovery {
+            val envelope = com.superline.core.mcp.parseObject(result.text)
+            if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) return TrialRecovery.Unknown
+            val runs = (envelope["data"] as? JsonObject)?.get("runs") as? JsonArray ?: return TrialRecovery.Unknown
+            val status = (runs.firstOrNull() as? JsonObject)?.wireString("status")
+            return when {
+                runs.isEmpty() || status == "failed" -> TrialRecovery.None
+                status in setOf("queued", "running", "done") -> TrialRecovery.Submitted
+                else -> TrialRecovery.Unknown
+            }
+        }
+    }
+
     private fun booking(data: JsonObject): ConfirmSummaryResult {
         if (data.wireString("status") == "submitted") {
             require((data["booking_ids"] as? JsonArray)?.isNotEmpty() == true)

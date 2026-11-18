@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class PatientPageActivity : ComponentActivity() {
+    private var selectedPage by mutableStateOf(PatientPage.Trajectory)
     private var error by mutableStateOf(false)
     private var loading by mutableStateOf(true)
     private var obtainingLink = false
@@ -37,8 +38,8 @@ class PatientPageActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = PatientPage.entries.firstOrNull { it.key == intent.getStringExtra(EXTRA_PAGE) }
-            ?: return finish()
+        val key = savedInstanceState?.getString(EXTRA_PAGE) ?: intent.getStringExtra(EXTRA_PAGE)
+        selectedPage = PatientPage.entries.firstOrNull { it.key == key } ?: return finish()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme {
@@ -46,7 +47,7 @@ class PatientPageActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = ::finish) { Text("返回") }
-                        Text(page.title, style = MaterialTheme.typography.titleLarge)
+                        Text(selectedPage.title, style = MaterialTheme.typography.titleLarge)
                     }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         AndroidView(
@@ -54,7 +55,7 @@ class PatientPageActivity : ComponentActivity() {
                                 WebView(context).also { view ->
                                     web = view
                                     configure(view)
-                                    load(page, view)
+                                    load(selectedPage, view)
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -70,7 +71,7 @@ class PatientPageActivity : ComponentActivity() {
                                     Text("现在打不开此页面。")
                                     Button(onClick = {
                                         expiry = PageExpiryRetry()
-                                        web?.let { load(page, it) }
+                                        web?.let { load(selectedPage, it) }
                                     }) { Text("重试") }
                                 } else CircularProgressIndicator()
                             }
@@ -79,6 +80,11 @@ class PatientPageActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(EXTRA_PAGE, selectedPage.key)
+        super.onSaveInstanceState(outState)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -114,6 +120,13 @@ class PatientPageActivity : ComponentActivity() {
                         val uri = request.url
                         val target = uri.toString().toHttpUrlOrNull() ?: return true
                         if (policy.isPage(target) || target == link) return false
+                        val otherPage = policy.linkedPage(target)
+                        if (otherPage != null && request.hasGesture()) {
+                            selectedPage = otherPage
+                            expiry = PageExpiryRetry()
+                            load(otherPage, view)
+                            return true
+                        }
                         if (policy.isExternalSource(target, ticket, request.hasGesture())) {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
                                 .onFailure { Toast.makeText(this@PatientPageActivity, "打不开这个出处。", Toast.LENGTH_SHORT).show() }

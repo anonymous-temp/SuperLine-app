@@ -25,7 +25,8 @@ private class ConfirmTask(val run: ConfirmRun?) : AbstractCoroutineContextElemen
 }
 
 suspend fun <T> withConfirmRun(run: ConfirmRun?, block: suspend () -> T): T =
-    if (run == null) block() else withContext(ConfirmTask(run)) { block() }
+    if (run == null && coroutineContext[ConfirmTask] == null) block()
+    else withContext(ConfirmTask(run)) { block() }
 
 suspend fun <T> withManagedAction(origin: Origin, autonomous: Boolean, block: suspend () -> T): T {
     val current = coroutineContext[ConfirmTask] ?: return block()
@@ -66,7 +67,9 @@ class GuardedMcpEndpoint(
         val kind = protected[name]
         if (kind == null && descriptors.none { it.annotations.superlineConfirm == true }) {
             val result = raw.call(name, safeConfirmationJson(arguments) as JsonObject)
-            return result.copy(text = safeConfirmationText(result.text))
+            val text = (result.structuredContent ?: parseObject(result.text))
+                ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
+            return McpResult(text, result.isError, result.costUnits)
         }
         val annotation = descriptors.singleOrNull()?.annotations
         if (kind == null || annotation?.superlineConfirm != true || annotation.readOnlyHint == true) {
@@ -92,7 +95,7 @@ class GuardedMcpEndpoint(
                 put("request_id", grant.requestId ?: operation.suggestedRequestId)
                 put("confirm_token", grant.token)
             })
-            val envelope = parseObject(result.text)
+            val envelope = result.structuredContent ?: parseObject(result.text)
             if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
                 return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
                     "confirm_required", "confirm_invalid", "confirm_expired" ->
@@ -103,8 +106,9 @@ class GuardedMcpEndpoint(
                 }
             }
             submitted = true
-            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings")
-            return result.copy(text = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString())
+            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
+            val safe = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString()
+            return McpResult(safe, costUnits = result.costUnits)
         } finally {
             grant.finished(submitted)
         }

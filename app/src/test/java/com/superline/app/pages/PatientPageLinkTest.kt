@@ -39,6 +39,8 @@ class PatientPageLinkTest {
             approved.replace("trusted.test", "user@trusted.test"),
             "${approved}&extra=1", "${approved}#fragment", approved.substringBefore('?'),
         )) assertNull(invalid, policy.signedLink(invalid))
+        assertEquals(PatientPage.Trajectory, policy.linkedPage("http://trusted.test:8791/m/trajectory".toHttpUrl()))
+        assertNull(policy.linkedPage("http://trusted.test:8791/m/trajectory?t=signed".toHttpUrl()))
         assertTrue(policy.isResource("http://trusted.test:8791/m/api/memory".toHttpUrl()))
         assertFalse(policy.isResource("http://trusted.test:8791/app/v1/bootstrap".toHttpUrl()))
         assertFalse(policy.isResource("https://example.test/image".toHttpUrl()))
