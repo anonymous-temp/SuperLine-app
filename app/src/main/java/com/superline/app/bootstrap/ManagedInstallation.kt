@@ -49,6 +49,19 @@ class ManagedInstallation(private val app: MikaApp) {
             app.memory.settings().switches.value.useMemory
         }
 
+    private val cardScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var cardCache: com.superline.app.cards.CardRepository? = null
+
+    @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
+        val active = config?.patient?.id
+        if (active == null || client == null) {
+            cardCache = null
+            return null
+        }
+        return cardCache?.takeIf { it.patient == active }
+            ?: com.superline.app.cards.CardRepository(active, cardScope, client::card).also { cardCache = it }
+    }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

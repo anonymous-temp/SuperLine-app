@@ -1,6 +1,7 @@
 package com.superline.app.net
 
 import com.superline.app.Product
+import com.superline.core.cards.CardReference
 import com.superline.app.bootstrap.BootstrapConfig
 import com.superline.app.bootstrap.ServerDate
 import com.wangzan101.mika.core.model.Capabilities
@@ -85,6 +86,11 @@ class SuperlineClient(
     }
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
+
+    suspend fun card(id: String): JsonObject {
+        require(CardReference.valid(id))
+        return get("/app/v1/cards/$id")
+    }
 
     private val modelBase = origin.resolve("/v1").toString()
 

@@ -1,0 +1,48 @@
+package com.superline.app.cards
+
+import com.superline.core.cards.CardDto
+import com.superline.core.cards.RecoveryCard
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class CardMappingTest {
+    private val fixture = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/superline/cards.json")).readText()).jsonArray
+    private val id = "card_a1b2c3d4e5f6"
+
+    @Test fun readsPublishedNewsAndRecoveryFixtures() {
+        val news = CardDto.decode("card_9f0e1d2c3b4a", fixture.first().jsonObject)
+        assertEquals(3, news.sections.first().values.size)
+        assertEquals("https://example.org/a", news.source?.url)
+        assertTrue(news.plainText().contains("这不是治疗建议"))
+        val chart = CardDto.decode(id, fixture.last().jsonObject)
+        assertEquals(listOf(2.0, 1.8), chart.recovery?.current?.median)
+        assertNull(chart.recovery?.scenario)
+        assertTrue(chart.plainText().contains("估计"))
+    }
+
+    @Test fun validatesBothBandsAndNeverFillsInvalidPoints() {
+        val base = fixture.last().jsonObject
+        val data = base.getValue("data").jsonObject
+        val scenario = JsonObject(data.getValue("current").jsonObject + ("label" to JsonPrimitive("每天三组")))
+        val both = JsonObject(base + ("data" to JsonObject(data + ("scenario" to scenario))))
+        assertEquals("每天三组", CardDto.decode(id, both).recovery?.scenario?.label)
+        val bad = JsonObject(data + ("current" to JsonObject(scenario + ("p10" to JsonArray(listOf(JsonPrimitive(9)))))))
+        assertThrows(IllegalArgumentException::class.java) { CardDto.decode(id, JsonObject(base + ("data" to bad))) }
+    }
+
+    @Test fun mapsBookingTrialReceiptAndUnavailableLabValuesAsPlainText() {
+        val cases = listOf(
+            Triple("confirm.booking", """{"proposal_id":"prop_abc","items":[{"service":"inject","label":"打针","date":"2026-11-22","time":"09:00","place":"注射室","prep":"带就诊卡"}],"total_on_site_min_est":45}""", "45 分钟"),
+            Triple("confirm.trial", """{"trial_id":"SLT-0007","title":"随访研究","what_happens":"研究医生核对","duration_min_est":5}""", "研究医生核对"),
+            Triple("push.trial", """{"trial_id":"SLT-0007","title":"随访研究","why":["已有资料符合"],"unknown":["需要复核"],"next_step":"询问研究医生"}""", "需要复核"),
+            Triple("receipt", """{"what":"预约已提交","when":"2026-11-22 09:00","where":"临江医院","reminders":["空腹"],"booking_id":"book_123"}""", "空腹"),
+            Triple("lab.diff", """{"panel":"随访检验","items":[{"name":"空腹血糖","value":6.2,"unit":"mmol/L","last":null,"baseline":5.5,"flag":"↑"}]}""", "上次：暂无记录"),
+            Triple("future.card", "{}", "这张卡片的详细内容暂时打不开"),
+        )
+        for ((type, data, expected) in cases) {
+            val json = Json.parseToJsonElement("""{"card_id":"$id","type":"$type","title":"标题","created_at":"2026-11-20T08:30:00+08:00","data":$data}""").jsonObject
+            assertTrue(type, CardDto.decode(id, json).plainText().contains(expected))
+        }
+    }
+}
