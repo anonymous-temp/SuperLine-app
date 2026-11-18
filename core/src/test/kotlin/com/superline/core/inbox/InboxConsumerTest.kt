@@ -6,6 +6,7 @@ import com.superline.core.personal.PersonalToolRegistry
 import com.wangzan101.mika.core.cap.mcp.mcpToolDescriptor
 import com.wangzan101.mika.core.model.*
 import com.wangzan101.mika.core.personal.*
+import java.time.OffsetDateTime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -164,7 +165,9 @@ class InboxConsumerTest {
             withTimeout(1000) { store.state.first { it.inbox.followups.isEmpty() } }
             assertEquals(listOf("user", "inbox"), calls)
             val turns = store.state.value.turnOutbox
-            assertEquals(listOf("今天好", "周叔好。"), turns.single().parts.map { it.text })
+            val parts = turns.single().parts
+            assertEquals(listOf("今天好", "周叔好。"), parts.map { it.text })
+            assertEquals(List(2) { "2026-11-20T08:30:00+08:00" }, parts.map { it.ts })
             assertEquals("结果说明。", store.state.value.messages.last().text)
             assertEquals(1, store.state.value.messages.count { it.role == "user" })
             assertEquals(1, store.state.value.messages.count { it.text == PersonWithGreeting.greeting })
@@ -260,6 +263,9 @@ class InboxConsumerTest {
     }
 
     companion object {
-        private val PersonWithGreeting = PersonalPromptContext("你叫小茵。", "周叔，我是小茵。") { PersonalServerTime(java.time.LocalDate.parse("2026-11-20"), "2026-11-20") }
+        private val PersonWithGreeting = PersonalPromptContext("你叫小茵。", "周叔，我是小茵。") {
+            val serverAt = OffsetDateTime.parse("2026-11-20T08:30:00+08:00")
+            PersonalServerTime(serverAt.toLocalDate(), "2026-11-20", serverAt)
+        }
     }
 }
