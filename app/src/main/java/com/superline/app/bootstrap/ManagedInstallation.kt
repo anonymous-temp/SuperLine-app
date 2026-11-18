@@ -63,10 +63,17 @@ class ManagedInstallation(private val app: MikaApp) {
     }
 
     private val inbox by lazy {
-        client?.let { com.superline.app.inbox.InboxRuntime(it, { config?.patient?.id }, { app.personal }) }
+        client?.let { com.superline.app.inbox.InboxRuntime(app, it, { config?.patient?.id }, { app.personal }) }
     }
 
-    internal fun inboxForeground(active: Boolean) { inbox?.foreground(active) }
+    internal fun inboxForeground(activity: android.app.Activity, active: Boolean) { inbox?.foreground(activity, active) }
+
+    internal fun inboxService(active: Boolean) { inbox?.service(active) }
+
+    internal fun markInboxPermissionPrompt(): Boolean {
+        if (prefs.getBoolean("inbox_permission_requested", false)) return false
+        return prefs.edit().putBoolean("inbox_permission_requested", true).commit()
+    }
 
     private val clock = client?.let { ServerClockRepository(it::today) }
 

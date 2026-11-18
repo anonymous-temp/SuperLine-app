@@ -1,45 +1,92 @@
 package com.superline.app.inbox
 
+import android.app.Activity
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Bundle
 import android.util.Log
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
+import com.superline.core.inbox.InboxConsumer
+import com.superline.core.inbox.InboxNotificationPolicy
 import com.wangzan101.mika.personal.PersonalRuntime
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.*
 
-/** Managed inbox and chat share a single process owner. */
+/** The visible activities and foreground service share exactly one poll job. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class InboxRuntime(
+    app: Application,
     private val client: SuperlineClient,
     private val patientId: () -> String?,
     private val personal: () -> PersonalRuntime,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val foreground = MutableStateFlow(false)
+    private val visible = MutableStateFlow<Set<Activity>>(emptySet())
+    private val startedService = MutableStateFlow(false)
+    private val worker = AtomicReference<InboxConsumer?>()
+    private val notifier = InboxNotifier(app)
 
     init {
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) = foreground(activity, true)
+            override fun onActivityStopped(activity: Activity) = foreground(activity, false)
+            override fun onActivityDestroyed(activity: Activity) = foreground(activity, false)
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        })
+        runCatching {
+            app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) { worker.get()?.expedite() }
+                },
+            )
+        }
         scope.launch {
-            foreground.collectLatest { active ->
-                val patient = patientId() ?: return@collectLatest
-                if (!active) return@collectLatest
-                val runtime = personal()
-                InboxConsumer(runtime, patient).run()
-            }
+            combine(visible, startedService) { activities, active -> activities.isNotEmpty() || active }
+                .distinctUntilChanged().collectLatest { active ->
+                    if (!active) return@collectLatest
+                    val patient = patientId() ?: return@collectLatest
+                    val runtime = personal()
+                    notifier.prepareChannels()
+                    val consumer = createConsumer(runtime, patient)
+                    worker.set(consumer)
+                    try { consumer.run() } finally { worker.compareAndSet(consumer, null) }
+                }
         }
     }
 
-    fun foreground(active: Boolean) { foreground.value = active }
+    fun foreground(activity: Activity, active: Boolean) {
+        visible.update { if (active) it + activity else it - activity }
+        if (active) worker.get()?.expedite()
+    }
 
-    private fun InboxConsumer(runtime: PersonalRuntime, patient: String) = com.superline.core.inbox.InboxConsumer(
-        cursor = {
-            runtime.state.value.inbox.also { check(it.patient == null || it.patient == patient) }
-        },
-        fetch = client::inbox,
-        accept = { message -> runtime.receiveInbox(patient, message) },
-        ack = client::ackInbox,
-        acked = runtime::ackInbox,
-        unauthorized = { it is SuperlineHttpError && it.status in setOf(401, 403) },
-        onFailure = { Log.w("SuperLineInbox", "Inbox delivery will retry") },
-    )
+    fun service(active: Boolean) { startedService.value = active }
+
+    private fun createConsumer(runtime: PersonalRuntime, patient: String): InboxConsumer {
+        suspend fun notifyPending() {
+            InboxNotificationPolicy.drain(patient, runtime.state.value.inbox.pendingNotifications,
+                visible = { visible.value.isNotEmpty() }, show = notifier::show,
+                complete = runtime::notificationCompleted,
+                onFailure = { Log.w("SuperLineInbox", "Notification delivery will retry") },
+            )
+        }
+        return InboxConsumer(
+            cursor = {
+                runtime.state.value.inbox.also { check(it.patient == null || it.patient == patient) }
+            },
+            fetch = client::inbox,
+            accept = { message -> runtime.receiveInbox(patient, message) { visible.value.isEmpty() } },
+            ack = client::ackInbox,
+            acked = runtime::ackInbox,
+            unauthorized = { it is SuperlineHttpError && it.status in setOf(401, 403) },
+            onFailure = { Log.w("SuperLineInbox", "Inbox delivery will retry") },
+            beforePoll = ::notifyPending,
+            afterDelivery = ::notifyPending,
+        )
+    }
 }

@@ -105,8 +105,13 @@ class PersonalRuntime(private val app: MikaApp) {
         com.superline.app.inbox.InboxInteraction(scope, app.taskState.runs, agent::deferInbox)
 
     internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
-    internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage) =
-        submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message) } }
+    internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
+        shouldNotify: () -> Boolean,
+    ) = submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message, shouldNotify) } }
+
+    internal suspend fun notificationCompleted(id: Long) = submit.withLock {
+        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.notificationCompleted(id)) } }
+    }
 
     internal suspend fun ackInbox(id: Long) = submit.withLock {
         withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.acknowledge(id)) } }

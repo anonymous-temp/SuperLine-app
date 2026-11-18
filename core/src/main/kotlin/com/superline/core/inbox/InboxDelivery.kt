@@ -14,8 +14,10 @@ data class InboxJournal(
     val cursor: Long = 0,
     val pendingAcks: List<Long> = emptyList(),
     val followups: List<InboxFollowup> = emptyList(),
+    val pendingNotifications: List<Long> = emptyList(),
 ) {
     fun acknowledge(id: Long) = copy(pendingAcks = pendingAcks - id)
+    fun notificationCompleted(id: Long) = copy(pendingNotifications = pendingNotifications - id)
 }
 
 @Serializable
@@ -84,7 +86,7 @@ data class InboxRow internal constructor(val id: Long, private val json: JsonObj
 }
 
 /** Commit the cursor, acknowledgement and any visible or pending conversation data together. */
-fun PersonalState.acceptInbox(patient: String, message: InboxMessage): PersonalState {
+fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Boolean = false): PersonalState {
     require(inbox.patient == null || inbox.patient == patient)
     if (message.id <= inbox.cursor) return this
     val greeting = message.kind == "greeting"
@@ -95,7 +97,8 @@ fun PersonalState.acceptInbox(patient: String, message: InboxMessage): PersonalS
         greetingShown = greetingShown || greeting,
         messages = if (visible) messages + bubble else messages,
         inbox = inbox.copy(patient = patient, cursor = message.id, pendingAcks = inbox.pendingAcks + message.id,
-            followups = if (visible && message.hint.isNotBlank()) inbox.followups + followup else inbox.followups),
+            followups = if (visible && message.hint.isNotBlank()) inbox.followups + followup else inbox.followups,
+            pendingNotifications = if (visible && notify) inbox.pendingNotifications + message.id else inbox.pendingNotifications),
     )
 }
 

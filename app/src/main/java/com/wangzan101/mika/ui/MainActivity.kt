@@ -105,6 +105,9 @@ class MainActivity : ComponentActivity() {
         monitor.refresh()
     }
 
+    // Super-Line: A denied inbox permission leaves in-app delivery enabled.
+    private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     // 安卓 12 及以前套上 App 里选的语言;13 起系统自己套
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.wrap(newBase))
@@ -150,10 +153,15 @@ class MainActivity : ComponentActivity() {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
                             return@KeyboardDismissArea
                         }
-                        // Super-Line: Start managed delivery only while this activity is visible.
+                        // Super-Line: Start the shared background owner from a visible managed activity.
                         LifecycleStartEffect(installation) {
-                            installation.inboxForeground(true)
-                            onStopOrDispose { installation.inboxForeground(false) }
+                            installation.inboxForeground(this@MainActivity, true)
+                            com.superline.app.inbox.InboxService.startFrom(this@MainActivity)
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                                installation.markInboxPermissionPrompt()
+                            ) inboxPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            onStopOrDispose { installation.inboxForeground(this@MainActivity, false) }
                         }
                     }
                     MikaRoot(

@@ -116,8 +116,8 @@ class PersonalAgent(
         if (!defer) wake.trySend(Unit)
     }
 
-    fun receiveInbox(patient: String, message: InboxMessage) {
-        store.update { it.acceptInbox(patient, message) }
+    fun receiveInbox(patient: String, message: InboxMessage, shouldNotify: () -> Boolean = { false }) {
+        store.update { it.acceptInbox(patient, message, notify = shouldNotify()) }
         wake.trySend(Unit)
     }
 
