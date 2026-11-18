@@ -1,5 +1,6 @@
 package com.wangzan101.mika.calls
 
+import com.superline.app.bootstrap.ManagedInstallation
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.media.AudioManager
@@ -526,6 +527,7 @@ class CallRuntime(private val app: MikaApp) {
     }
 
     suspend fun testVoiceProfile(id: String): CallActionResult = onMain {
+        if (ManagedInstallation.enabled) return@onMain fail("当前服务暂不支持 AI 实时通话。")
         if (work != null || lockedDial != null) return@onMain fail("请先结束当前通话或锁屏拨出安排")
         val profile = voiceProfiles.get(id) ?: return@onMain fail("实时语音配置不存在")
         val credentials = voiceProfiles.credentials(id) ?: return@onMain fail("请先配置实时语音凭据")
@@ -1608,6 +1610,7 @@ class CallRuntime(private val app: MikaApp) {
         ignoreWork: Boolean = false,
         notificationReady: Boolean? = null,
     ): String? = when {
+        ManagedInstallation.enabled -> "当前服务暂不支持 AI 实时通话。"
         !settings.state.value.enabled -> "AI 电话已关闭"
         configuring -> "AI 电话正在配置"
         !armed || !access.hasPhonePermissions() -> "请先准备 AI 电话"

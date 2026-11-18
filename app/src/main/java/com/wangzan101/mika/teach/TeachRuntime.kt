@@ -6,6 +6,7 @@ import com.wangzan101.mika.cap.phone.a11y.ScreenAccessibility
 import com.wangzan101.mika.core.assembly.knownToolNames
 import com.wangzan101.mika.core.assembly.knownTools
 import com.wangzan101.mika.core.knowledge.GuideCatalog
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.core.skills.PersonalSkill
 import com.wangzan101.mika.core.teach.TeachDraft
@@ -245,7 +246,9 @@ class TeachRuntime(
 
     private suspend fun build(snapshot: TeachSession): PersonalSkill? {
         val store = ProviderStore.get(app)
-        val model = store.modelFor(ModelRole.Light) ?: store.modelFor(ModelRole.Main)
+        val managed = ManagedInstallation.enabled
+        val model = if (managed) store.modelFor(ModelRole.Light)
+            else store.modelFor(ModelRole.Light) ?: store.modelFor(ModelRole.Main)
         val skills = (app.applicationContext as MikaApp).memory.skills()
         val bundled = GuideCatalog.loadBundled()
         val taken = { name: String ->
@@ -253,7 +256,7 @@ class TeachRuntime(
         }
         return TeachDraft.draft(
             snapshot, model, knownToolNames(), knownTools().nameOf(Verb.RunBundledScript), bundled.runnableScripts(), taken,
-            System.currentTimeMillis(),
+            System.currentTimeMillis(), requireModel = managed,
         )
     }
 

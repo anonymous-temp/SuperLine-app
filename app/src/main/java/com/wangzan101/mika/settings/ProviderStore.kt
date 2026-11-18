@@ -313,6 +313,7 @@ class ProviderStore(
     private val proactiveUsage: () -> Long = { 0L },
     private val proactiveLimit: () -> Long = { ProactiveBudget.DEFAULT_DAILY_LIMIT },
     private val proactiveCalls: () -> Long = { 0L },
+    private val managedModel: (() -> TargetedModel?)? = null,
     /**
      * 建可调用的模型:配置、Key、服务商列表里给这个模型单独指定的接口(没有为 null,按配置的接口类型和地址)、请求头等。
      * 为 null 时用内置的适配器(测试里换成假的)。
@@ -683,8 +684,12 @@ class ProviderStore(
      * 记作看图、轻量,服务商和模型是主模型那条配置的。这是 App 里建可调用模型的唯一入口(主动能力走 [proactiveModel])。
      * [session] 是这次调用属于的对话(同一段对话里建的模型都给同一个);服务商声明了会话头的,每个请求都带上它。
      */
-    fun modelFor(role: ModelRole, session: ModelSession = ModelSession.fresh()): ChatModel? =
-        meteredFor(role, session, UsagePurpose.of(role), ::checkDailyBudget)
+    fun modelFor(role: ModelRole, session: ModelSession = ModelSession.fresh()): ChatModel? {
+        if (managedModel != null) return managedModel()?.let { managed ->
+            managed.model.metered(managed.target.usageSource(UsagePurpose.of(role)), usage)
+        }
+        return meteredFor(role, session, UsagePurpose.of(role), ::checkDailyBudget)
+    }
 
     /**
      * 主动能力用的模型:轻量模型,没有时用主模型;用量记在 [UsagePurpose.Proactive] 名下。
@@ -694,17 +699,28 @@ class ProviderStore(
         proactiveTargeted(call, session)?.model
 
     /** [proactiveModel] 实际会用的服务商和模型(同样先轻量、后主模型);不建模型、不读 Key。界面据此请用户确认。 */
-    fun proactiveTarget(): TriageTarget? = proactiveConfig()?.let { (_, cfg) -> targetOf(cfg) }
+    fun proactiveTarget(): TriageTarget? =
+        if (managedModel != null) managedModel()?.target else proactiveConfig()?.let { (_, cfg) -> targetOf(cfg) }
 
     /**
      * 主动能力的模型(同 [proactiveModel]),连同建它用的那条配置对应的服务商和模型:两样出自同一次读配置。
      * 发请求前对着这个目标查同意,中间换了模型也不会把通知文字发给没同意过的那个。
      * [call] 是这次要发哪一种请求:回复上限跟着它定(见 [ProactiveModelSetup])。没有默认值:漏了它,回复长的那几种就会悄悄用上短上限。
      */
-    fun proactiveTargeted(call: ProactiveCall, session: ModelSession = ModelSession.fresh()): TargetedModel? =
-        proactiveConfig()?.let { (role, cfg) ->
+    fun proactiveTargeted(call: ProactiveCall, session: ModelSession = ModelSession.fresh()): TargetedModel? {
+        if (managedModel != null) return managedModel()?.let { managed ->
+            TargetedModel(managed.target, managed.model.metered(
+                managed.target.usageSource(UsagePurpose.Proactive), usage,
+                beforeCall = ::checkProactiveBudget, beforeRetry = ::checkProactiveRetry,
+            ))
+        }
+        return proactiveConfig()?.let { (role, cfg) ->
             TargetedModel(targetOf(cfg), meteredWith(cfg, role, session, UsagePurpose.Proactive, ::checkProactiveBudget, call, ::checkProactiveRetry))
         }
+    }
+
+    private fun TriageTarget.usageSource(purpose: UsagePurpose) =
+        UsageSource(providerId, providerName, model, purpose)
 
     /** 主动能力用的那条配置和它的用途:轻量模型,没有时用主模型。只读一次配置。 */
     private fun proactiveConfig(): Pair<ModelRole, ProviderConfig>? =
@@ -772,6 +788,7 @@ class ProviderStore(
      * 用量记在主模型名下。配置不存在为 null。
      */
     fun modelForConfig(configId: String, session: ModelSession = ModelSession.fresh()): ChatModel? {
+        if (managedModel != null) return null
         val raw = configById(configId) ?: return null
         val p = provider(raw.providerId)
         val source = UsageSource(raw.providerId, p?.name ?: raw.name, raw.model, UsagePurpose.of(ModelRole.Main))
@@ -831,6 +848,7 @@ class ProviderStore(
         kind: ProviderConfig.Kind, baseUrl: String, apiKey: String?, sessionHeader: String?,
         model: String, endpoint: ModelEndpoint?, caps: Capabilities,
     ): ProbeResult {
+        if (managedModel != null) return ProbeResult.Failed(ModelError.BadResponse("受管模型由服务端配置，无法测试其他服务。"))
         val cfg = ProviderConfig(PROBE_ID, kind, baseUrl, model, caps.copy(toolCalls = true))
         val m = modelFactory(cfg, apiKey, endpoint, ClientSetup(headers(sessionHeader, ModelSession.fresh()), PROBE_MAX_TOKENS))
         return try {
@@ -1468,10 +1486,11 @@ class ProviderStore(
             context: Context, usage: UsageSink, userAgent: String, dailyUsage: (String) -> Long = { 0L },
             proactiveUsage: () -> Long = { 0L }, proactiveLimit: () -> Long = { ProactiveBudget.DEFAULT_DAILY_LIMIT },
             proactiveCalls: () -> Long = { 0L },
+            managedModel: (() -> TargetedModel?)? = null,
         ): ProviderStore =
             ProviderStore(File(context.applicationContext.filesDir, "settings"), KeystoreKeyCipher(), usage,
                 dailyUsage = dailyUsage, userAgent = userAgent, proactiveUsage = proactiveUsage, proactiveLimit = proactiveLimit,
-                proactiveCalls = proactiveCalls)
+                proactiveCalls = proactiveCalls, managedModel = managedModel)
 
         /** App 内共用的那份(经 [Owner] 给出)。 */
         fun get(context: Context): ProviderStore = (context.applicationContext as? Owner)?.providers

@@ -392,12 +392,14 @@ object TeachDraft {
         runnableScripts: Set<String>,
         nameTaken: (String) -> Boolean,
         nowMs: Long,
+        requireModel: Boolean = false,
     ): PersonalSkill? {
         if (session.steps.isEmpty() || !teachGoalAccepted(session.goal)) return null
         val fromModel = model?.let { ask(it, session) }?.let { raw ->
             val caveated = ensureCaveats(PersonalSkills.withoutField(SkillDrafter.stripFence(raw), "updates"))
             caveated.takeIf { acceptsModel(it) && SkillDrafter.validate(it, toolNames, scriptTool, runnableScripts) == null }
         }
+        if (requireModel && fromModel == null) return null
         val base = fromModel ?: assemble(session, "placeholder")
         val validated = SkillDrafter.validate(base, toolNames, scriptTool, runnableScripts)
         val md0 = if (validated == null && fromModel != null) base else assemble(session, "placeholder")

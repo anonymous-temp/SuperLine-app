@@ -7,12 +7,11 @@ import com.superline.app.net.SuperlineClient
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.core.model.ListedModel
-import com.wangzan101.mika.core.usage.UsagePurpose
-import com.wangzan101.mika.core.usage.UsageSource
-import com.wangzan101.mika.core.usage.metered
 import com.wangzan101.mika.core.model.ModelEndpoint
 import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.ModelRole
+import com.wangzan101.mika.core.proactive.TargetedModel
+import com.wangzan101.mika.core.proactive.TriageTarget
 import com.wangzan101.mika.settings.FeatureFlags
 import com.wangzan101.mika.settings.McpServerConfig
 import com.wangzan101.mika.settings.McpServerStore
@@ -33,14 +32,11 @@ class ManagedInstallation(private val app: MikaApp) {
     val config: BootstrapConfig?
         get() = (coordinator?.state?.value as? BootstrapState.Ready)?.config
 
-    fun model() = config?.let { cfg ->
-        app.providers.providerKey(ManagedSettings.PROVIDER_ID)?.takeIf { it == token }?.let { key ->
-            client?.model(cfg.model.main, key)?.metered(
-                UsageSource(ManagedSettings.PROVIDER_ID, Product.NAME, cfg.model.main, UsagePurpose.of(ModelRole.Main)),
-                app.usage,
-            )
-        }
+    internal val models = ManagedModelFactory(client, { config }, token) {
+        app.providers.providerKey(ManagedSettings.PROVIDER_ID)
     }
+
+    fun model() = app.providers.modelFor(ModelRole.Main)
 
     internal val confirmation: com.superline.app.confirm.ConfirmCoordinator? by lazy {
         client?.let {
@@ -130,6 +126,21 @@ class ManagedInstallation(private val app: MikaApp) {
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
         private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
             .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+}
+
+internal class ManagedModelFactory(
+    private val client: SuperlineClient?,
+    private val config: () -> BootstrapConfig?,
+    private val token: String,
+    private val installedKey: () -> String?,
+) {
+    fun connect(): TargetedModel? {
+        val proxy = client ?: return null
+        val main = config()?.model?.main ?: return null
+        if (token.isBlank() || installedKey() != token) return null
+        val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, main)
+        return TargetedModel(target, proxy.model(main, token))
     }
 }
 

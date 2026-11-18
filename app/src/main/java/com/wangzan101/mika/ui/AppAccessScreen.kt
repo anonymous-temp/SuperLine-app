@@ -19,6 +19,7 @@ import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.R
 import com.wangzan101.mika.cap.phone.a11y.launchableApps
 import com.wangzan101.mika.core.access.*
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.ui.components.*
 import kotlinx.coroutines.CancellationException
@@ -91,14 +92,20 @@ fun AppAccessScreen(onBack: () -> Unit, classifyApps: Boolean = true) {
             if (!latest.available) return
             val pending = apps.filter { latest.classifications[it.first] == null }
             if (pending.isEmpty()) return
-            val model = app.providers.modelFor(ModelRole.Light) ?: app.providers.modelFor(ModelRole.Main)
+            val managed = ManagedInstallation.enabled
+            val fallback = if (managed) null else app.providers.modelFor(ModelRole.Main)
+            val model = app.providers.modelFor(ModelRole.Light) ?: fallback
             if (model == null) {
                 failure = Failure(R.string.appaccess_error_no_model)
                 return
             }
-            val classifier = AppClassifier(model, app.providers.modelFor(ModelRole.Main), language)
+            val classifier = AppClassifier(model, fallback, language)
             for (batch in pending.chunked(30)) {
                 val classified = withContext(Dispatchers.IO) { classifier.classify(batch) }
+                if (managed && classified.isEmpty()) {
+                    failure = Failure(R.string.appaccess_error_no_model)
+                    return
+                }
                 save {
                     store.classify(batch.associate { it.first to (classified[it.first] ?: AppClassification(AppCategory.Unknown)) })
                 }
