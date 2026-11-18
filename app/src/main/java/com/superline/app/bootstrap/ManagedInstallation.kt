@@ -58,6 +58,8 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
+    internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

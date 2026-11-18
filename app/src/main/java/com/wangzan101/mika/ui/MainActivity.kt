@@ -31,6 +31,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.superline.app.pages.PatientPage
+import com.superline.app.pages.PatientPageActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -575,6 +577,10 @@ private fun MikaRoot(
                 conversationTitle = { ConversationStore.shared(context).title(it) },
                 search = ConversationStore.shared(context).search,
                 onSettings = { nav.pushFromDrawer(Route.Settings) },
+                // Super-Line: One click opens a dedicated, non-exported patient page.
+                onPatientPage = if (ManagedInstallation.enabled) {
+                    { page -> PatientPageActivity.open(context, page) }
+                } else null,
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
@@ -593,6 +599,10 @@ private fun MikaRoot(
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id -> app.chat.openPersonalTask(id); nav.reset() },
                             memoryRuntime = memoryRuntime,
+                            // Super-Line: The profile and drawer use the same managed memory page.
+                            onPatientMemory = if (ManagedInstallation.enabled) {
+                                { PatientPageActivity.open(context, PatientPage.Memory) }
+                            } else null,
                             onModels = { nav.push(Route.Models) },
                             onAccessibility = if (ManagedInstallation.enabled && status.accessibility !=
                                 com.wangzan101.mika.settings.AccessibilityState.On) {

@@ -1,6 +1,7 @@
 package com.wangzan101.mika.ui
 
 import com.superline.app.Product
+import com.superline.app.pages.PatientPage
 
 import com.wangzan101.mika.R
 import com.wangzan101.mika.export.ExportConversationDialog
@@ -405,6 +406,8 @@ fun ChatDrawer(
     onExitArchive: () -> Unit = {},
     modifier: Modifier = Modifier,
     containerColor: Color = MikaTheme.colors.bg,
+    // Super-Line: These destinations are independent of the conversation list.
+    onPatientPage: ((PatientPage) -> Unit)? = null,
 ) {
     val c = MikaTheme.colors
     // 能勾的就是此刻列在侧栏里、已经存过的对话(还没存过的当前草稿没有编号,删不了);归档视图里是归档的那些
@@ -456,6 +459,14 @@ fun ChatDrawer(
         }
         // 搜索时搜索框下面按归档状态筛;归档视图里没有搜索,自然也没有这一行
         if (searchActive) SearchArchiveFilterRow(searchFilter, onSearchFilterChange)
+        // Super-Line: Display permanent entries before the scrollable conversation history.
+        if (!searchActive && !selecting && !archivedView && onPatientPage != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                NavEntry(MikaIcons.Chart, PatientPage.Trajectory.title) { onPatientPage(PatientPage.Trajectory) }
+                NavEntry(MikaIcons.Book, PatientPage.Memory.title) { onPatientPage(PatientPage.Memory) }
+                NavEntry(MikaIcons.Star, PatientPage.ForYou.title) { onPatientPage(PatientPage.ForYou) }
+            }
+        }
         // 侧栏关着时列表只剩末尾那一项;打开时对话插在它前面,列表会按原来那一项停在最底下。最上面一项变了就回到顶上
         val list = rememberLazyListState()
         val first = when {
@@ -1034,6 +1045,8 @@ fun ChatWithDrawer(
     onRegularChat: () -> Unit = {},
     /** 外部跳回对话页时变化:若之前因返回键留在展开的侧栏,当场收起侧栏。 */
     resetKey: Int = 0,
+    // Super-Line: Optional managed patient pages are shared by both chat routes.
+    onPatientPage: ((PatientPage) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1327,6 +1340,8 @@ fun ChatWithDrawer(
                     onSearchFilterChange = { searchFilter = it },
                     onNew = { close { vm.newConversation(); onRegularChat() } },
                     onSettings = { leave(onSettings) },
+                    // Super-Line: Open the patient page while retaining the chat composition.
+                    onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
                     onScreens = { leave(onScreens) },
                     onAbout = { leave(onAbout) },
                     aboutDot = updateAvailable,

@@ -148,6 +148,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Super-Line: Patient links open in an isolated navigation surface. -->
+        <activity
+            android:name="com.superline.app.pages.PatientPageActivity"
+            android:exported="false" />
+
         <activity
             android:name=".self.SelfNotificationActivity"
             android:excludeFromRecents="true"

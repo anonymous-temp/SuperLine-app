@@ -1,0 +1,47 @@
+package com.superline.app.pages
+
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+enum class PatientPage(val key: String, val title: String) {
+    Trajectory("trajectory", "我的轨迹"),
+    Memory("memory", "我的记忆"),
+    ForYou("foryou", "给你看看");
+
+    val path get() = "/m/$key"
+}
+
+internal class PatientPagePolicy(private val origin: HttpUrl, private val page: PatientPage) {
+    fun signedLink(raw: String): HttpUrl? {
+        val url = raw.toHttpUrlOrNull() ?: return null
+        return url.takeIf {
+            raw == raw.trim() && '@' !in raw && sameOrigin(it) && it.encodedPath == page.path &&
+                it.fragment == null && it.querySize == 1 &&
+                it.queryParameter("t")?.matches(Regex("[A-Za-z0-9_.~-]{1,4096}")) == true
+        }
+    }
+
+    fun isPage(url: HttpUrl): Boolean = sameOrigin(url) && url.encodedPath == page.path && url.query == null
+
+    fun isResource(url: HttpUrl): Boolean = sameOrigin(url) &&
+        (url.encodedPath == page.path || url.encodedPath.startsWith("/m/api/") ||
+            url.encodedPath.startsWith("/static/"))
+
+    fun isExternalSource(url: HttpUrl, ticket: String, userGesture: Boolean = true): Boolean =
+        userGesture && !sameOrigin(url) && url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() &&
+            "t" !in url.queryParameterNames && ticket.isNotEmpty() && ticket !in url.toString()
+
+    private fun sameOrigin(url: HttpUrl): Boolean =
+        url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port &&
+            url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty()
+}
+
+internal class PageExpiryRetry {
+    private var taken = false
+
+    fun take(status: Int): Boolean {
+        if (taken || status !in setOf(401, 403)) return false
+        taken = true
+        return true
+    }
+}

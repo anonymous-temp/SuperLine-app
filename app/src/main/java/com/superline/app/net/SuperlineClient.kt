@@ -86,6 +86,12 @@ class SuperlineClient(
         )
     }
 
+    internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage): HttpUrl {
+        val data = get("/app/v1/page-link", "page" to page.key)
+        return com.superline.app.pages.PatientPagePolicy(origin, page).signedLink(data.string("url"))
+            ?: throw IOException("Invalid patient page link")
+    }
+
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
     private val modelBase = origin.resolve("/v1").toString()
