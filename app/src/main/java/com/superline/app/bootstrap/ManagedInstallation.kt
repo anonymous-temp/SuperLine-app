@@ -62,6 +62,12 @@ class ManagedInstallation(private val app: MikaApp) {
             ?: com.superline.app.cards.CardRepository(active, cardScope, client::card).also { cardCache = it }
     }
 
+    private val inbox by lazy {
+        client?.let { com.superline.app.inbox.InboxRuntime(it, { config?.patient?.id }, { app.personal }) }
+    }
+
+    internal fun inboxForeground(active: Boolean) { inbox?.foreground(active) }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

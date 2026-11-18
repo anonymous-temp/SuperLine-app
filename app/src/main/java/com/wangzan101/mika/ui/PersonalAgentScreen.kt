@@ -179,7 +179,9 @@ fun PersonalAgentScreen(
         terminal = terminalStatus,
     )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
-    val zone = remember { ZoneId.systemDefault() }
+    // Super-Line: Managed conversation dates use the server time zone.
+    val zone = remember { if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+        ZoneId.of("Asia/Shanghai") else ZoneId.systemDefault() }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
     // Super-Line: Keep the permission prompt optional and read Android's actual accessibility state.
@@ -192,6 +194,9 @@ fun PersonalAgentScreen(
         showAccessibilityPrompt = false
         installation?.dismissPermissionPrompt()
     }
+    // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.
+    androidx.compose.runtime.SideEffect { runtime.setInboxDraft(draft.isNotBlank()) }
+    androidx.compose.runtime.DisposableEffect(runtime) { onDispose { runtime.setInboxDraft(false) } }
     val sendFailed = stringResource(R.string.personal_send_failed)
     fun send() {
         val text = draft.trim()
@@ -276,7 +281,7 @@ fun PersonalAgentScreen(
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
                         } else {
                             // Super-Line: Only managed assistant bubbles resolve card references.
-                            PersonalReply(message.displayText(context), message.error, bubble, installation?.cards())
+                            PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId)
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
                         if (task != null) TextButton(onClick = { selectedTask = task.id }) { Text(stringResource(R.string.personal_view_task), fontSize = 12.sp) }
@@ -340,12 +345,18 @@ fun PersonalAgentScreen(
 
 @Composable
 internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modifier,
-    cards: CardRepository? = null,
+    cards: CardRepository? = null, attachedCard: String? = null,
 ) {
     val c = MikaTheme.colors
     val context = LocalContext.current
     // Super-Line: Keep ordinary Markdown and copy behavior unless this bubble contains a valid card.
-    val parts = remember(text, cards) { cards?.let { CardRefParser.parse(text) }.orEmpty() }
+    val parts = remember(text, cards, attachedCard) {
+        cards?.let {
+            val parsed = CardRefParser.parse(text)
+            if (attachedCard == null || parsed.any { it == CardRef(attachedCard) }) parsed
+            else parsed + CardRef(attachedCard)
+        }.orEmpty()
+    }
     val hasCards = parts.any { it is CardRef }
     val results = remember(text, cards) { androidx.compose.runtime.mutableStateMapOf<String, CardLoad>() }
     val style = MikaType.Body.copy(color = if (error) c.bad else c.ink)

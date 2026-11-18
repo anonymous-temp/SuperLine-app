@@ -100,6 +100,18 @@ class PersonalRuntime(private val app: MikaApp) {
     private val readTools = app.managedInstallation.readTools(scope)
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
         promptContext = app.managedInstallation.promptContext(), toolRegistry = readTools)
+    // Super-Line: Inbox delivery uses the personal store and pauses optional replies while the patient is occupied.
+    private val inboxInteraction = if (readTools == null) null else
+        com.superline.app.inbox.InboxInteraction(scope, app.taskState.runs, agent::deferInbox)
+
+    internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
+    internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage) =
+        submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message) } }
+
+    internal suspend fun ackInbox(id: Long) = submit.withLock {
+        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.acknowledge(id)) } }
+    }
+
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }

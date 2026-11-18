@@ -137,7 +137,8 @@ class MainActivity : ComponentActivity() {
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
                     // Super-Line: Resolve provisioned settings before the first navigation read.
                     if (ManagedInstallation.enabled) {
-                        val coordinator = (application as MikaApp).managedInstallation.coordinator
+                        val installation = (application as MikaApp).managedInstallation
+                        val coordinator = installation.coordinator
                         val retryScope = rememberCoroutineScope()
                         if (coordinator == null) {
                             BootstrapScreen(BootstrapState.Failed(BootstrapFailure.Connection)) {}
@@ -148,6 +149,11 @@ class MainActivity : ComponentActivity() {
                         if (state !is BootstrapState.Ready) {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
                             return@KeyboardDismissArea
+                        }
+                        // Super-Line: Start managed delivery only while this activity is visible.
+                        LifecycleStartEffect(installation) {
+                            installation.inboxForeground(true)
+                            onStopOrDispose { installation.inboxForeground(false) }
                         }
                     }
                     MikaRoot(

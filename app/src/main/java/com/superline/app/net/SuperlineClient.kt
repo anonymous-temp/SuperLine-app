@@ -2,6 +2,7 @@ package com.superline.app.net
 
 import com.superline.app.Product
 import com.superline.core.cards.CardReference
+import com.superline.core.inbox.InboxPage
 import com.superline.app.bootstrap.BootstrapConfig
 import com.superline.app.bootstrap.ServerDate
 import com.wangzan101.mika.core.model.Capabilities
@@ -15,13 +16,18 @@ import com.wangzan101.mika.core.net.LocalHosts
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.*
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class SuperlineClient(
@@ -36,6 +42,8 @@ class SuperlineClient(
     }
     private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val apiHttp = direct.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+    private val inboxHttp = direct.newBuilder().callTimeout(38, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
@@ -92,6 +100,20 @@ class SuperlineClient(
         return get("/app/v1/cards/$id")
     }
 
+    suspend fun inbox(since: Long): InboxPage {
+        require(since >= 0)
+        val request = request("/app/v1/inbox")
+        val url = request.build().url.newBuilder()
+            .addQueryParameter("since", since.toString()).addQueryParameter("wait", "25").build()
+        return InboxPage.decode(inboxHttp.newCall(request.url(url).build()).read(::jsonBody))
+    }
+
+    suspend fun ackInbox(id: Long) {
+        require(id > 0)
+        val request = request("/app/v1/inbox/$id/ack").post(ByteArray(0).toRequestBody()).build()
+        apiHttp.newCall(request).read { Unit }
+    }
+
     private val modelBase = origin.resolve("/v1").toString()
 
     fun model(name: String, apiKey: String = token()) = ManagedProxyModel(OpenAiCompatModel(
@@ -108,17 +130,35 @@ class SuperlineClient(
         }) else models
     }
 
-    private suspend fun get(path: String): JsonObject = runInterruptible(Dispatchers.IO) {
+    private suspend fun get(path: String): JsonObject = apiHttp.newCall(request(path).build()).read(::jsonBody)
+
+    private fun request(path: String): Request.Builder {
         val url = origin.resolve(path) ?: error("Invalid API route")
         check(allows(url, path))
-        val request = Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
-            .header("Accept", "application/json").build()
-        apiHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw SuperlineHttpError(response.code)
-            val source = response.body?.source() ?: throw IOException("Empty API response")
-            if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
-            Json.parseToJsonElement(source.readUtf8()).jsonObject
-        }
+        return Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
+            .header("Accept", "application/json")
+    }
+
+    private fun jsonBody(response: Response): JsonObject {
+        val source = response.body?.source() ?: throw IOException("Empty API response")
+        if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
+        return Json.parseToJsonElement(source.readUtf8()).jsonObject
+    }
+
+    private suspend fun <T> Call.read(consume: (Response) -> T): T = suspendCancellableCoroutine { result ->
+        result.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { result.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                val value = runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw SuperlineHttpError(it.code)
+                        consume(it)
+                    }
+                }
+                value.fold(result::resume, result::resumeWithException)
+            }
+        })
     }
 
     private fun endpoint(raw: String, path: String): String {
