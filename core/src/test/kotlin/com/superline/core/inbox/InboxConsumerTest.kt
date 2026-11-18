@@ -198,6 +198,31 @@ class InboxConsumerTest {
         assertEquals(listOf("这项操作需要本人确认。"), store.state.value.turnOutbox.single().parts.map { it.text })
     }
 
+    @Test fun continuationEndsWithAnInternalUserTurnWhenToolsAreOffered() = runTest {
+        val store = Disk().open()
+        val registry = PersonalToolRegistry {
+            val tool = mcpToolDescriptor(Json.parseToJsonElement(
+                """{"name":"ledger_query","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}"""
+            ).jsonObject)
+            PersonalToolRegistry.snapshot("superline", listOf(tool), emptySet(), null, true) { _, _, _ ->
+                error("Unexpected read")
+            }
+        }
+        val seen = mutableListOf<Message>()
+        val agent = createAgent(store, backgroundScope, PersonWithGreeting, registry) { _, history, tools ->
+            assertTrue(tools.any { it.name == "ledger_query" })
+            seen += history.last()
+            listOf(Part.Text("我帮你看了看这条消息。"))
+        }
+        agent.receiveInbox(patient, message(81))
+        withTimeout(1000) { store.state.first { it.turnOutbox.isNotEmpty() } }
+        // A provider rejects tools after a trailing assistant message; the closing turn is labelled internal.
+        val last = seen.single()
+        assertEquals(Role.User, last.role)
+        assertEquals(INBOX_TRIGGER, (last.parts.single() as Part.Text).text)
+        assertTrue(store.state.value.messages.none { it.role == "user" })
+    }
+
     private fun createAgent(
         store: PersonalStore, scope: CoroutineScope, context: PersonalPromptContext? = null,
         registry: PersonalToolRegistry? = null,

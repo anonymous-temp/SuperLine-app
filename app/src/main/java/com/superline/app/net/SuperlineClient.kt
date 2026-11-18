@@ -42,7 +42,10 @@ class SuperlineClient(
         require(addressAllowed(it.host))
     }
     private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    private val apiHttp = direct.newBuilder().retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
+    // The server closes idle keep-alive sockets after 5 s. Without retries, a reused socket fails before the
+    // request reaches the server, so API calls never reuse an idle connection.
+    private val apiHttp = direct.newBuilder().connectionPool(singleUseConnections())
+        .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
     private val inboxHttp = direct.newBuilder().callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
@@ -226,3 +229,6 @@ class SuperlineClient(
 }
 
 class SuperlineHttpError(val status: Int) : IOException("Super-Line request failed")
+
+/** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
+fun singleUseConnections() = okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)

@@ -341,7 +341,9 @@ class McpServerStore(
             check(config.transport == "streamable-http" && config.auth == "token")
             HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
-                http = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false).build(),
+                // Super-Line: Tool calls follow model turns of several seconds; never reuse a socket the server closed.
+                http = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false)
+                    .connectionPool(com.superline.app.net.singleUseConnections()).build(),
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->

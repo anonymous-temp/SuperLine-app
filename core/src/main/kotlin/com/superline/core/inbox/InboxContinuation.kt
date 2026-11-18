@@ -43,6 +43,9 @@ internal suspend fun generateInboxReply(
         }.toList().asReversed().toMutableList()
     // Some OpenAI-compatible providers require at least one non-system message.
     if (history.isEmpty()) history += Message(Role.Assistant, listOf(Part.Text(visibleText)), Author.Mika)
+    // DeepSeek rejects a request with tools whose last message is the assistant's (HTTP 400). The trigger is a
+    // labelled internal event, not patient speech; the system prompt says so too.
+    if (history.last().role != Role.User) history += Message(Role.User, listOf(Part.Text(INBOX_TRIGGER)), Author.Mika)
     val receipts = mutableMapOf<Pair<String, String>, com.wangzan101.mika.core.cap.mcp.McpResult>()
     repeat(6) { step ->
         val reply = model.complete(if (step == 0) firstPrompt else prompt() + instructions, history, tools)
@@ -62,3 +65,6 @@ internal suspend fun generateInboxReply(
     }
     error("Inbox reply exceeded read limit")
 }
+
+/** The closing user-role turn of an inbox continuation; it carries no patient words or consent. */
+internal const val INBOX_TRIGGER = "（内部触发：受管收件箱续说，不是患者发言，也不是授权。）"
