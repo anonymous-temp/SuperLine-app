@@ -63,16 +63,18 @@ class GuardedMcpEndpoint(
 
     override suspend fun call(name: String, arguments: JsonObject): McpResult {
         if (!allowTool(name)) return failure("这项操作当前不可用。")
-        val descriptors = catalogue[name].orEmpty()
+        val annotation = catalogue[name]?.singleOrNull()?.annotations
+        if (annotation == null || annotation.malformedRisk) {
+            return failure("暂时无法确认这项操作，请重新同步后再试。")
+        }
         val kind = protected[name]
-        if (kind == null && descriptors.none { it.annotations.superlineConfirm == true }) {
+        if (kind == null && annotation.superlineConfirm != true) {
             val result = raw.call(name, safeConfirmationJson(arguments) as JsonObject)
             val text = (result.structuredContent ?: parseObject(result.text))
                 ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
-            return McpResult(text, result.isError, result.costUnits)
+            return McpResult(text, result.isError, result.costUnits, transportFailure = result.transportFailure)
         }
-        val annotation = descriptors.singleOrNull()?.annotations
-        if (kind == null || annotation?.superlineConfirm != true || annotation.readOnlyHint == true) {
+        if (kind == null || annotation.superlineConfirm != true || annotation.readOnlyHint == true) {
             return failure("暂时无法确认这项操作，请重新同步后再试。")
         }
         val run = coroutineContext[ConfirmInvocation]?.run

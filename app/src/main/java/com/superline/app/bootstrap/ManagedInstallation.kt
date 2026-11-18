@@ -71,6 +71,39 @@ class ManagedInstallation(private val app: MikaApp) {
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
         if (memoryOwner() != turn.owner) false else client?.submitTurn(turn) ?: false
 
+    // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
+    internal fun readTools(scope: kotlinx.coroutines.CoroutineScope) =
+        if (!enabled) null else com.superline.app.personal.ManagedReadTools(scope, app.mcpServers,
+            { config?.mcp?.takeIf { it.trustReadonly }?.url }, token) {
+            app.memory.settings().switches.value.useMemory
+        }
+
+    private val cardScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var cardCache: com.superline.app.cards.CardRepository? = null
+
+    @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
+        val active = config?.patient?.id
+        if (active == null || client == null) {
+            cardCache = null
+            return null
+        }
+        return cardCache?.takeIf { it.patient == active }
+            ?: com.superline.app.cards.CardRepository(active, cardScope, client::card).also { cardCache = it }
+    }
+
+    private val inbox by lazy {
+        client?.let { com.superline.app.inbox.InboxRuntime(app, it, { config?.patient?.id }, { app.personal }) }
+    }
+
+    internal fun inboxForeground(activity: android.app.Activity, active: Boolean) { inbox?.foreground(activity, active) }
+
+    internal fun inboxService(active: Boolean) { inbox?.service(active) }
+
+    internal fun markInboxPermissionPrompt(): Boolean {
+        if (prefs.getBoolean("inbox_permission_requested", false)) return false
+        return prefs.edit().putBoolean("inbox_permission_requested", true).commit()
+    }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {
@@ -78,7 +111,8 @@ class ManagedInstallation(private val app: MikaApp) {
             identity = """你叫小茵，是 Super-Line 里的个人助手。称呼患者为「${it.patient.alias}」。
                 |${it.assistant.personaPrompt}
                 |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
-                |推演的数字要注明“估计”。日期以本次服务端时间为准。""".trimMargin(),
+                |推演的数字要注明“估计”。日期以本次服务端时间为准。
+                |需要显示工具已返回的卡片时，把三个反引号、superline-card、空格、卡片编号、三个反引号写在独占一行的标记里。""".trimMargin(),
             greeting = "${it.patient.alias}，我是小茵。",
             date = { clock?.promptTime() },
         )

@@ -110,13 +110,36 @@ class PersonalRuntime(private val app: MikaApp) {
     }
 
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
+    private val readTools = app.managedInstallation.readTools(scope)
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
-        promptContext = app.managedInstallation.promptContext(), serverMemory = serverMemory,
+        promptContext = app.managedInstallation.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
         turnOwner = {
             managed?.memoryOwner()?.takeIf {
                 memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
             }
         })
+
+    // Super-Line: Inbox delivery uses the personal store and pauses optional replies while the patient is occupied.
+    private val inboxInteraction = if (readTools == null) null else
+        com.superline.app.inbox.InboxInteraction(
+            scope, app.taskState.runs,
+            managed?.confirmation?.pending?.map { it != null } ?: flowOf(false),
+            agent::deferInbox,
+        )
+
+    internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
+    internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
+        shouldNotify: () -> Boolean,
+    ) = submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message, shouldNotify) } }
+
+    internal suspend fun notificationCompleted(id: Long) = submit.withLock {
+        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.notificationCompleted(id)) } }
+    }
+
+    internal suspend fun ackInbox(id: Long) = submit.withLock {
+        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.acknowledge(id)) } }
+    }
+
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }
@@ -152,6 +175,8 @@ class PersonalRuntime(private val app: MikaApp) {
                 }
             }
         }
+        // Super-Line: Warm the managed catalogue independently of the first question.
+        scope.launch { readTools?.snapshot() }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }

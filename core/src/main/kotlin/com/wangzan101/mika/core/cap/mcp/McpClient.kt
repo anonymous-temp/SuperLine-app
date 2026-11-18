@@ -50,6 +50,7 @@ data class McpAnnotations(
     val title: String? = null,
     // Super-Line: Custom server confirmation marker.
     val superlineConfirm: Boolean? = null,
+    val malformedRisk: Boolean = false,
 )
 
 data class McpToolDescriptor(
@@ -65,6 +66,8 @@ data class McpResult(
     val text: String, val isError: Boolean = false, val costUnits: Long = 0,
     // Super-Line: The guard validates the structured envelope before exposing any result.
     val structuredContent: JsonObject? = null,
+    // Super-Line: Retry a read only for an RPC/transport failure, not a tool error envelope.
+    val transportFailure: Boolean = false,
 )
 
 /** resources/list 的一项;v1 只用 uri/name/description 给模型看。 */

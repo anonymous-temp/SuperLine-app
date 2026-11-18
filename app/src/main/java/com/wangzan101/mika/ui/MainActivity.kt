@@ -107,6 +107,9 @@ class MainActivity : ComponentActivity() {
         monitor.refresh()
     }
 
+    // Super-Line: A denied inbox permission leaves in-app delivery enabled.
+    private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     // 安卓 12 及以前套上 App 里选的语言;13 起系统自己套
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLanguage.wrap(newBase))
@@ -139,7 +142,8 @@ class MainActivity : ComponentActivity() {
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
                     // Super-Line: Resolve provisioned settings before the first navigation read.
                     if (ManagedInstallation.enabled) {
-                        val coordinator = (application as MikaApp).managedInstallation.coordinator
+                        val installation = (application as MikaApp).managedInstallation
+                        val coordinator = installation.coordinator
                         val retryScope = rememberCoroutineScope()
                         if (coordinator == null) {
                             BootstrapScreen(BootstrapState.Failed(BootstrapFailure.Connection)) {}
@@ -150,6 +154,16 @@ class MainActivity : ComponentActivity() {
                         if (state !is BootstrapState.Ready) {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
                             return@KeyboardDismissArea
+                        }
+                        // Super-Line: Start the shared background owner from a visible managed activity.
+                        LifecycleStartEffect(installation) {
+                            installation.inboxForeground(this@MainActivity, true)
+                            com.superline.app.inbox.InboxService.startFrom(this@MainActivity)
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                                installation.markInboxPermissionPrompt()
+                            ) inboxPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            onStopOrDispose { installation.inboxForeground(this@MainActivity, false) }
                         }
                     }
                     // Super-Line: Show the live request from both personal chat and task detail.

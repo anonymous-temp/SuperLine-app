@@ -1,6 +1,8 @@
 package com.superline.app.net
 
 import com.superline.app.Product
+import com.superline.core.cards.CardReference
+import com.superline.core.inbox.InboxPage
 import com.superline.app.bootstrap.BootstrapConfig
 import com.superline.app.bootstrap.ServerDate
 import com.wangzan101.mika.core.model.Capabilities
@@ -14,15 +16,19 @@ import com.wangzan101.mika.core.net.LocalHosts
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.*
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class SuperlineClient(
@@ -37,6 +43,8 @@ class SuperlineClient(
     }
     private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val apiHttp = direct.newBuilder().retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
+    private val inboxHttp = direct.newBuilder().callTimeout(38, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
@@ -106,6 +114,26 @@ class SuperlineClient(
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
     internal val managedMcpUrl = origin.resolve("/mcp").toString()
+
+    suspend fun card(id: String): JsonObject {
+        require(CardReference.valid(id))
+        return get("/app/v1/cards/$id")
+    }
+
+    suspend fun inbox(since: Long): InboxPage {
+        require(since >= 0)
+        val request = request("/app/v1/inbox")
+        val url = request.build().url.newBuilder()
+            .addQueryParameter("since", since.toString()).addQueryParameter("wait", "25").build()
+        return InboxPage.decode(inboxHttp.newCall(request.url(url).build()).read(::jsonBody))
+    }
+
+    suspend fun ackInbox(id: Long) {
+        require(id > 0)
+        val request = request("/app/v1/inbox/$id/ack").post(ByteArray(0).toRequestBody()).build()
+        apiHttp.newCall(request).read { Unit }
+    }
+
     private val modelBase = origin.resolve("/v1").toString()
 
     fun model(name: String, apiKey: String = token()) = ManagedProxyModel(OpenAiCompatModel(
@@ -123,27 +151,42 @@ class SuperlineClient(
     }
 
     internal suspend fun get(path: String, query: Pair<String, String>? = null): JsonObject =
-        api(path, query)
+        apiHttp.newCall(request(path, query).build()).read(::jsonBody)
 
-    internal suspend fun post(path: String, body: JsonObject): JsonObject =
-        api(path, body = body)
+    internal suspend fun post(path: String, body: JsonObject): JsonObject {
+        val request = request(path).post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        return apiHttp.newCall(request).read(::jsonBody)
+    }
 
-    private suspend fun api(path: String, query: Pair<String, String>? = null, body: JsonObject? = null): JsonObject =
-        runInterruptible(Dispatchers.IO) {
-            val route = origin.resolve(path) ?: error("Invalid API route")
-            check(allows(route, path))
-            val url = query?.let { route.newBuilder().addQueryParameter(it.first, it.second).build() } ?: route
-            val request = Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
-                .header("Accept", "application/json").apply {
-                    body?.let { post(it.toString().toRequestBody("application/json".toMediaType())) }
-                }.build()
-            apiHttp.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw SuperlineHttpError(response.code)
-                val source = response.body?.source() ?: throw IOException("Empty API response")
-                if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
-                Json.parseToJsonElement(source.readUtf8()).jsonObject
+    private fun request(path: String, query: Pair<String, String>? = null): Request.Builder {
+        val url = origin.resolve(path) ?: error("Invalid API route")
+        check(allows(url, path))
+        val target = query?.let { url.newBuilder().addQueryParameter(it.first, it.second).build() } ?: url
+        return Request.Builder().url(target).header("Authorization", "Bearer ${token()}")
+            .header("Accept", "application/json")
+    }
+
+    private fun jsonBody(response: Response): JsonObject {
+        val source = response.body?.source() ?: throw IOException("Empty API response")
+        if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
+        return Json.parseToJsonElement(source.readUtf8()).jsonObject
+    }
+
+    private suspend fun <T> Call.read(consume: (Response) -> T): T = suspendCancellableCoroutine { result ->
+        result.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { result.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                val value = runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw SuperlineHttpError(it.code)
+                        consume(it)
+                    }
+                }
+                value.fold(result::resume, result::resumeWithException)
             }
-        }
+        })
+    }
 
     private fun endpoint(raw: String, path: String): String {
         val url = raw.toHttpUrl()
