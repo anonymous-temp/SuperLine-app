@@ -135,6 +135,11 @@ open class ScreenAccessibility : AccessibilityService() {
             .apply { strokes.forEach(::addStroke) }
             .build()
         suspend fun send(): Boolean = suspendCancellableCoroutine { cont ->
+            // Super-Line: Do not inject automated gestures onto the native consent surface.
+            if (displayId == Display.DEFAULT_DISPLAY && com.superline.core.mcp.ConfirmInputGuard.showing) {
+                cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
             val callback = object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription) {
                     if (cont.isActive) cont.resume(true)

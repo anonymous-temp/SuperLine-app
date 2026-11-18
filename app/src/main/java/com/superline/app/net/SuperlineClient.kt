@@ -21,6 +21,8 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class SuperlineClient(
@@ -34,7 +36,7 @@ class SuperlineClient(
         require(addressAllowed(it.host))
     }
     private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    private val apiHttp = direct.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
+    private val apiHttp = direct.newBuilder().retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
@@ -102,18 +104,28 @@ class SuperlineClient(
         }) else models
     }
 
-    private suspend fun get(path: String): JsonObject = runInterruptible(Dispatchers.IO) {
-        val url = origin.resolve(path) ?: error("Invalid API route")
-        check(allows(url, path))
-        val request = Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
-            .header("Accept", "application/json").build()
-        apiHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw SuperlineHttpError(response.code)
-            val source = response.body?.source() ?: throw IOException("Empty API response")
-            if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
-            Json.parseToJsonElement(source.readUtf8()).jsonObject
+    internal suspend fun get(path: String, query: Pair<String, String>? = null): JsonObject =
+        api(path, query)
+
+    internal suspend fun post(path: String, body: JsonObject): JsonObject =
+        api(path, body = body)
+
+    private suspend fun api(path: String, query: Pair<String, String>? = null, body: JsonObject? = null): JsonObject =
+        runInterruptible(Dispatchers.IO) {
+            val route = origin.resolve(path) ?: error("Invalid API route")
+            check(allows(route, path))
+            val url = query?.let { route.newBuilder().addQueryParameter(it.first, it.second).build() } ?: route
+            val request = Request.Builder().url(url).header("Authorization", "Bearer ${token()}")
+                .header("Accept", "application/json").apply {
+                    body?.let { post(it.toString().toRequestBody("application/json".toMediaType())) }
+                }.build()
+            apiHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw SuperlineHttpError(response.code)
+                val source = response.body?.source() ?: throw IOException("Empty API response")
+                if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
+                Json.parseToJsonElement(source.readUtf8()).jsonObject
+            }
         }
-    }
 
     private fun endpoint(raw: String, path: String): String {
         val url = raw.toHttpUrl()

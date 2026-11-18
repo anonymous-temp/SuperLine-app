@@ -63,6 +63,7 @@ class ActionExecutor(
 ) {
     private val decision = ConfirmDecision(tools, confirmations, approvals, recorder = recorder, provenance = provenance, selfPackage = selfPackage, autonomous = autonomous)
     private val pass = ActionPass()
+    private val approvalSettings = approvals
 
     /** 配了确认关卡(付款能经用户同意后做)。 */
     val confirms: Boolean = confirmations != null
@@ -277,7 +278,10 @@ class ActionExecutor(
 
     private suspend fun execute(s: Step, sub: SubActions?): ToolExecution {
         val call = if (s.offScreen && offScreen != null) offScreen.capTimeout(s.call, s.args) else s.call
-        val cap = s.origin.policy.actionCapMs ?: return tools.execute(call, pass, s.origin.step, sub)
+        // Super-Line: Batch, replay, direct MCP and script steps cannot present a consent card.
+        val cap = s.origin.policy.actionCapMs ?: return com.superline.core.mcp.withManagedAction(
+            s.origin, approvalSettings.autonomous(),
+        ) { tools.execute(call, pass, s.origin.step, sub) }
         // 动作自己有上限
         return withTimeoutOrNull(cap) { tools.execute(call, pass, s.origin.step, sub) } ?: ToolExecution(buildJsonObject {
             put("ok", false); put("error", "action_timeout"); put("message", "the action did not finish within ${cap / 1000} s; read the screen before going on")

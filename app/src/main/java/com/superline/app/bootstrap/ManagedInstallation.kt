@@ -42,6 +42,22 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
+    internal val confirmation by lazy {
+        client?.let {
+            val api = com.superline.app.confirm.ConfirmApi(it)
+            val scope = scopeOf(baseUrl, token)
+            val journal = object : com.superline.app.confirm.ConfirmJournal {
+                private fun entry(key: String) = "confirm.$scope.$key"
+                override fun requestId(key: String): String? = prefs.getString(entry(key), null)
+                override fun save(key: String, requestId: String) {
+                    check(prefs.edit().putString(entry(key), requestId).commit())
+                }
+                override fun complete(key: String) { prefs.edit().remove(entry(key)).apply() }
+            }
+            com.superline.app.confirm.ConfirmCoordinator(api::summary, api::decide, journal)
+        }
+    }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
 
     fun promptContext(): PersonalPromptContext? = config?.let {

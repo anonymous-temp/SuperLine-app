@@ -1220,7 +1220,14 @@ class TaskRun(
                     service.refreshNotifications(this@TaskRun)
                 }
             }
-            val end = withContext(tally) { agent.run(runSpec, inbox) }
+            // Super-Line: Only attended, local tasks carry a native confirmation context.
+            val confirmRun = com.superline.core.mcp.ConfirmRun(key, conversationId)
+                .takeIf { provenance.origin == RunOrigin.Ui &&
+                    provenance.attendance == com.wangzan101.mika.core.run.Attendance.Present &&
+                    !runApproval.startedAutonomous }
+            val end = withContext(tally) {
+                com.superline.core.mcp.withConfirmRun(confirmRun) { agent.run(runSpec, inbox) }
+            }
             resultReadyAtMs = SystemClock.elapsedRealtime()
             return end.also { usedGroups = agent.usedGroups.toList() }.let(::localizeTaskFailure).let(::withRetestHint)
         } finally {

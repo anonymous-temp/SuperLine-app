@@ -150,6 +150,10 @@ class MainActivity : ComponentActivity() {
                             return@KeyboardDismissArea
                         }
                     }
+                    // Super-Line: Show the live request from both personal chat and task detail.
+                    (application as MikaApp).managedInstallation.confirmation?.let {
+                        com.superline.app.confirm.ConfirmCard(this@MainActivity, it)
+                    }
                     MikaRoot(
                         store, monitor, ::perform, requestedConversation, { requestedConversation = null },
                         requestedCalls, requestedCallHistoryId, { requestedCalls = false; requestedCallHistoryId = null },
@@ -267,9 +271,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Super-Line: The native confirmation action is scoped to the resumed activity instance.
+        (application as MikaApp).managedInstallation.confirmation?.foreground(this, true)
         monitor.refresh()
         // 回到前台时按最新设置查一次自动归档(启动时也查过,这里照顾长期不退出的进程)
         (application as MikaApp).autoArchiveNow()
+    }
+
+    override fun onPause() {
+        // Super-Line: Invalidate activity ownership while another screen has focus.
+        (application as MikaApp).managedInstallation.confirmation?.foreground(this, false)
+        super.onPause()
     }
 
     override fun onStop() {

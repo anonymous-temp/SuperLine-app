@@ -20,6 +20,18 @@ private class ConfirmInvocation(val run: ConfirmRun?) : AbstractCoroutineContext
 suspend fun <T> withManagedInvocation(run: ConfirmRun?, origin: Origin, block: suspend () -> T): T =
     withContext(ConfirmInvocation(run.takeIf { origin is Origin.Model })) { block() }
 
+private class ConfirmTask(val run: ConfirmRun?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ConfirmTask>
+}
+
+suspend fun <T> withConfirmRun(run: ConfirmRun?, block: suspend () -> T): T =
+    if (run == null) block() else withContext(ConfirmTask(run)) { block() }
+
+suspend fun <T> withManagedAction(origin: Origin, autonomous: Boolean, block: suspend () -> T): T {
+    val current = coroutineContext[ConfirmTask] ?: return block()
+    return withManagedInvocation(current.run.takeUnless { autonomous }, origin, block)
+}
+
 enum class ConfirmKind(val wireName: String, val refField: String, val route: String, val refPattern: Regex) {
     Proposal("proposal", "proposal_id", "proposals", Regex("prop_[0-9a-f]{12}")),
     Trial("trial", "trial_id", "consents", Regex("[A-Za-z0-9_.:-]{1,80}")),
@@ -28,7 +40,9 @@ enum class ConfirmKind(val wireName: String, val refField: String, val route: St
 data class ConfirmOperation(val kind: ConfirmKind, val ref: String, val suggestedRequestId: String)
 
 sealed interface ConfirmGrant {
-    class Approved(val token: String, val requestId: String? = null) : ConfirmGrant
+    class Approved(
+        val token: String, val requestId: String? = null, val finished: (Boolean) -> Unit = {},
+    ) : ConfirmGrant
     data object Declined : ConfirmGrant
     class Blocked(val feedback: String) : ConfirmGrant
 }
@@ -66,26 +80,32 @@ class GuardedMcpEndpoint(
             ConfirmGrant.Declined -> return failure("他没同意。请停止这项操作。")
             is ConfirmGrant.Blocked -> return failure(decision.feedback)
         }
-        coroutineContext.ensureActive()
-        if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
-        // Only the transport gets this object. The caller's arguments are untouched.
-        val result = raw.call(name, buildJsonObject {
-            put(kind.refField, ref)
-            put("request_id", grant.requestId ?: operation.suggestedRequestId)
-            put("confirm_token", grant.token)
-        })
-        val envelope = parseObject(result.text)
-        if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
-            return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
-                "confirm_required", "confirm_invalid", "confirm_expired" ->
-                    failure("确认凭证已失效，请重新查看确认卡。")
-                "not_found", "invalid_argument", "unavailable", "rate_limited" ->
-                    failure("服务端未受理这项操作，请查看当前状态。")
-                else -> failure("正在核对提交结果，请先查看当前状态。")
+        var submitted = false
+        try {
+            coroutineContext.ensureActive()
+            if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
+            // Only the transport gets this object. The caller's arguments are untouched.
+            val result = raw.call(name, buildJsonObject {
+                put(kind.refField, ref)
+                put("request_id", grant.requestId ?: operation.suggestedRequestId)
+                put("confirm_token", grant.token)
+            })
+            val envelope = parseObject(result.text)
+            if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
+                return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
+                    "confirm_required", "confirm_invalid", "confirm_expired" ->
+                        failure("确认凭证已失效，请重新查看确认卡。")
+                    "not_found", "invalid_argument", "unavailable", "rate_limited" ->
+                        failure("服务端未受理这项操作，请查看当前状态。")
+                    else -> failure("正在核对提交结果，请先查看当前状态。")
+                }
             }
+            submitted = true
+            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings")
+            return result.copy(text = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString())
+        } finally {
+            grant.finished(submitted)
         }
-        val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings")
-        return result.copy(text = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString())
     }
 
     override fun close() { (raw as? Closeable)?.close() }

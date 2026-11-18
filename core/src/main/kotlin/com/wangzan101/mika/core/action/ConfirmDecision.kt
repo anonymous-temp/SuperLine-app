@@ -62,6 +62,11 @@ class ConfirmDecision(
     /** 判定放在锁屏等待之后:按此刻重新读的一屏判。 */
     suspend fun judge(tool: String, args: JsonObject, origin: Origin): Decision {
         outwardSite = null
+        // Super-Line: Autonomous mode cannot act on our confirmation UI.
+        if (com.superline.core.mcp.ConfirmInputGuard.showing && tools.writesScreen(tool)) {
+            val aim = tools.interfaces.actionTarget(tools.declared(tool), args)
+            if (ownApp(tool, args, aim.aimed) || ownApp(tool, args, aim.now())) return Decision.OwnApp
+        }
         if (autonomous || approvals.autonomous()) {
             val target = tools.gateTarget(tool)
             if (IrreversibleDetector.needsCheck(target, args)) {
