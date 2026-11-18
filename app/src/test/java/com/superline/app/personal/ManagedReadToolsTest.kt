@@ -8,7 +8,11 @@ import com.wangzan101.mika.settings.AesGcmKeyCipher
 import com.wangzan101.mika.settings.McpServerConfig
 import com.wangzan101.mika.settings.McpServerStore
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -21,7 +25,7 @@ import org.junit.rules.TemporaryFolder
 class ManagedReadToolsTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    @Test fun authenticatedReadRejectsChangedCatalogueAndDisabledConnection() = runTest {
+    @Test fun authenticatedReadRejectsChangedCatalogueAndDisabledConnection() = runBlocking {
         localServer().use { server ->
             val url = server.loopbackUrl("/mcp").toString()
             val calls = mutableListOf<RecordedRequest>()
@@ -49,19 +53,26 @@ class ManagedReadToolsTest {
             val cfg = McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
                 trust = "trust-annotations")
             store.add(cfg, FAKE_TOKEN).getOrThrow()
-            val adapter = ManagedReadTools(backgroundScope, store, { url }, FAKE_TOKEN) { true }
-            val turn = adapter.snapshot()
-            assertEquals(listOf("sched_constraints"), turn.specs.map { it.name })
-            assertTrue(turn.call(Part.ToolCall("a", "sched_constraints", """{"services":["lab","inject"]}""")).isError)
-            val sent = Json.parseToJsonElement(calls.single().body.clone().readUtf8()).jsonObject
-                .getValue("params").jsonObject
-            assertEquals("sched_constraints", sent.getValue("name").jsonPrimitive.content)
-            assertEquals("""["lab","inject"]""", sent.getValue("arguments").jsonObject["services"].toString())
-            assertEquals(2, initializations)
-            store.update(cfg.copy(enabled = false)).getOrThrow()
-            assertTrue(adapter.snapshot().specs.isEmpty())
-            assertTrue(turn.call(Part.ToolCall("b", "sched_constraints", "{}")).isError)
-            assertEquals(1, calls.size)
+            // The socket dispatcher and session idle deadline both run on wall time.
+            val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val adapter = ManagedReadTools(adapterScope, store, { url }, FAKE_TOKEN) { true }
+                val turn = adapter.snapshot()
+                assertEquals(listOf("sched_constraints"), turn.specs.map { it.name })
+                assertTrue(turn.call(Part.ToolCall("a", "sched_constraints", """{"services":["lab","inject"]}""")).isError)
+                assertEquals("Dispatch count after $initializations initializations", 1, calls.size)
+                val sent = Json.parseToJsonElement(calls.single().body.clone().readUtf8()).jsonObject
+                    .getValue("params").jsonObject
+                assertEquals("sched_constraints", sent.getValue("name").jsonPrimitive.content)
+                assertEquals("""["lab","inject"]""", sent.getValue("arguments").jsonObject["services"].toString())
+                assertEquals(2, initializations)
+                store.update(cfg.copy(enabled = false)).getOrThrow()
+                assertTrue(adapter.snapshot().specs.isEmpty())
+                assertTrue(turn.call(Part.ToolCall("b", "sched_constraints", "{}")).isError)
+                assertEquals(1, calls.size)
+            } finally {
+                adapterScope.cancel()
+            }
         }
     }
 }
