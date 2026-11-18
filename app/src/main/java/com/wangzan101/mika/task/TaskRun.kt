@@ -1,5 +1,6 @@
 package com.wangzan101.mika.task
 
+import com.superline.core.mcp.safeConfirmationText
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.i18n.trPlural
@@ -387,14 +388,14 @@ class TaskRun(
     fun answer(text: String, tooLate: () -> Unit) {
         if (loop == null) return
         if (_state.value is TaskState.WaitingInput) scope.launch {
-            if (inbox.send(RunInput.Answer(text)) != InputReceipt.Accepted) tooLate()
+            if (inbox.send(RunInput.Answer(safeConfirmationText(text))) != InputReceipt.Accepted) tooLate()
         }
         else tooLate()
     }
 
     /** 渠道已经核对过提问编号；仍由同一个收件箱回答，避免绕过运行生命周期。 */
     suspend fun answerFromChannel(text: String, askId: String): Boolean =
-        inbox.send(RunInput.Answer(text, askId)) == InputReceipt.Accepted
+        inbox.send(RunInput.Answer(safeConfirmationText(text), askId)) == InputReceipt.Accepted
 
     /** 新指令取代尚未回答的普通提问；旧任务按取消收尾，排队的新指令随后执行。 */
     fun cancelAsk(askId: String): Boolean = loop?.cancelInput(askId) == true
@@ -403,7 +404,8 @@ class TaskRun(
      * 同一对话在任务进行中的新原话，交给下一次模型步；准备阶段也会先排在 Inbox。
      * [messageId] 是界面给这句话的编号,界面据此标出它的去向(见 [SteerNote])。
      */
-    fun steer(text: String, messageId: String = UUID.randomUUID().toString()) {
+    fun steer(rawText: String, messageId: String = UUID.randomUUID().toString()) {
+        val text = safeConfirmationText(rawText)
         synchronized(service.taskState.shownLock) {
             _steers.value = _steers.value + SteerNote(messageId, text, SteerState.Pending)
             // 收件箱收下了就马上告诉用户:模型此刻的请求已撤掉,下一步就带着这句话想(交给模型时再改成已加入)
@@ -419,7 +421,8 @@ class TaskRun(
     }
 
     /** 远程追加只归当前任务;与状态发布互斥,收件箱再原子核对是否已经结束/取消。 */
-    fun steerRemote(text: String): String? = synchronized(publishLock) delivery@{
+    fun steerRemote(rawText: String): String? = synchronized(publishLock) delivery@{
+        val text = safeConfirmationText(rawText)
         if (ended || stopPressed || mcpExternalId == null || _state.value !is TaskState.Running) return@delivery null
         if (loop?.state?.value?.let { it !is TaskState.Running } == true) return@delivery null
         val id = UUID.randomUUID().toString()

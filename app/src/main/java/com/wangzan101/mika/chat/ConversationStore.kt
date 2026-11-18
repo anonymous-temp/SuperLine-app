@@ -1,5 +1,6 @@
 package com.wangzan101.mika.chat
 
+import com.superline.core.mcp.safeConfirmationText
 import android.content.Context
 import com.wangzan101.mika.core.agent.Turn
 import com.wangzan101.mika.core.memory.MemoryNote
@@ -144,7 +145,7 @@ class ConversationStore(
     /** 对话起好的标题(见 [ConversationTitler]);没有、读不到为 null。标题放在对话文件旁边的 `.title` 文件里,不动对话文件的格式。 */
     @Synchronized
     fun title(conversationId: String): String? =
-        runCatching { titleFile(conversationId).takeIf { it.isFile }?.readText()?.trim() }.getOrNull()?.takeIf(String::isNotEmpty)
+        runCatching { titleFile(conversationId).takeIf { it.isFile }?.readText()?.let(::safeConfirmationText)?.trim() }.getOrNull()?.takeIf(String::isNotEmpty)
 
     /**
      * 删掉过的对话。删之后才到的「补写」(后台起好的标题、任务收尾后补的结局和交代)不再把它写回来;
@@ -204,7 +205,7 @@ class ConversationStore(
     fun rename(conversationId: String, title: String): Boolean = writeTitle(conversationId, title)
 
     private fun writeTitle(conversationId: String, title: String): Boolean {
-        val t = title.trim()
+        val t = safeConfirmationText(title).trim()
         if (t.isEmpty() || safe(conversationId) in deleted) return false
         dir.mkdirs()
         val ok = runCatching { titleFile(conversationId).writeText(t) }.isSuccess
@@ -444,7 +445,7 @@ class ConversationStore(
 
     /** 读不懂(不是 JSON 数组)时返回 null。 */
     private fun read(f: File): List<Pair<Turn, List<SharedFile>>>? = try {
-        (Json.parseToJsonElement(readConversation(f)) as? JsonArray)?.mapNotNull { e ->
+        (Json.parseToJsonElement(safeConfirmationText(readConversation(f))) as? JsonArray)?.mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             fun field(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
             val turn = Turn(
@@ -561,9 +562,10 @@ class ConversationStore(
         })
         // 先写临时文件再改名,写到一半被杀不会留下半个文件
         val tmp = File(dir, "${file(conversationId).name}.tmp")
-        tmp.writeText(json.toString())
+        val safeJson = safeConfirmationText(json.toString())
+        tmp.writeText(safeJson)
         if (!tmp.renameTo(file(conversationId))) {
-            file(conversationId).writeText(json.toString())
+            file(conversationId).writeText(safeJson)
             tmp.delete()
         }
         firstMessages.remove(file(conversationId).name)

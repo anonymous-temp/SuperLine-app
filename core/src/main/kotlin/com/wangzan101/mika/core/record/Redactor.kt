@@ -1,5 +1,6 @@
 package com.wangzan101.mika.core.record
 
+import com.superline.core.mcp.safeConfirmationText
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -140,7 +141,7 @@ object Redactor {
     }
 
     fun text(s: String): String {
-        var out = s
+        var out = safeConfirmationText(s)
         for (re in listOf(SK_KEY, GOOGLE_KEY, GOOGLE_AUTH_KEY, GITHUB_TOKEN)) out = re.replace(out, MASK)
         return BEARER.replace(out, "Bearer $MASK")
     }

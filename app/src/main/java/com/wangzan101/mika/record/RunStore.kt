@@ -1,5 +1,6 @@
 package com.wangzan101.mika.record
 
+import com.superline.core.mcp.safeConfirmationText
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -71,12 +72,12 @@ class RunStore internal constructor(
 
     /** 新的在前。 */
     fun list(): List<RunSummary> = runDirs().reversed().mapNotNull { d ->
-        runCatching { RunEvent.json.decodeFromString(RunSummary.serializer(), File(d, RUN_JSON).readText()) }.getOrNull()
+        runCatching { RunEvent.json.decodeFromString(RunSummary.serializer(), safeConfirmationText(File(d, RUN_JSON).readText())) }.getOrNull()
     }
 
     /** 一次运行的概要;记录已被清掉或读不出为 null。 */
     fun summary(runId: String): RunSummary? = dirOf(runId)?.let { d ->
-        runCatching { RunEvent.json.decodeFromString(RunSummary.serializer(), File(d, RUN_JSON).readText()) }.getOrNull()
+        runCatching { RunEvent.json.decodeFromString(RunSummary.serializer(), safeConfirmationText(File(d, RUN_JSON).readText())) }.getOrNull()
     }
 
     /** 只读地交给核心(查这个对话之前几轮的记录,见 history_read);在 IO 线程上读。 */
@@ -88,7 +89,7 @@ class RunStore internal constructor(
     fun events(runId: String): List<RunEvent> {
         val f = File(dirOf(runId) ?: return emptyList(), EVENTS)
         if (!f.isFile) return emptyList()
-        return f.readLines().filter { it.isNotBlank() }.mapNotNull { runCatching { RunEvent.decode(it) }.getOrNull() }
+        return f.readLines().filter { it.isNotBlank() }.mapNotNull { runCatching { RunEvent.decode(safeConfirmationText(it)) }.getOrNull() }
     }
 
     /** 从已有 JSONL 按原顺序取用量字段。旧记录的空值、同一步的多次回复和没有步号的压缩事件原样保留。 */
@@ -99,7 +100,7 @@ class RunStore internal constructor(
                 for ((index, line) in lines.withIndex()) {
                     if (line.isBlank()) continue
                     val event = try {
-                        RunEvent.json.parseToJsonElement(line) as? JsonObject
+                        RunEvent.json.parseToJsonElement(safeConfirmationText(line)) as? JsonObject
                     } catch (_: SerializationException) { null }
                     val type = event?.get("type") as? JsonPrimitive
                     if (event == null || type == null) {
@@ -125,11 +126,11 @@ class RunStore internal constructor(
     fun append(runId: String, e: RunEvent) {
         val dir = dirOf(runId) ?: return
         runCatching {
-            File(dir, EVENTS).appendText(RunEvent.encode(e) + "\n")
+            File(dir, EVENTS).appendText(safeConfirmationText(RunEvent.encode(e)) + "\n")
             val summaryFile = File(dir, RUN_JSON)
             val summary = RunEvent.json.decodeFromString(RunSummary.serializer(), summaryFile.readText()).with(e)
             val tmp = File(dir, "$RUN_JSON.tmp")
-            tmp.writeText(RunEvent.json.encodeToString(RunSummary.serializer(), summary))
+            tmp.writeText(safeConfirmationText(RunEvent.json.encodeToString(RunSummary.serializer(), summary)))
             if (!tmp.renameTo(summaryFile)) error("rename failed")
             if (e is RunEvent.OutcomeJudged) metrics.update(runId) { it.copy(judged = e.outcome) }
         }.onFailure { runCatching { Log.w(TAG, "could not append to run $runId", it) } }
@@ -146,7 +147,20 @@ class RunStore internal constructor(
     /** 把一次运行的整个目录复制到 [dest](评测把每题的记录放到自己的结果目录下)。 */
     fun copyTo(runId: String, dest: File): Boolean {
         val src = dirOf(runId) ?: return false
-        return runCatching { src.copyRecursively(dest, overwrite = true) }
+        return runCatching {
+            dest.mkdirs()
+            for (entry in src.listFiles() ?: return false) {
+                val target = File(dest, entry.name)
+                if (entry.isFile && entry.name in setOf(RUN_JSON, EVENTS, "$RUN_JSON.tmp")) {
+                    target.bufferedWriter().use { output ->
+                        entry.forEachLine { output.appendLine(safeConfirmationText(it)) }
+                    }
+                } else if (!entry.copyRecursively(target, overwrite = true)) {
+                    return false
+                }
+            }
+            true
+        }
             .onFailure { runCatching { Log.w(TAG, "could not copy run $runId", it) } }
             .getOrDefault(false)
     }
@@ -264,7 +278,7 @@ class RunHandle internal constructor(
         // 先计入概要再追加,即使追加失败,结局也会写进 run.json
         summary = summary.with(e)
         metrics.add(e)
-        safely("event") { File(dir, RunStore.EVENTS).appendText(RunEvent.encode(e) + "\n") }
+        safely("event") { File(dir, RunStore.EVENTS).appendText(safeConfirmationText(RunEvent.encode(e)) + "\n") }
         sinceSummary += 1
         // 定期刷新概要:进程被杀时 run.json 里也有大致的步数和用量
         if (e is RunEvent.TaskEnded || sinceSummary >= SUMMARY_EVERY) writeSummary()
@@ -283,7 +297,7 @@ class RunHandle internal constructor(
         sinceSummary = 0
         safely("summary") {
             val tmp = File(dir, "${RunStore.RUN_JSON}.tmp")
-            tmp.writeText(RunEvent.json.encodeToString(RunSummary.serializer(), summary))
+            tmp.writeText(safeConfirmationText(RunEvent.json.encodeToString(RunSummary.serializer(), summary)))
             if (!tmp.renameTo(File(dir, RunStore.RUN_JSON))) error("rename failed")
         }
     }

@@ -1,5 +1,6 @@
 package com.wangzan101.mika.task
 
+import com.superline.core.mcp.safeConfirmationText
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.i18n.trPlural
 import android.app.ActivityManager
@@ -147,14 +148,16 @@ class TaskService : Service() {
         center.awaitApp(pkg, runKey, timeoutMs, free)
 
     /** 这个对话空着就当场开始;还有任务就留在持久队列里,它收尾时([onRunEnded])交出来。查与留在同一把锁里。 */
-    internal fun deferMessage(threadId: String, text: String, messageId: String) {
+    internal fun deferMessage(threadId: String, rawText: String, messageId: String) {
+        val text = safeConfirmationText(rawText)
         val item = QueuedFollowUp(messageId, threadId, text, System.currentTimeMillis(), QueuedSource.Fallback)
         if (center.deferOrStart(threadId, text, messageId, QueuedSource.Fallback)) startFollowUp(item)
         else keepForeground()
     }
 
     /** 用户明确选了「排队」:这个对话还有任务就写进持久队列;刚好空了就当场开始。 */
-    private fun queueFollowUp(threadId: String, text: String, messageId: String, source: QueuedSource) {
+    private fun queueFollowUp(threadId: String, rawText: String, messageId: String, source: QueuedSource) {
+        val text = safeConfirmationText(rawText)
         val item = QueuedFollowUp(messageId, threadId, text, System.currentTimeMillis(), source)
         if (center.deferOrStart(threadId, text, messageId, source)) {
             // 这个对话刚空:不先入队,直接走 startNew;若这中间又来了任务,tryStart 会把它原子放回队列
@@ -171,7 +174,8 @@ class TaskService : Service() {
     }
 
     /** 起动一件排队项;先确认已经写盘,起不来就放回队列,别停在 claim 状态。 */
-    private fun startFollowUp(item: QueuedFollowUp) {
+    private fun startFollowUp(queued: QueuedFollowUp) {
+        val item = queued.copy(text = safeConfirmationText(queued.text))
         if (!center.persistFollowUp(item)) return
         runCatching {
             startNew(item.text, item.conversationId, provenance = item.provenance, followUp = item,
@@ -269,9 +273,9 @@ class TaskService : Service() {
             ACTION_START_TRIGGER -> begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), intent.getStringExtra(EXTRA_CONVERSATION),
                 provenance = RunProvenance(RunOrigin.Trigger, Attendance.Unattended),
                 triggerKey = intent.getStringExtra(EXTRA_TRIGGER_KEY),
-                triggerActionGoal = intent.getStringExtra(EXTRA_TRIGGER_ACTION),
+                triggerActionGoal = intent.getStringExtra(EXTRA_TRIGGER_ACTION)?.let(::safeConfirmationText),
                 triggerThreadId = intent.getStringExtra(EXTRA_TRIGGER_THREAD),
-                triggerCondition = intent.getStringExtra(EXTRA_TRIGGER_CONDITION))
+                triggerCondition = intent.getStringExtra(EXTRA_TRIGGER_CONDITION)?.let(::safeConfirmationText))
             ACTION_START_MCP -> intent.getStringExtra(EXTRA_MCP_ID)?.let { id ->
                 if ((application as com.wangzan101.mika.MikaApp).remoteTasks.claimStart(id)) {
                     begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), intent.getStringExtra(EXTRA_CONVERSATION),
@@ -317,10 +321,11 @@ class TaskService : Service() {
         return app.teachReady && app.teach.blocksTasks()
     }
 
-    private fun begin(newGoal: String, requestedConversation: String?,
+    private fun begin(rawGoal: String, requestedConversation: String?,
         provenance: RunProvenance = RunProvenance(), triggerKey: String? = null,
         triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null, messageId: String? = null,
         channelPeer: ChannelPeer? = null, channelMessageId: String? = null, triggerCondition: String? = null) {
+        val newGoal = safeConfirmationText(rawGoal)
         if (teachingBlocks()) {
             if (provenance.origin == RunOrigin.Ui) {
                 android.widget.Toast.makeText(this, tr(R.string.teach_blocked_task), android.widget.Toast.LENGTH_LONG).show()

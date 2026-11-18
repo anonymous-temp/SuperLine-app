@@ -1,5 +1,6 @@
 package com.wangzan101.mika.mcp
 
+import com.superline.core.mcp.safeConfirmationText
 import com.wangzan101.mika.cap.sandbox.SandboxDirs
 import com.wangzan101.mika.core.cap.mcp.McpResultStore
 import com.wangzan101.mika.core.workspace.SandboxPaths
@@ -16,10 +17,10 @@ class ConversationMcpResultStore(
     override fun save(serverId: String, toolName: String, content: String): String {
         val ws = dirs.workspace(conversationId)
         dirs.ensureBindSources(ws)
-        val server = serverId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
-        val tool = toolName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
+        val server = safeConfirmationText(serverId).replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
+        val tool = safeConfirmationText(toolName).replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
         val rel = "mcp-results/$server-$tool-${UUID.randomUUID()}.txt"
-        dirs.gate.createNew(ws, rel).use { it.write(content.toByteArray(Charsets.UTF_8)) }
+        dirs.gate.createNew(ws, rel).use { it.write(safeConfirmationText(content).toByteArray(Charsets.UTF_8)) }
         return "${SandboxPaths.WORKSPACE}/$rel"
     }
 }
