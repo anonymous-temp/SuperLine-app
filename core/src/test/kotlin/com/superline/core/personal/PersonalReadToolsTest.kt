@@ -146,7 +146,7 @@ class PersonalReadToolsTest {
         val submit = mcpToolDescriptor(Json.parseToJsonElement(
             """{"name":"booking_submit","inputSchema":{"type":"object","properties":{"proposal_id":{"type":"string"}},"required":["proposal_id"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"x-superline-confirm":true}}"""
         ).jsonObject)
-        val turn = snapshot(catalogue + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
+        val turn = snapshot(catalogue.filterNot { it.name == "booking_submit" } + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
         assertTrue("booking_submit" in turn.writes)
 
         val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""))

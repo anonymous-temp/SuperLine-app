@@ -114,7 +114,9 @@ class InboxConsumerTest {
             assertTrue(prompt.contains(hint))
             assertTrue(prompt.contains("77"))
             assertTrue(tools.isEmpty())
-            assertEquals(listOf(Role.Assistant), messages.map { it.role })
+            // The shown message, then the labelled internal trigger that providers need after it.
+            assertEquals(listOf(Role.Assistant, Role.User), messages.map { it.role })
+            assertEquals(INBOX_TRIGGER, (messages.last().parts.single() as Part.Text).text)
             listOf(Part.Text("复查说明。"))
         }
         try {
@@ -129,7 +131,7 @@ class InboxConsumerTest {
         thirdScope.coroutineContext[Job]?.cancelAndJoin()
         assertEquals(2, recovered.state.value.messages.size)
         val turn = recovered.state.value.turnOutbox.single()
-        assertEquals("turn-inbox:77:reply", turn.requestId)
+        assertTrue(turn.requestId, turn.requestId.startsWith("turn-inbox:77:reply-"))
         assertEquals("assistant", turn.parts.single().role)
         assertEquals("复查说明。", turn.parts.single().text)
     }
