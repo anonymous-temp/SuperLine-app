@@ -1,6 +1,10 @@
 package com.wangzan101.mika.ui
 
 import com.superline.app.Product
+import com.superline.app.bootstrap.BootstrapFailure
+import com.superline.app.bootstrap.BootstrapScreen
+import com.superline.app.bootstrap.BootstrapState
+import com.superline.app.bootstrap.ManagedInstallation
 
 import com.wangzan101.mika.i18n.AppLanguage
 import androidx.compose.foundation.layout.Box
@@ -131,6 +135,21 @@ class MainActivity : ComponentActivity() {
             MikaTheme(dark = dark, reduceMotion = animationsOff(this)) {
                 // 在输入框外面点一下或拖动就收起键盘,全 App 统一
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
+                    // Super-Line: Resolve provisioned settings before the first navigation read.
+                    if (ManagedInstallation.enabled) {
+                        val coordinator = (application as MikaApp).managedInstallation.coordinator
+                        val retryScope = rememberCoroutineScope()
+                        if (coordinator == null) {
+                            BootstrapScreen(BootstrapState.Failed(BootstrapFailure.Connection)) {}
+                            return@KeyboardDismissArea
+                        }
+                        val state by coordinator.state.collectAsState()
+                        LaunchedEffect(coordinator) { coordinator.ensureReady() }
+                        if (state !is BootstrapState.Ready) {
+                            BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
+                            return@KeyboardDismissArea
+                        }
+                    }
                     MikaRoot(
                         store, monitor, ::perform, requestedConversation, { requestedConversation = null },
                         requestedCalls, requestedCallHistoryId, { requestedCalls = false; requestedCallHistoryId = null },
@@ -500,7 +519,7 @@ private fun MikaRoot(
         }
     }
     LaunchedEffect(Unit) {
-        if (onboarding == null && requestedConversation == null && nav.current != Route.Personal) {
+        if (!ManagedInstallation.enabled && onboarding == null && requestedConversation == null && nav.current != Route.Personal) {
             Onboarding.start(onboardingInputs())?.let(::goOnboarding)
         }
     }
@@ -563,6 +582,10 @@ private fun MikaRoot(
                             onOpenTask = { id -> app.chat.openPersonalTask(id); nav.reset() },
                             memoryRuntime = memoryRuntime,
                             onModels = { nav.push(Route.Models) },
+                            onAccessibility = if (ManagedInstallation.enabled && status.accessibility !=
+                                com.wangzan101.mika.settings.AccessibilityState.On) {
+                                { onFix(Fix.OpenAccessibility) }
+                            } else null,
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                         ) else ChatScreen(
                             vm = app.chat,

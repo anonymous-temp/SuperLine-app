@@ -414,8 +414,13 @@ class ProviderStore(
         signIn: String? = null,
         typed: Set<String> = emptySet(),
         untested: Boolean = false,
+        managedId: String? = null,
     ): Provider {
-        val found = findOrAddProvider(name, kind, baseUrl, signIn)
+        // Super-Line: Give the provisioned connection a durable identity across retries.
+        val found = if (managedId == null) findOrAddProvider(name, kind, baseUrl, signIn)
+        else provider(managedId) ?: Provider(managedId, name, kind, baseUrl).also {
+            _providers.value = _providers.value + it
+        }
         // 跳过测试时没有列表可存:这家之前列过的留着,不要用空表把已有的列表盖掉
         val listed = if (untested && models.isEmpty()) found.models ?: models else models
         val p = found.copy(
@@ -1032,7 +1037,11 @@ class ProviderStore(
         val baseUrl = if (cfg.kind == ProviderConfig.Kind.Xai) {
             provider(cfg.providerId)?.baseUrl?.takeIf { it.isNotBlank() } ?: adapterBase
         } else adapterBase
-        val defaultHttp = http
+        // Super-Line: The credential for a managed provider never follows redirects.
+        val defaultHttp = if (cfg.providerId == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
+            check(kind == ProviderConfig.Kind.OpenAiCompat && baseUrl == cfg.baseUrl)
+            http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        } else http
         val http = setup.readTimeoutSeconds
             ?.takeIf { it in MODEL_READ_TIMEOUT_SECONDS }
             ?.let { seconds -> defaultHttp.newBuilder().readTimeout(seconds.toLong(), TimeUnit.SECONDS).build() }

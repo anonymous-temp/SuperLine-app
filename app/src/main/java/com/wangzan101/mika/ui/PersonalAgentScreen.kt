@@ -112,6 +112,7 @@ fun PersonalAgentScreen(
     onOpenTask: (String) -> Unit,
     memoryRuntime: MemoryRuntime,
     onModels: () -> Unit,
+    onAccessibility: (() -> Unit)? = null,
     onPickSpeech: () -> Unit,
 ) {
     val state by runtime.state.collectAsState()
@@ -146,6 +147,16 @@ fun PersonalAgentScreen(
     val zone = remember { ZoneId.systemDefault() }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
+    // Super-Line: Keep the permission prompt optional and read Android's actual accessibility state.
+    val installation = remember(context) {
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+            (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation else null
+    }
+    var showAccessibilityPrompt by rememberSaveable { mutableStateOf(installation?.permissionPromptPending() == true) }
+    fun dismissAccessibility() {
+        showAccessibilityPrompt = false
+        installation?.dismissPermissionPrompt()
+    }
     val sendFailed = stringResource(R.string.personal_send_failed)
     fun send() {
         val text = draft.trim()
@@ -185,6 +196,12 @@ fun PersonalAgentScreen(
                 replayTask = preview.conversationId
             },
         )
+        if (showAccessibilityPrompt && onAccessibility != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                TextButton(onClick = { dismissAccessibility(); onAccessibility() }) { Text("允许小茵操作手机") }
+                TextButton(onClick = ::dismissAccessibility) { Text("稍后") }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
@@ -194,7 +211,10 @@ fun PersonalAgentScreen(
                         Text(stringResource(R.string.personal_welcome_title), style = MikaType.LargeTitle, color = c.ink, textAlign = TextAlign.Center)
                         Text(stringResource(R.string.personal_welcome_body),
                             Modifier.padding(top = 12.dp), color = c.ink2, style = MikaType.Body, textAlign = TextAlign.Center)
-                        TextButton(onClick = onModels, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.personal_view_model)) }
+                        // Super-Line: The managed installation arrives with a model already configured.
+                        if (!com.superline.app.bootstrap.ManagedInstallation.enabled) {
+                            TextButton(onClick = onModels, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.personal_view_model)) }
+                        }
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->

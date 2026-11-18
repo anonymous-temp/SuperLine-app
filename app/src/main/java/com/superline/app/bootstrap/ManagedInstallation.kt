@@ -1,0 +1,121 @@
+package com.superline.app.bootstrap
+
+import android.content.Context
+import com.superline.app.Product
+import com.superline.app.net.SuperlineClient
+import com.wangzan101.mika.BuildConfig
+import com.wangzan101.mika.MikaApp
+import com.wangzan101.mika.core.model.ListedModel
+import com.wangzan101.mika.core.model.ModelEndpoint
+import com.wangzan101.mika.core.model.ModelProtocol
+import com.wangzan101.mika.core.model.ModelRole
+import com.wangzan101.mika.settings.FeatureFlags
+import com.wangzan101.mika.settings.McpServerConfig
+import com.wangzan101.mika.settings.McpServerStore
+import com.wangzan101.mika.settings.ProviderConfig
+import com.wangzan101.mika.settings.ProviderStore
+import com.wangzan101.mika.ui.OnboardingState
+import kotlinx.serialization.json.Json
+import java.security.MessageDigest
+
+class ManagedInstallation(private val app: MikaApp) {
+    private val token = BuildConfig.SUPERLINE_DEVICE_TOKEN
+    private val baseUrl = BuildConfig.SUPERLINE_BASE_URL
+    private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
+    private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
+    val coordinator = client?.let {
+        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), scopeOf(baseUrl, token))
+    }
+    val config: BootstrapConfig?
+        get() = (coordinator?.state?.value as? BootstrapState.Ready)?.config
+
+    fun model() = config?.let { cfg ->
+        app.providers.providerKey(ManagedSettings.PROVIDER_ID)?.takeIf { it == token }?.let { key ->
+            client?.model(cfg.model.main, key)
+        }
+    }
+
+    suspend fun today(): ServerDate? = client?.today()
+
+    fun permissionPromptPending(): Boolean = !prefs.getBoolean("phone_prompt_seen", false)
+    fun dismissPermissionPrompt() { prefs.edit().putBoolean("phone_prompt_seen", true).apply() }
+
+    companion object {
+        val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
+        private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
+            .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+}
+
+private class AndroidBootstrapSettings(private val app: MikaApp, token: String) : BootstrapSettings {
+    private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
+    private val settings = ManagedSettings(app.providers, app.mcpServers, token)
+
+    override fun load() = prefs.getString("record", null)?.let { Json.decodeFromString<BootstrapRecord>(it) }
+    override fun save(record: BootstrapRecord) {
+        check(prefs.edit().putString("record", Json.encodeToString(BootstrapRecord.serializer(), record)).commit())
+    }
+
+    override fun matches(config: BootstrapConfig) = settings.matches(config)
+
+    override fun install(config: BootstrapConfig, previous: BootstrapConfig?) {
+        settings.installProvider(config)
+        settings.installMcp(config)
+        FeatureFlags.get(app).setPersonalStart(true)
+        OnboardingState(app).markModelSetupDone()
+    }
+}
+
+internal class ManagedSettings(
+    private val providers: ProviderStore,
+    private val mcp: McpServerStore,
+    private val token: String,
+) {
+    fun matches(config: BootstrapConfig): Boolean =
+        providers.provider(PROVIDER_ID)?.baseUrl == config.model.baseUrl &&
+            providers.providerKey(PROVIDER_ID) == token &&
+            mcp.servers.value.singleOrNull { it.id == MCP_ID } == mcpConfig(config) &&
+            mcp.token(MCP_ID) == token
+
+    fun installProvider(config: BootstrapConfig) {
+        val model = config.model
+        val current = providers.provider(PROVIDER_ID)
+        if (current != null && current.baseUrl != model.baseUrl) providers.removeProvider(PROVIDER_ID)
+        val listed = model.options.map { id ->
+            ListedModel(
+                id = id, toolCalls = id == model.main,
+                endpoint = ModelEndpoint(ModelProtocol.ChatCompletions, model.baseUrl),
+            )
+        }
+        val provider = providers.connect(
+            Product.NAME, ProviderConfig.Kind.OpenAiCompat, model.baseUrl, token, listed,
+            sessionHeader = null, managedId = PROVIDER_ID,
+        )
+        check(providers.use(ModelRole.Main, provider.id, model.main, SuperlineClient.modelCapabilities))
+        check(providers.configFor(ModelRole.Main)?.let { it.providerId == provider.id && it.model == model.main } == true)
+        check(providers.hasKey(provider.id) && providers.providerKey(provider.id) == token)
+    }
+
+    fun installMcp(config: BootstrapConfig) {
+        val next = mcpConfig(config)
+        if (mcp.servers.value.any { it.id == MCP_ID }) {
+            mcp.update(next).getOrThrow()
+            mcp.setToken(MCP_ID, token)
+        } else {
+            mcp.add(next, token).getOrThrow()
+        }
+    }
+
+    private fun mcpConfig(config: BootstrapConfig) = McpServerConfig(
+        id = MCP_ID,
+        name = Product.NAME,
+        url = config.mcp.url,
+        allowLocalHttp = config.mcp.allowLocalHttp,
+        trust = if (config.mcp.trustReadonly) "trust-annotations" else "restricted",
+    )
+
+    companion object {
+        const val PROVIDER_ID = "superline-managed"
+        const val MCP_ID = "superline"
+    }
+}

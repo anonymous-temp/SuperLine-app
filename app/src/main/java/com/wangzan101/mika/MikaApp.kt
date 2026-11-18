@@ -131,6 +131,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         com.wangzan101.mika.settings.McpServerStore(
             java.io.File(filesDir, "settings"),
             com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-servers"),
+            managedUrl = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
+                { managedInstallation.config?.mcp?.url }
+            } else null,
             stdio = com.wangzan101.mika.core.cap.mcp.McpStdioLauncher { workspace, argv ->
                 val process = AndroidSandbox(this, SandboxState.get(this)).openProcess(workspace, argv, null)
                 object : com.wangzan101.mika.core.cap.mcp.McpStdioProcess {
@@ -171,7 +174,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
 
     /** 模型配置与 Key;建出的模型都套上计量,记到 [usage]。 */
     override val providers: ProviderStore by lazy {
-        ProviderStore.create(this, usage, "Mika/${BuildConfig.VERSION_NAME}", usage::providerTokensToday,
+        ProviderStore.create(this, usage, "Super-Line/${BuildConfig.VERSION_NAME}", usage::providerTokensToday,
             proactiveUsage = usage::proactiveTokensToday, proactiveLimit = { FeatureFlags.get(this).proactiveDailyTokenBudget() },
             proactiveCalls = usage::proactiveCallsToday)
     }
@@ -302,6 +305,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val taskState = TaskCenterState()
 
     /** 长期个人主会话与其独立任务，由进程持有。 */
+    // Super-Line: One coordinator guards startup for the whole process.
+    val managedInstallation by lazy { com.superline.app.bootstrap.ManagedInstallation(this) }
+
     val personal by lazy { com.wangzan101.mika.personal.PersonalRuntime(this) }
 
     /** Mika 自己的界面此刻看不看得见。 */

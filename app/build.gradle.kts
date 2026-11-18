@@ -11,6 +11,34 @@ val gitHash: String = runCatching {
     providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }.standardOutput.asText.get().trim()
 }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "dev"
 
+// Super-Line: Only Gradle properties supply the managed install configuration.
+val baseProperty = "superlineBaseUrl"
+val tokenProperty = "superlineDeviceToken"
+val superlineBaseUrl = providers.gradleProperty("superlineBaseUrl").orNull.orEmpty()
+val superlineDeviceToken = providers.gradleProperty("superlineDeviceToken").orNull.orEmpty()
+
+fun javaString(value: String, property: String): String {
+    if (value.any { it.isISOControl() }) throw GradleException(property)
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+fun requireManagedConfig() {
+    if (superlineBaseUrl.isBlank()) throw GradleException(baseProperty)
+    if (superlineDeviceToken.isBlank()) throw GradleException(tokenProperty)
+}
+
+if (providers.gradleProperty(baseProperty).isPresent || providers.gradleProperty(tokenProperty).isPresent) {
+    requireManagedConfig()
+}
+
+val validateManagedConfig = tasks.register("validateSuperlineManagedConfig") {
+    doLast { requireManagedConfig() }
+}
+
+tasks.matching { it.name == "generateReleaseBuildConfig" || it.name == "generatePerfBuildConfig" }.configureEach {
+    dependsOn(validateManagedConfig)
+}
+
 android {
     namespace = "com.wangzan101.mika"
     compileSdk = 36
@@ -25,6 +53,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false
+        buildConfigField("String", "SUPERLINE_BASE_URL", javaString(superlineBaseUrl, baseProperty))
+        buildConfigField("String", "SUPERLINE_DEVICE_TOKEN", javaString(superlineDeviceToken, tokenProperty))
         buildConfigField("boolean", "BETA", "true")
         buildConfigField("boolean", "ADB_LOGS", "false")
     }

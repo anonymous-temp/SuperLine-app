@@ -90,6 +90,8 @@ class McpServerStore(
     ),
     /** stdio server 只能由沙箱启动;为 null 时 stdio 配置会报不可用。 */
     private val stdio: McpStdioLauncher? = null,
+    // Super-Line: Verify the provisioned destination before loading its bearer.
+    private val managedUrl: (() -> String?)? = null,
 ) {
     private val file = File(dir, "mcp-servers.json")
     private val secretsFile = File(dir, "mcp-server-secrets.bin")
@@ -294,6 +296,8 @@ class McpServerStore(
         headers: Map<String, String>,
         workspace: String,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
+        val isManaged = managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID
+        val http = if (isManaged) http.newBuilder().followRedirects(false).followSslRedirects(false).build() else http
         when (config.transport) {
             "stdio" -> {
                 val launcher = stdio ?: throw IllegalStateException("stdio MCP servers are not available on this build")
@@ -301,18 +305,18 @@ class McpServerStore(
                 StdioMcpEndpoint.connect(
                     serverId = config.id, command = argv, launcher = launcher, workspace = workspace,
                     timeoutSec = config.timeoutSec,
-                    clientName = "Mika", clientVersion = BuildConfig.VERSION_NAME,
+                    clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
                 ).map { it as com.wangzan101.mika.core.cap.mcp.McpEndpoint }
             }
             "http-sse" -> LegacySseMcpEndpoint.connect(
                 serverId = config.id, url = config.url, http = http,
                 headers = headers, timeoutSec = config.timeoutSec,
-                clientName = "Mika", clientVersion = BuildConfig.VERSION_NAME,
+                clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { it as com.wangzan101.mika.core.cap.mcp.McpEndpoint }
             else -> HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, http = http,
                 headers = headers, timeoutSec = config.timeoutSec,
-                clientName = "Mika", clientVersion = BuildConfig.VERSION_NAME,
+                clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { it as com.wangzan101.mika.core.cap.mcp.McpEndpoint }
         }
     } catch (e: CancellationException) {
@@ -323,6 +327,10 @@ class McpServerStore(
 
     private suspend fun authHeaders(config: McpServerConfig): Map<String, String> {
         if (config.transport == "stdio") return emptyMap()
+        if (managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID) {
+            check(config.url == managedUrl.invoke() && config.auth == "token" &&
+                config.transport == "streamable-http" && config.headers.isEmpty())
+        }
         return buildMap {
             putAll(config.headers)
             if (config.auth == "oauth") {

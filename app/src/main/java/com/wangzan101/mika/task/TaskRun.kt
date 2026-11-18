@@ -531,7 +531,9 @@ class TaskRun(
 
     /** 因模型失败、主模型在它那家还没测试通过时,提示去那家「重新测试」(见 [RetestHint])。测试换了主模型时不看设置里的配置。 */
     private fun withRetestHint(end: TaskState): TaskState {
-        if (end !is TaskState.Failed || env.modelFactory !== TaskEnvironment.defaultModelFactory) return end
+        // Super-Line: A managed proxy failure is actionable in chat without model setup.
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled ||
+            end !is TaskState.Failed || env.modelFactory !== TaskEnvironment.defaultModelFactory) return end
         return RetestHint.apply(end, ProviderStore.get(service).untestedMainProvider()) { tr(R.string.fail_model_untested, it) }
     }
 
@@ -1055,7 +1057,8 @@ class TaskRun(
 
             // 主模型备援链(项目 3):评测换掉模型来源时不接设置里的备援,免得测到真服务商
             val chainStore = ProviderStore.get(service)
-            val (chainModels, fallbackProviderIds) = if (env.modelFactory === TaskEnvironment.defaultModelFactory)
+            val (chainModels, fallbackProviderIds) = if (!com.superline.app.bootstrap.ManagedInstallation.enabled &&
+                env.modelFactory === TaskEnvironment.defaultModelFactory)
                 chainStore.mainFallbackChain(session) else (emptyList<ChatModel>() to emptyList<String?>())
             val chainProviderIds = listOf(chainStore.mainProviderId()) + fallbackProviderIds
             val agent = AgentLoop(
