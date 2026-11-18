@@ -105,7 +105,7 @@ private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
 }
 
 private fun modelProperties(descriptor: McpToolDescriptor): JsonObject {
-    val properties = (descriptor.inputSchema["properties"] as? JsonObject).orEmpty()
+    val properties = descriptor.inputSchema["properties"] as? JsonObject ?: JsonObject(emptyMap())
     return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - "request_id") else properties
 }
 
