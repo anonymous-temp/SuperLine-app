@@ -53,14 +53,15 @@ class R2ProbeConversationTest {
         var step = 0
         val client = model { _, _ ->
             when (++step) {
-                1 -> listOf(Part.ToolCall("a", "reminder_set", """{"text":"带伞","at":"2026-11-19T08:00:00+08:00"}"""))
-                2 -> listOf(Part.ToolCall("b", "reminder_set", """{"at":"2026-11-19T08:00:00+08:00","text":"带伞"}"""))
+                1 -> listOf(Part.ToolCall("a", "reminder_set", """{"text":"带伞","at":"2026-11-19T08:00:00+08:00","reason":"first audit note"}"""))
+                2 -> listOf(Part.ToolCall("b", "reminder_set", """{"at":"2026-11-19T08:00:00+08:00","text":"带伞","reason":"second audit note"}"""))
                 else -> listOf(Part.Text("已停止。"))
             }
         }
         val agent = PersonalAgent(Store(), backgroundScope, { client }, actions, toolRegistry = registry)
         agent.send("提醒我明早八点带伞。")
         runCurrent()
+        assertEquals(2, ids.size)
         assertEquals("Distinct request IDs for one reminder", 1, ids.distinct().size)
     }
 

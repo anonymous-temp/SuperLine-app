@@ -325,7 +325,7 @@ class PersonalAgent(
                             val result = receipts.getOrPut(key) {
                                 try {
                                     if (local) Part.ToolResult(call.id, execute(call, source, batch), false)
-                                    else reads?.call(call)?.let { Part.ToolResult(call.id, it.text, it.isError) }
+                                    else reads?.call(call, source.id)?.let { Part.ToolResult(call.id, it.text, it.isError) }
                                         ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
                                 } catch (e: CancellationException) {
                                     throw e

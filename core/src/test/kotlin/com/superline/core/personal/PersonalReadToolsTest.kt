@@ -149,7 +149,7 @@ class PersonalReadToolsTest {
         val turn = snapshot(catalogue.filterNot { it.name == "booking_submit" } + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
         assertTrue("booking_submit" in turn.writes)
 
-        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""))
+        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""), "message-1")
         assertFalse(checkin.isError)
         assertEquals(JsonPrimitive("2026-11-18"), Json.parseToJsonElement(checkin.text).jsonObject.getValue("data").jsonObject["observed_at"])
         val (name, args) = sent.single()
@@ -158,10 +158,17 @@ class PersonalReadToolsTest {
         assertEquals(JsonPrimitive(2), args["pads"])
 
         // The model can neither choose a request ID nor reach a raw protected schema.
-        assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}""")).isError)
+        assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}"""), "message-1").isError)
         assertEquals(1, sent.size)
-        turn.call(Part.ToolCall("c", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""))
+        turn.call(Part.ToolCall("c", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), "message-1")
         assertEquals(JsonPrimitive("他说记错了"), sent.last().second["reason"])
+        val firstCorrection = sent.last().second["request_id"]
+        turn.call(Part.ToolCall("d", "ledger_correct", """{"reason":"他说记错了","value":1,"fact_id":"f1"}"""), "message-1")
+        assertEquals(firstCorrection, sent.last().second["request_id"])
+        turn.call(Part.ToolCall("e", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"单据已更正"}"""), "message-1")
+        assertNotEquals(firstCorrection, sent.last().second["request_id"])
+        turn.call(Part.ToolCall("f", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), "message-2")
+        assertNotEquals(firstCorrection, sent.last().second["request_id"])
 
         // A declined or blocked submission comes back from the gate as plain text.
         reply = "他没同意。请停止这项操作。"

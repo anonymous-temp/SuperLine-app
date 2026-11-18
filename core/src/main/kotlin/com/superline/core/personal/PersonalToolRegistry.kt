@@ -21,7 +21,7 @@ fun interface PersonalToolRegistry {
             "kb_literature", "kb_guideline", "kb_label", "kb_insurance", "today",
         )
         // Super-Line: Patient record writes run in the conversation. Each call gets one request ID, so a
-        // transport retry replays the same write instead of adding another.
+        // retry in the same patient turn reuses the same write identifier.
         private val writeNames = setOf(
             "checkin", "scale_submit", "ledger_add", "ledger_correct", "booking_propose", "reminder_set", "news_feedback",
         )
@@ -60,7 +60,7 @@ fun interface PersonalToolRegistry {
                     modelProperties(descriptor).keys.none { it in reservedArguments }
             }
             return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, modelSchema(it).toString()) },
-                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call ->
+                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call, patientMessageId ->
                 val descriptor = tools.firstOrNull { it.name == call.name } ?: return@ReadToolTurn unavailableRead()
                 val args = runCatching { Json.parseToJsonElement(call.argsJson) as? JsonObject }.getOrNull()
                     ?: return@ReadToolTurn unavailableRead()
@@ -71,12 +71,16 @@ fun interface PersonalToolRegistry {
                     val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
-                // A correction defines its own reason argument; elsewhere it is the transport's audit note.
-                val noted = if ("reason" in properties) args
-                else JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
                 // The confirmation gate supplies the request ID of a protected submission itself.
-                val clean = if (confirmed(name)) noted
-                else JsonObject(noted + ("request_id" to JsonPrimitive("pw-" + UUID.randomUUID())))
+                if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args))
+                if (patientMessageId == null) return@ReadToolTurn unavailableRead()
+
+                val business = canonicalJson(if (name == "ledger_correct") args else JsonObject(args - "reason")) as JsonObject
+                val identity = JsonArray(listOf(JsonPrimitive(patientMessageId), JsonPrimitive(name), business))
+                val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
+                val noted = if (name == "ledger_correct") business
+                    else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
+                val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
                 parseWriteResult(execute(serverId, name, clean))
             }
         }
@@ -87,9 +91,15 @@ class ReadToolTurn internal constructor(
     val specs: List<ToolSpec>,
     /** Model-facing names whose call changes his records or submits something. */
     val writes: Set<String>,
-    private val execute: suspend (Part.ToolCall) -> McpResult,
+    private val execute: suspend (Part.ToolCall, String?) -> McpResult,
 ) {
-    suspend fun call(call: Part.ToolCall) = execute(call)
+    suspend fun call(call: Part.ToolCall, patientMessageId: String? = null) = execute(call, patientMessageId)
+}
+
+private fun canonicalJson(value: JsonElement): JsonElement = when (value) {
+    is JsonObject -> JsonObject(value.toSortedMap().mapValues { canonicalJson(it.value) })
+    is JsonArray -> JsonArray(value.map(::canonicalJson))
+    is JsonPrimitive -> value
 }
 
 /** The schema the model sees: the request ID of a write belongs to the app, never to the model. */
