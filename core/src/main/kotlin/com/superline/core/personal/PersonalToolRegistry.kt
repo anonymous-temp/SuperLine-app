@@ -7,6 +7,7 @@ import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.ToolSpec
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlinx.serialization.json.*
 
 fun interface PersonalToolRegistry {
@@ -19,9 +20,19 @@ fun interface PersonalToolRegistry {
             "mem_recall", "mem_list", "news_search", "news_for_me", "trial_prescreen", "trial_match_result",
             "kb_literature", "kb_guideline", "kb_label", "kb_insurance", "today",
         )
+        // Super-Line: Patient record writes run in the conversation. Each call gets one request ID, so a
+        // transport retry replays the same write instead of adding another.
+        private val writeNames = setOf(
+            "checkin", "scale_submit", "ledger_add", "ledger_correct", "booking_propose", "reminder_set", "news_feedback",
+        )
+        // Submissions still reach the server only through the native confirmation card.
+        private val confirmNames = setOf("booking_submit", "trial_match_start")
         private val reservedArguments = setOf(
             "patient", "patient_id", "token", "confirm_token", "request_id", "authorization", "url", "api_key",
         )
+
+        fun writes(name: String) = name in writeNames || name in confirmNames
+        fun confirmed(name: String) = name in confirmNames
 
         fun snapshot(
             serverId: String,
@@ -34,22 +45,39 @@ fun interface PersonalToolRegistry {
             val unique = descriptors.groupBy { it.name }.values.mapNotNull { it.singleOrNull() }
             val tools = unique.filter { descriptor ->
                 val name = descriptor.name
-                serverId == "superline" && name in readNames && name !in localNames &&
+                val annotations = descriptor.annotations
+                val allowed = when (name) {
+                    in readNames -> annotations.readOnlyHint == true && annotations.destructiveHint != true &&
+                        annotations.openWorldHint != true && annotations.superlineConfirm == null
+                    in writeNames -> annotations.readOnlyHint == false && annotations.destructiveHint != true &&
+                        annotations.openWorldHint != true && annotations.superlineConfirm == null
+                    in confirmNames -> annotations.superlineConfirm == true && annotations.readOnlyHint != true
+                    else -> false
+                }
+                serverId == "superline" && allowed && !annotations.malformedRisk && name !in localNames &&
                     (allowedTools == null || name in allowedTools) && (memoryEnabled || !name.startsWith("mem_")) &&
-                    descriptor.annotations.let {
-                        it.readOnlyHint == true && it.destructiveHint != true && it.openWorldHint != true &&
-                            it.superlineConfirm == null && !it.malformedRisk
-                    } && descriptor.inputSchema.text("type") == "object" &&
-                    (descriptor.inputSchema["properties"] as? JsonObject).orEmpty().keys.none { it in reservedArguments }
+                    descriptor.inputSchema.text("type") == "object" &&
+                    modelProperties(descriptor).keys.none { it in reservedArguments }
             }
-            return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, it.inputSchema.toString()) }) { call ->
+            return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, modelSchema(it).toString()) },
+                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call ->
                 val descriptor = tools.firstOrNull { it.name == call.name } ?: return@ReadToolTurn unavailableRead()
                 val args = runCatching { Json.parseToJsonElement(call.argsJson) as? JsonObject }.getOrNull()
                     ?: return@ReadToolTurn unavailableRead()
-                val properties = (descriptor.inputSchema["properties"] as? JsonObject).orEmpty()
+                val properties = modelProperties(descriptor)
                 if (args.keys.any { it !in properties && it != "reason" }) return@ReadToolTurn unavailableRead()
-                val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
-                parseReadResult(execute(serverId, descriptor.name, clean))
+                val name = descriptor.name
+                if (!writes(name)) {
+                    val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
+                    return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
+                }
+                // A correction defines its own reason argument; elsewhere it is the transport's audit note.
+                val noted = if ("reason" in properties) args
+                else JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
+                // The confirmation gate supplies the request ID of a protected submission itself.
+                val clean = if (confirmed(name)) noted
+                else JsonObject(noted + ("request_id" to JsonPrimitive("pw-" + UUID.randomUUID())))
+                parseWriteResult(execute(serverId, name, clean))
             }
         }
     }
@@ -57,9 +85,61 @@ fun interface PersonalToolRegistry {
 
 class ReadToolTurn internal constructor(
     val specs: List<ToolSpec>,
+    /** Model-facing names whose call changes his records or submits something. */
+    val writes: Set<String>,
     private val execute: suspend (Part.ToolCall) -> McpResult,
 ) {
     suspend fun call(call: Part.ToolCall) = execute(call)
+}
+
+/** The schema the model sees: the request ID of a write belongs to the app, never to the model. */
+private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
+    val schema = descriptor.inputSchema
+    if (!PersonalToolRegistry.writes(descriptor.name)) return schema
+    return JsonObject(schema + buildMap {
+        put("properties", modelProperties(descriptor))
+        (schema["required"] as? JsonArray)?.let { required ->
+            put("required", JsonArray(required.filterNot { (it as? JsonPrimitive)?.content == "request_id" }))
+        }
+    })
+}
+
+private fun modelProperties(descriptor: McpToolDescriptor): JsonObject {
+    val properties = (descriptor.inputSchema["properties"] as? JsonObject).orEmpty()
+    return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - "request_id") else properties
+}
+
+/** Keep the receipt the model needs. A refused or unconfirmed submission arrives as plain text. */
+private fun parseWriteResult(result: McpResult): McpResult {
+    val envelope = runCatching { Json.parseToJsonElement(result.text) as? JsonObject }.getOrNull()
+    val ok = envelope?.flag("ok")
+    if (envelope == null || ok == null) {
+        val message = result.text.takeIf { it.isNotBlank() && result.isError }?.take(300) ?: "现在办不了，请稍后再试。"
+        return McpResult(buildJsonObject {
+            put("ok", false)
+            putJsonObject("error") { put("code", "not_done"); put("message", message) }
+        }.toString(), isError = true)
+    }
+    val kept = envelope.filterKeys {
+        it in setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "error", "duplicate")
+    }.toMutableMap()
+    if (kept["card"]?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(CardReference::valid) } != true) {
+        kept.remove("card")
+    }
+    var text = JsonObject(kept).toString()
+    if (text.length > RESULT_LIMIT) {
+        val data = (kept["data"] as? JsonObject).orEmpty()
+        val limited = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
+        kept["data"] = JsonObject(limited)
+        for ((key, value) in data) {
+            limited[key] = value
+            kept["data"] = JsonObject(limited)
+            if (JsonObject(kept).toString().length > RESULT_LIMIT) limited.remove(key)
+        }
+        kept["data"] = JsonObject(limited)
+        text = JsonObject(kept).toString()
+    }
+    return McpResult(text, isError = !ok)
 }
 
 private const val RESULT_LIMIT = 3500

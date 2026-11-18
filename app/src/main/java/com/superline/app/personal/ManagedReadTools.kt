@@ -40,6 +40,8 @@ internal class ManagedReadTools(
     }
 
     override suspend fun snapshot(): ReadToolTurn = withContext(Dispatchers.IO) {
+        // One confirmation run per model turn: a refusal in this turn is not asked again in it.
+        val run = com.superline.core.mcp.ConfirmRun("personal-" + java.util.UUID.randomUUID(), PERSONAL_CONVERSATION)
         mutex.withLock {
             val config = current()
             val endpoint = config?.let { acquire(it) }
@@ -58,6 +60,12 @@ internal class ManagedReadTools(
                             (!name.startsWith("mem_") || memoryEnabled())
                         val active = acquire(config)
                         if (!matches(active) || active == null) return@dispatch unavailableRead()
+                        // The native card waits for his tap; the gate never retries a submission.
+                        if (PersonalToolRegistry.confirmed(name)) return@dispatch withTimeoutOrNull(CONFIRM_MS) {
+                            com.superline.core.mcp.withManagedInvocation(run, com.wangzan101.mika.core.action.Origin.Model(0)) {
+                                active.call(name, args)
+                            }
+                        } ?: McpResult("确认已超时，请重新查看确认卡。", isError = true)
                         val result = read(active, name, args)
                         if (!result.transportFailure) return@dispatch result
                         close()
@@ -106,8 +114,10 @@ internal class ManagedReadTools(
         }
     }
 
+    // A write retried after a transport failure carries the same request ID, so the server replays it.
     private suspend fun read(endpoint: McpEndpoint, name: String, args: JsonObject): McpResult =
-        withTimeoutOrNull(2500) { endpoint.call(name, args) } ?: unavailableRead().copy(transportFailure = true)
+        withTimeoutOrNull(if (PersonalToolRegistry.writes(name)) WRITE_MS else READ_MS) { endpoint.call(name, args) }
+            ?: unavailableRead().copy(transportFailure = true)
 
     private fun close() {
         expiry?.cancel()
@@ -117,4 +127,13 @@ internal class ManagedReadTools(
     }
 
     private fun monotonicMs() = System.nanoTime() / 1_000_000
+
+    private companion object {
+        const val PERSONAL_CONVERSATION = "personal-main"
+        // Server reads such as mem_list and kb_label take 1.5-3.5 s on the lab.
+        const val READ_MS = 10_000L
+        const val WRITE_MS = 30_000L
+        // The coordinator waits 120 s for his decision plus its own API calls.
+        const val CONFIRM_MS = 170_000L
+    }
 }

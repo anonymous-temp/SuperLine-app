@@ -30,7 +30,8 @@ internal fun ConfirmCard(activity: ComponentActivity, coordinator: ConfirmCoordi
         properties = DialogProperties(
             dismissOnClickOutside = false,
             dismissOnBackPress = !card.submitting,
-            securePolicy = SecureFlagPolicy.SecureOn,
+            // Release builds keep the card out of screen captures; debug builds allow acceptance screenshots.
+            securePolicy = if (com.wangzan101.mika.BuildConfig.DEBUG) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn,
         ),
         title = { Text(card.summary.title) },
         text = {

@@ -18,12 +18,22 @@ class PersonalReadToolsTest {
 
     @Test fun catalogueOffersOnlyThe22ReadsAndKeepsOriginalSchemas() {
         val turn = snapshot(catalogue)
-        assertEquals(22, turn.specs.size)
+        val writes = setOf("checkin", "scale_submit", "ledger_add", "ledger_correct", "booking_propose", "reminder_set", "news_feedback")
+        assertEquals(writes, turn.writes)
+        assertEquals(22, turn.specs.count { it.name !in turn.writes })
         assertEquals(5, PersonalAgent.TOOLS.size)
         for (spec in turn.specs) {
             val original = catalogue.single { it.name == spec.name }
-            assertEquals(original.inputSchema, Json.parseToJsonElement(spec.parametersJsonSchema))
+            val schema = Json.parseToJsonElement(spec.parametersJsonSchema).jsonObject
+            if (spec.name in writes) {
+                // The app owns write request IDs; everything else in the schema is the server's.
+                assertFalse("request_id" in schema.getValue("properties").jsonObject)
+                assertFalse(JsonPrimitive("request_id") in schema["required"]?.jsonArray.orEmpty())
+                assertEquals(original.inputSchema.getValue("properties").jsonObject - "request_id", schema.getValue("properties"))
+            } else assertEquals(original.inputSchema, schema)
         }
+        // A raw protected tool still advertising its confirmation token is never offered.
+        assertTrue(turn.specs.none { it.name == "booking_submit" || it.name == "trial_match_start" })
         val stringHint = mcpToolDescriptor(Json.parseToJsonElement(
             """{"name":"today","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":"true"}}"""
         ).jsonObject)
@@ -129,7 +139,40 @@ class PersonalReadToolsTest {
         }
     }
 
-    private fun result(day: Int) = """{"ok":true,"server_time":"2026-11-${day}T09:00:00+08:00","today":"2026-11-${day}","as_of":"2026-11-${day}T09:00:00+08:00","data":{"next_injection":"2026-11-${day}"}}"""
+    @Test fun recordWritesGetAnAppRequestIdAndSubmissionsGoThroughTheGate() = runBlocking {
+        val sent = mutableListOf<Pair<String, JsonObject>>()
+        var reply = """{"ok":true,"server_time":"2026-11-18T19:00:00+08:00","today":"2026-11-18","as_of":"2026-11-18T19:00:00+08:00","data":{"observed_at":"2026-11-18","due_scales":["ICIQ"]},"say":"已记下11月18日的情况。"}"""
+        // As the guarded endpoint lists it: no confirmation token and no request ID for the model.
+        val submit = mcpToolDescriptor(Json.parseToJsonElement(
+            """{"name":"booking_submit","inputSchema":{"type":"object","properties":{"proposal_id":{"type":"string"}},"required":["proposal_id"]},"annotations":{"readOnlyHint":false,"destructiveHint":true,"x-superline-confirm":true}}"""
+        ).jsonObject)
+        val turn = snapshot(catalogue + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
+        assertTrue("booking_submit" in turn.writes)
+
+        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""))
+        assertFalse(checkin.isError)
+        assertEquals(JsonPrimitive("2026-11-18"), Json.parseToJsonElement(checkin.text).jsonObject.getValue("data").jsonObject["observed_at"])
+        val (name, args) = sent.single()
+        assertEquals("checkin", name)
+        assertTrue(args.getValue("request_id").jsonPrimitive.content.matches(Regex("pw-[0-9a-f-]{36}")))
+        assertEquals(JsonPrimitive(2), args["pads"])
+
+        // The model can neither choose a request ID nor reach a raw protected schema.
+        assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}""")).isError)
+        assertEquals(1, sent.size)
+        turn.call(Part.ToolCall("c", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""))
+        assertEquals(JsonPrimitive("他说记错了"), sent.last().second["reason"])
+
+        // A declined or blocked submission comes back from the gate as plain text.
+        reply = "他没同意。请停止这项操作。"
+        val declined = turn.call(Part.ToolCall("s", "booking_submit", """{"proposal_id":"prop_0123456789ab"}"""))
+        assertTrue(declined.isError)
+        assertTrue("他没同意" in declined.text)
+        assertFalse("request_id" in sent.last().second)
+        assertEquals("booking_submit", sent.last().first)
+    }
+
+    private fun result(day: Int) ="""{"ok":true,"server_time":"2026-11-${day}T09:00:00+08:00","today":"2026-11-${day}","as_of":"2026-11-${day}T09:00:00+08:00","data":{"next_injection":"2026-11-${day}"}}"""
 
     private fun snapshot(
         definitions: List<McpToolDescriptor>,

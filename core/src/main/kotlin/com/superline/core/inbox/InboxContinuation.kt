@@ -30,7 +30,8 @@ internal suspend fun generateInboxReply(
 受管事件：$event
 """
     val reads = registry?.snapshot()
-    val tools = reads?.specs.orEmpty()
+    // A follow-up was not asked for by him, so it only reads.
+    val tools = reads?.specs.orEmpty().filter { it.name !in reads?.writes.orEmpty() }
     val firstPrompt = prompt() + instructions
     var room = (model.capabilities.contextTokens - TokenEstimate.of(firstPrompt) -
         tools.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2500).coerceAtLeast(500)
@@ -58,7 +59,7 @@ internal suspend fun generateInboxReply(
         history += Message(Role.Assistant, reply.parts, Author.Mika)
         for (call in calls) {
             val result = receipts.getOrPut(call.name to call.argsJson) {
-                reads?.call(call) ?: unavailableRead()
+                if (tools.none { it.name == call.name }) unavailableRead() else reads?.call(call) ?: unavailableRead()
             }
             history += Message(Role.Tool, listOf(Part.ToolResult(call.id, result.text, result.isError)), Author.Mika)
         }

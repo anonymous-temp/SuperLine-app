@@ -157,9 +157,10 @@ class ConfirmCoordinatorTest {
                 val endpoint = task.connections.single().endpoint
                 enqueueCatalogue()
                 val reads = ManagedReadTools(scope, store, { url }, "fake-device") { true }.snapshot()
-                assertEquals(listOf("status_read"), reads.specs.map { it.name })
+                // The personal turn offers the submission only behind the native card.
+                assertEquals(listOf("status_read", "trial_match_start"), reads.specs.map { it.name })
+                assertEquals(setOf("trial_match_start"), reads.writes)
                 val refArgs = """{"trial_id":"SLT-0007"}"""
-                assertTrue(reads.call(Part.ToolCall("write", "trial_match_start", refArgs)).isError)
                 server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"today":"2026-11-18","server_time":"2026-11-18T08:00:00+08:00","data":{"status":"ready"}}}"""))
                 assertFalse(reads.call(Part.ToolCall("read", "status_read", "{}")).isError)
                 val summaryBody = """{"trial_id":"SLT-0007","title":"试验核对","what_happens":"核对资料","duration_min_est":15}"""
@@ -171,6 +172,74 @@ class ConfirmCoordinatorTest {
                         }
                     }
                 }
+                val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
+                assertEquals("试验核对", card.summary.title)
+                assertEquals(8, server.requestCount)
+                server.enqueue(MockResponse().setBody(summaryBody))
+                server.enqueue(MockResponse().setBody("""{"confirm_token":"$token"}"""))
+                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"data":{"receipt":"$token"}}}"""))
+                assertTrue(coordinator.decide(owner, card.challenge, ConfirmChoice.Approve))
+                val result = submission.await()
+                assertFalse(result.isError)
+                assertFalse(token in result.text)
+                val requests = List(server.requestCount) { server.takeRequest() }
+                assertEquals(11, requests.size)
+                val read = Json.parseToJsonElement(requests[6].body.clone().readUtf8()).jsonObject
+                assertEquals("status_read", read.getValue("params").jsonObject.wireString("name"))
+                assertEquals("/app/v1/consents/SLT-0007", requests[7].path)
+                assertEquals(requests[7].path, requests[8].path)
+                assertEquals("/app/v1/confirm", requests[9].path)
+                assertEquals("/mcp", requests.last().path)
+                assertTrue(requests.dropLast(1).none { token in it.body.clone().readUtf8() })
+                val final = Json.parseToJsonElement(requests.last().body.readUtf8()).jsonObject.getValue("params").jsonObject
+                assertEquals("trial_match_start", final.wireString("name"))
+                assertEquals(token, final.getValue("arguments").jsonObject.wireString("confirm_token"))
+            } finally {
+                task.close()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test fun personalTurnSubmissionWaitsForCardAndKeepsTokenOnWire() = runBlocking {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val token = "cfm_" + "B".repeat(32)
+            fun rpc(id: Int, result: String) = MockResponse().setBody("""{"jsonrpc":"2.0","id":$id,"result":$result}""")
+            fun enqueueCatalogue() {
+                server.enqueue(rpc(1, """{"protocolVersion":"2025-03-26"}"""))
+                server.enqueue(MockResponse().setResponseCode(202))
+                server.enqueue(rpc(2, """{"tools":[
+                {"name":"status_read","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},
+                {"name":"today","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true,"x-superline-confirm":false}},
+                {"name":"trial_match_start","inputSchema":{"type":"object"},"annotations":{"x-superline-confirm":true}}
+                ]}"""))
+            }
+            val api = ConfirmApi(com.superline.app.net.SuperlineClient(server.url("/").toString(), { "fake-device" }))
+            val coordinator = ConfirmCoordinator(api::summary, api::decide, InMemoryConfirmJournal())
+            coordinator.foreground(owner, true)
+            val url = server.url("/mcp").toString()
+            val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
+                managedUrl = { url }, managedConfirm = coordinator::await)
+            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+                trust = "trust-annotations"), "fake-device").getOrThrow()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            enqueueCatalogue()
+            val task = store.connections()
+            try {
+                task.connections.single().endpoint
+                enqueueCatalogue()
+                val reads = ManagedReadTools(scope, store, { url }, "fake-device") { true }.snapshot()
+                // The personal turn offers the submission only behind the native card.
+                assertEquals(listOf("status_read", "trial_match_start"), reads.specs.map { it.name })
+                assertEquals(setOf("trial_match_start"), reads.writes)
+                val refArgs = """{"trial_id":"SLT-0007"}"""
+                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"today":"2026-11-18","server_time":"2026-11-18T08:00:00+08:00","data":{"status":"ready"}}}"""))
+                assertFalse(reads.call(Part.ToolCall("read", "status_read", "{}")).isError)
+                val summaryBody = """{"trial_id":"SLT-0007","title":"试验核对","what_happens":"核对资料","duration_min_est":15}"""
+                server.enqueue(MockResponse().setBody(summaryBody))
+                // The chat itself asks: no task run, the adapter supplies the confirmation context.
+                val submission = async { reads.call(Part.ToolCall("write", "trial_match_start", refArgs)) }
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("试验核对", card.summary.title)
                 assertEquals(8, server.requestCount)

@@ -319,7 +319,7 @@ class PersonalAgent(
                         for (call in calls) {
                             // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
                             val local = localTools.any { it.name == call.name }
-                            if (local && call.name != "recall_history") actionAttempted = true
+                            if (local && call.name != "recall_history" || reads?.writes?.contains(call.name) == true) actionAttempted = true
                             val key = call.name + ":" + call.argsJson
                             val result = receipts.getOrPut(key) {
                                 try {
@@ -490,7 +490,9 @@ else "较早的长期记忆用 recall_history 从服务端查找，不承诺找�
         private const val HISTORY_LIMIT = 40
         // Super-Line: Explicitly steer dated questions to reads in the current turn.
         private val MANAGED_READ_PROMPT = """
-查询已提供的只读工具时，直接调用，不创建后台任务。只有用户明确交办写入、手机操作等行动才委派任务。
+查询和记录用已提供的受管工具直接调用，不创建后台任务。手机操作、上网等其他行动才委派任务。
+他说起某天的垫片数、夜里起夜次数、练了几组或哪里不舒服，就用 checkin 记下（他说了是哪天才填 observed_at）。回执里有到期的问卷时，接着一题一题问他，答完用 scale_submit 提交。他要你记住的事用 remember。
+他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案，随后直接调用 booking_submit：App 会弹出确认卡，只有他本人点同意才会提交，聊天里说“好”不算同意。回执说明结果前不说已约好。需要提醒用 reminder_set。
 问下一针哪天，先用 status_read（必要时用 today）；其他病程或安排数字也在本轮现查，只用带 as_of 的结果，注明估计。查询失败就说现在取不到，不引用旧数。
 若工具返回 card，把三反引号、superline-card、空格、卡片编号、三反引号写在独占一行的标记里。
 """
