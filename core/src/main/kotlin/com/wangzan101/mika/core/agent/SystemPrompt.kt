@@ -11,7 +11,13 @@ import com.wangzan101.mika.core.prompt.Prompts
  * 任务开始时拼一次,任务内一字不变。
  */
 object SystemPrompt {
-    fun identity(): String = listOf(Prompts.system("identity"), Prompts.system("principles"), read(GENERAL)).joinToString("\n\n")
+    // Super-Line: Managed tasks supply their identity while retaining the execution guidelines.
+    fun identity(assistantIdentity: String? = null): String {
+        val standard = Prompts.system("identity")
+        val identity = if (assistantIdentity == null) standard
+            else assistantIdentity + "\n\n" + standard.substringAfter("\n\n")
+        return listOf(identity, Prompts.system("principles"), read(GENERAL)).joinToString("\n\n")
+    }
 
     fun assemble(identity: String, sections: List<String>): String = (listOf(identity) + sections).joinToString("\n\n")
 

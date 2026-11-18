@@ -189,6 +189,8 @@ class AgentLoop(
     private val modelFallbacks: List<ChatModel> = emptyList(),
     private val modelChainProviderIds: List<String?> = emptyList(),
     private val trace: RunTrace? = null,
+    // Super-Line: Refresh the prompt clock both on resumed steps and on final generation.
+    private val promptTime: (suspend () -> String)? = null,
 ) {
     init {
         require(maxSteps > 0) { "maxSteps must be positive" }
@@ -831,7 +833,7 @@ class AgentLoop(
      */
     private suspend fun appendRuntimeState(history: MutableList<Message>, place: Place?, labels: Map<String, String>, step: Int) {
         val mode = if (place?.kind == PlaceKind.Site) tools.placeMode() else null
-        val state = ctx.runtimeState(place, place?.name?.let(labels::get), mode, step, maxSteps, now(), latestWords)
+        val state = ctx.runtimeState(place, place?.name?.let(labels::get), mode, step, maxSteps, now(), latestWords, promptTime?.invoke())
         val last = history.lastOrNull()
         if (last == null || last.role == Role.Assistant) history += Message(Role.User, listOf(state), Author.Mika)
         else history[history.lastIndex] = last.copy(parts = last.parts + state)

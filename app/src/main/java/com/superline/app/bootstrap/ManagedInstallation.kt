@@ -2,6 +2,7 @@ package com.superline.app.bootstrap
 
 import android.content.Context
 import com.superline.app.Product
+import com.superline.core.personal.PersonalPromptContext
 import com.superline.app.net.SuperlineClient
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.MikaApp
@@ -35,7 +36,18 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
-    suspend fun today(): ServerDate? = client?.today()
+    private val clock = client?.let { ServerClockRepository(it::today) }
+
+    fun promptContext(): PersonalPromptContext? = config?.let {
+        PersonalPromptContext(
+            identity = """你叫小茵，是 Super-Line 里的个人助手。称呼患者为「${it.patient.alias}」。
+                |${it.assistant.personaPrompt}
+                |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
+                |推演的数字要注明“估计”。日期以本次服务端时间为准。""".trimMargin(),
+            greeting = "${it.patient.alias}，我是小茵。",
+            date = { clock?.promptTime() },
+        )
+    }
 
     fun permissionPromptPending(): Boolean = !prefs.getBoolean("phone_prompt_seen", false)
     fun dismissPermissionPrompt() { prefs.edit().putBoolean("phone_prompt_seen", true).apply() }

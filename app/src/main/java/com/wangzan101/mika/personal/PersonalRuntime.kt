@@ -96,11 +96,16 @@ class PersonalRuntime(private val app: MikaApp) {
             return personalMemoryText(app.memory.store().items.value)
         }
     }
-    val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions)
+    // Super-Line: Bind personal prompting to the provisioned persona and server clock.
+    val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
+        promptContext = app.managedInstallation.promptContext())
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }
     val state get() = agent.state
+    val busy get() = agent.busy
+    val failedDraft get() = agent.failedDraft
+    fun consumeFailedDraft(text: String) = agent.consumeFailedDraft(text)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     internal fun phonePreview(conversationIds: List<String>) = app.taskState.runs.flatMapLatest { runs ->

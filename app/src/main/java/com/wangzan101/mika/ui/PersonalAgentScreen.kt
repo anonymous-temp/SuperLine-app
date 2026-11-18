@@ -67,6 +67,8 @@ import com.wangzan101.mika.ui.components.ActivitySizedDialog
 import com.wangzan101.mika.ui.components.BarIconButton
 import com.wangzan101.mika.ui.components.MikaButton
 import com.superline.app.personal.XiaoyinAvatar
+import com.superline.app.personal.XiaoyinHeader
+import com.superline.app.personal.XiaoyinStatus
 import com.wangzan101.mika.ui.components.cardSurface
 import com.wangzan101.mika.ui.components.floatShadow
 import com.wangzan101.mika.ui.theme.MikaIcons
@@ -117,6 +119,8 @@ fun PersonalAgentScreen(
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
+    val busy by runtime.busy.collectAsState()
+    val failedDraft by runtime.failedDraft.collectAsState()
     val c = MikaTheme.colors
     val reduceMotion = MikaTheme.reduceMotion
     val scope = rememberCoroutineScope()
@@ -143,6 +147,35 @@ fun PersonalAgentScreen(
     var previousMessageCount by rememberSaveable { mutableIntStateOf(messages.size) }
     val active = state.tasks.filterNot { it.terminal }
     val activeIds = active.map { it.conversationId }
+    // Super-Line: Only newly delivered terminal events get a short header acknowledgement.
+    val lastTerminal = state.messages.lastOrNull { message ->
+        message.taskId != null && message.role == "assistant" &&
+            state.tasks.any { it.id == message.taskId && it.terminal }
+    }
+    var acknowledged by rememberSaveable { mutableStateOf(lastTerminal?.id) }
+    var terminalStatus by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lastTerminal?.id) {
+        if (lastTerminal != null && lastTerminal.id != acknowledged) {
+            acknowledged = lastTerminal.id
+            terminalStatus = state.tasks.firstOrNull { it.id == lastTerminal.taskId }?.status
+            delay(5_000)
+            terminalStatus = null
+        }
+    }
+    LaunchedEffect(failedDraft, draft) {
+        val failed = failedDraft ?: return@LaunchedEffect
+        if (draft.isEmpty()) {
+            draft = failed
+            runtime.consumeFailedDraft(failed)
+        }
+    }
+    val assistantStatus = XiaoyinStatus.resolve(
+        waiting = active.any { it.status == "needs_you" },
+        voice = voiceHolding,
+        working = active.any { it.status in setOf("running", "queued", "finishing") },
+        busy = busy,
+        terminal = terminalStatus,
+    )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
     val zone = remember { ZoneId.systemDefault() }
     val dayFormat = personalDayFormat()
@@ -195,6 +228,7 @@ fun PersonalAgentScreen(
                 openingPreview = preview
                 replayTask = preview.conversationId
             },
+            assistantStatus = assistantStatus,
         )
         if (showAccessibilityPrompt && onAccessibility != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -482,6 +516,7 @@ internal fun PersonalHeader(
     onActivity: () -> Unit,
     onTask: (PersonalTask) -> Unit,
     onOpenPreview: (PersonalPhonePreview) -> Unit,
+    assistantStatus: XiaoyinStatus = XiaoyinStatus.Listening,
 ) {
     val c = MikaTheme.colors
     val latestPreview by phonePreview.collectAsState(initial = null)
@@ -510,7 +545,7 @@ internal fun PersonalHeader(
                     ) {
                         XiaoyinAvatar(52.dp)
                     }
-                    Text(Product.ASSISTANT, Modifier.padding(top = 7.dp), style = MikaType.Title, color = c.ink)
+                    XiaoyinHeader(assistantStatus)
                 }
                 if (frame != null) {
                     Image(
