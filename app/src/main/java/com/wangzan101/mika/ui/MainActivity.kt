@@ -483,17 +483,17 @@ private fun MikaRoot(
     val updateState by app.updates.state.collectAsState()
     val autoUpdate by app.automaticUpdates.enabled.collectAsState()
     val readyUpdate by app.automaticUpdates.ready.collectAsState()
+    fun openChatFromEntry(id: String) {
+        if (managed) nav.openManagedChat(id, managedTasks.orEmpty().keys, app.chat::openPersonalTask)
+        else {
+            app.chat.openConversation(id)
+            nav.reset()
+        }
+    }
     LaunchedEffect(requestedConversation) {
         if (requestedConversation != null) {
-            if (managed) {
-                val route = managedChatRoute(requestedConversation, managedTasks.orEmpty().keys)
-                if (route == Route.Chat) app.chat.openPersonalTask(requestedConversation)
-                nav.show(route)
-            } else if (requestedConversation == "personal-main") nav.show(Route.Personal)
-            else {
-                app.chat.openConversation(requestedConversation)
-                nav.reset()
-            }
+            if (!managed && requestedConversation == "personal-main") nav.show(Route.Personal)
+            else openChatFromEntry(requestedConversation)
             onConversationOpened()
         }
     }
@@ -837,10 +837,7 @@ private fun MikaRoot(
             }
             SourceScreen(vm, back)
         }
-        Route.Plans -> PlansScreen(context, onBack = back, onOpenConversation = {
-            app.chat.openConversation(it)
-            nav.reset()
-        })
+        Route.Plans -> PlansScreen(context, onBack = back, onOpenConversation = ::openChatFromEntry)
         Route.Teach -> TeachScreen(
             app.teach,
             onBack = { nav.back() },
@@ -849,10 +846,7 @@ private fun MikaRoot(
                 nav.push(Route.Memory)
             },
         )
-        Route.Screens -> ScreensScreen(app.taskState, onBack = back, onOpenConversation = {
-            app.chat.openConversation(it)
-            nav.reset()
-        })
+        Route.Screens -> ScreensScreen(app.taskState, onBack = back, onOpenConversation = ::openChatFromEntry)
         Route.Calls -> CallSettingsScreen(app.calls, onBack = back, standalone = true, initialHistoryCallId = focusedCallHistoryId)
     }
 }

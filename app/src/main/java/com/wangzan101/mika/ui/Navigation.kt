@@ -69,6 +69,12 @@ class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, 
         stack = normalize(listOf(route))
     }
 
+    internal fun openManagedChat(conversationId: String, taskIds: Set<String>, openTask: (String) -> Unit) {
+        val route = managedChatRoute(conversationId, taskIds)
+        if (route == Route.Chat) openTask(conversationId)
+        show(route)
+    }
+
     /** 回到对话页(打开某个对话时)。 */
     fun reset() {
         fromDrawer = false

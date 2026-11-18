@@ -22,6 +22,22 @@ class NavStackTest {
         assertEquals(listOf(Route.Personal), nav.stack)
     }
 
+    @Test fun managedPlanAndScreenLinksOnlyOpenOwnedTaskDetails() {
+        val nav = NavStack(root = Route.Personal)
+        val openedTasks = mutableListOf<String>()
+        val owned = setOf("owned-task")
+
+        nav.push(Route.Plans)
+        nav.openManagedChat("old-plan-chat", owned) { openedTasks.add(it) }
+        assertEquals(listOf(Route.Personal), nav.stack)
+        assertTrue(openedTasks.isEmpty())
+
+        nav.pushFromDrawer(Route.Screens)
+        nav.openManagedChat("owned-task", owned) { openedTasks.add(it) }
+        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
+        assertEquals(listOf("owned-task"), openedTasks)
+    }
+
     @Test fun backReturnsToWhereYouCameFrom() {
         val nav = NavStack()
         assertEquals(Route.Chat, nav.current)
