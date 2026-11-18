@@ -4,6 +4,7 @@ import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
 import com.superline.core.mcp.ConfirmKind
 import com.superline.core.mcp.ConfirmOperation
+import com.superline.core.mcp.bookingTimes
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.safeConfirmationJson
 import com.superline.core.mcp.wireString
@@ -15,7 +16,12 @@ internal sealed interface ConfirmSummaryResult {
     data class BookingSubmitted(val result: McpResult) : ConfirmSummaryResult
     data object BookingCancelled : ConfirmSummaryResult
 }
-internal data class ConfirmSummary(val title: String, val lines: List<String>, val approval: String) : ConfirmSummaryResult
+internal data class ConfirmSummary(
+    val title: String,
+    val lines: List<String>,
+    val approval: String,
+    val bookingItems: JsonArray? = null,
+) : ConfirmSummaryResult
 internal enum class BookingStatus(val label: String) {
     Pending("待确认"), Submitted("已提交"), Cancelled("已取消"),
 }
@@ -72,7 +78,9 @@ internal class ConfirmApi(private val client: SuperlineClient) {
                     put("duplicate", true)
                     putJsonObject("data") {
                         put("proposal_id", data.getValue("proposal_id"))
+                        put("status", "submitted")
                         put("booking_ids", ids)
+                        bookingTimes(data["items"])?.let { put("items", it) }
                     }
                     put("say", "这份预约已提交。")
                 }
@@ -98,7 +106,7 @@ internal class ConfirmApi(private val client: SuperlineClient) {
         }
         return ConfirmSummary("请确认预约方案", lines + listOf(
             "预计在院用时约 ${data.minutes("total_on_site_min_est")} 分钟。", data.requireText("what_happens"),
-        ), "同意并提交")
+        ), "同意并提交", bookingTimes(data["items"]))
     }
 
     private fun JsonObject.requireText(key: String) =

@@ -186,10 +186,10 @@ class R2ProbeConversationTest {
             McpResult("No write performed", isError = true)
         }
         val source = PersonalMessage("u", "user", "记住我喜欢上午。", 1)
-        assertTrue(memory.remember("我喜欢晚上。", listOf(source)).contains("澄清"))
+        assertTrue(memory.remember("我喜欢晚上。", listOf(source)).contains("相反"))
         val negative = source.copy(text = "记住我不喜欢上午。")
-        assertTrue(memory.remember("我喜欢上午。", listOf(negative)).contains("澄清"))
-        assertTrue(memory.remember("我不喜欢上午喝茶。", listOf(negative)).contains("澄清"))
+        assertTrue(memory.remember("我喜欢上午。", listOf(negative)).contains("相反"))
+        assertTrue(memory.remember("我不喜欢上午喝茶。", listOf(negative)).contains("无关"))
         assertTrue(dispatched.isEmpty())
         memory.remember("不喜欢上午", listOf(negative))
         assertEquals(negative.text, dispatched.single()["source_text"]?.jsonPrimitive?.content)

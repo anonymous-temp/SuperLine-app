@@ -83,7 +83,10 @@ internal class ConfirmCoordinator(
         synchronized(lock) {
             if (operation.kind == ConfirmKind.Proposal) {
                 submittedBookings[operation.ref]?.let { return it }
-                if (journal.declined(key)) return ConfirmGrant.Declined
+                if (journal.declined(key)) {
+                    setBookingState(operation.ref, BookingStatus.Cancelled)
+                    return ConfirmGrant.Declined
+                }
             }
             settled[run to key]?.let { return it }
             if (key in inFlight) return blocked("正在核对提交结果，请先查看当前状态。")
@@ -94,7 +97,7 @@ internal class ConfirmCoordinator(
                 journal.complete(key)
                 return ConfirmGrant.Submitted(result.result)
             }
-            ConfirmSummaryResult.BookingCancelled -> return blocked("这份预约方案已取消，请停止提交。")
+            ConfirmSummaryResult.BookingCancelled -> return ConfirmGrant.Declined
             is ConfirmSummary -> result
         }
         val previous = journal.requestId(key)
@@ -143,8 +146,16 @@ internal class ConfirmCoordinator(
                     return ConfirmGrant.Approved(token, requestId,
                         checkSubmitted = { recoverTrial(operation) == TrialRecovery.Submitted },
                         recoverBooking = {
-                            (loadSummary(operation) as? ConfirmSummaryResult.BookingSubmitted)?.result
+                            when (val recovered = load(operation)) {
+                                is ConfirmSummaryResult.BookingSubmitted -> recovered.result
+                                ConfirmSummaryResult.BookingCancelled -> {
+                                    setBookingState(operation.ref, BookingStatus.Cancelled)
+                                    null
+                                }
+                                is ConfirmSummary -> null
+                            }
                         },
+                        bookingItems = summary.bookingItems,
                     ) { receipt ->
                         synchronized(lock) {
                             if (receipt != null) {

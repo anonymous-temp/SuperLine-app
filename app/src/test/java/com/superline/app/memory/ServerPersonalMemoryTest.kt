@@ -4,8 +4,19 @@ import com.superline.app.net.SuperlineClient
 import com.superline.core.personal.PersonalOutboxTurn
 import com.superline.core.personal.PersonalTurnPart
 import com.wangzan101.mika.core.cap.mcp.*
+import com.wangzan101.mika.core.model.*
+import com.wangzan101.mika.core.personal.PersonalActions
+import com.wangzan101.mika.core.personal.PersonalAgent
 import com.wangzan101.mika.core.personal.PersonalMessage
+import com.wangzan101.mika.core.personal.PersonalState
+import com.wangzan101.mika.core.personal.PersonalStore
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -61,6 +72,114 @@ class ServerPersonalMemoryTest {
         assertTrue(memory.remember("我喜欢周四上午", listOf(user)).contains("现在取不到"))
         assertTrue(memory.recall("周四").contains("现在取不到"))
         assertEquals(3, calls)
+    }
+
+    @Test fun remembersBloodDrawParaphrasesWithTheActualPatientQuote() = runBlocking {
+        val calls = mutableListOf<JsonObject>()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
+            assertEquals("mem_remember", name)
+            calls += args
+            McpResult("""{"ok":true,"data":{"status":"remembered","line_id":"mem:1"}}""")
+        }
+        val quote = "以后抽血都约早上第一个号，记住"
+        val request = PersonalMessage("a", "user", quote, 1)
+        val variants = listOf(
+            "抽血一律约早上第一个号",
+            "抽血约早上第一个号",
+            "采血预约上午首号",
+            "验血安排在清早最早的时段",
+        )
+        for (text in variants) {
+            assertTrue(text, memory.remember(text, listOf(request)).startsWith("已记住"))
+        }
+        val yes = PersonalMessage("b", "user", "对。", 2)
+        assertTrue(memory.remember(variants[0], listOf(request, yes)).startsWith("已记住"))
+        assertEquals(List(5) { quote }, calls.map { it.getValue("source_text").jsonPrimitive.content })
+        assertEquals(calls.first()["request_id"], calls.last()["request_id"])
+        val clarified = request.copy(text = "以后抽血都约早上第一个号")
+        assertTrue(memory.remember(variants[0], listOf(clarified, yes)).startsWith("已记住"))
+        assertEquals(clarified.text, calls.last().getValue("source_text").jsonPrimitive.content)
+        val latest = yes.copy(text = "记一下，以后打针约下午")
+        assertTrue(memory.remember("注射安排在午后", listOf(request, latest)).startsWith("已记住"))
+        assertEquals(latest.text, calls.last().getValue("source_text").jsonPrimitive.content)
+    }
+
+    @Test fun blocksOppositeOrUnrelatedMemoryWithASpecificReason() = runBlocking {
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> error("Unexpected write") }
+        val request = PersonalMessage("a", "user", "以后抽血都约早上第一个号，记住", 1)
+        for (text in listOf("抽血不要约早上第一个号", "抽血约下午第一个号", "抽血约早上最后一个号", "抽血约早上第三个号")) {
+            assertTrue(text, memory.remember(text, listOf(request)).contains("相反"))
+        }
+        for (text in listOf("打针约早上第一个号", "早上第一个号预约打针", "抽血后约打针", "喜欢喝茶")) {
+            assertTrue(text, memory.remember(text, listOf(request)).contains("无关"))
+        }
+        val previous = request.copy(text = "不要约早上第一个号抽血，记住")
+        assertTrue(memory.remember("抽血预约早上第一个号", listOf(previous)).contains("相反"))
+        val alternatives = request.copy(text = "抽血不约上午，约下午，记一下")
+        assertTrue(memory.remember("抽血约上午，不约下午", listOf(alternatives)).contains("相反"))
+        assertTrue(memory.remember("抽血约早上第一个号", listOf(request, request.copy(text = "别记这条"))).contains("明确"))
+        assertTrue(memory.remember("抽血约早上第一个号", listOf(request.copy(text = "对"))).contains("明确"))
+    }
+
+    @Test fun asksOnceAndUsesThePreviousPatientQuoteAfterConfirmation() = runBlocking {
+        val writes = mutableListOf<JsonObject>()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
+            if (name == "mem_open") McpResult("""{"ok":true,"data":{}}""")
+            else {
+                assertEquals("mem_remember", name)
+                writes += args
+                McpResult("""{"ok":true,"data":{"status":"remembered","line_id":"mem:1"}}""")
+            }
+        }
+        val store = object : PersonalStore {
+            override val state = MutableStateFlow(PersonalState())
+            override fun update(change: (PersonalState) -> PersonalState) { state.value = change(state.value) }
+        }
+        val actions = object : PersonalActions {
+            override fun start(conversationId: String, goal: String) = error("Unexpected task")
+            override fun revise(conversationId: String, instruction: String) = error("Unexpected task")
+            override fun cancel(conversationId: String) = error("Unexpected task")
+            override fun remember(text: String, quote: String) = error("Unexpected local write")
+            override fun memory() = ""
+        }
+        val quote = "以后抽血都约早上第一个号，记住"
+        val clarification = "待记内容把您说的要做和不要做弄反了，意思相反。请确认要记住的内容。"
+        fun remember(id: String, text: String) =
+            ModelReply(listOf(Part.ToolCall(id, "remember", """{"text":"$text"}""")), StopReason.ToolUse, null)
+        var invocation = 0
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(true, false, 128_000, false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+                when (invocation++) {
+                    0 -> remember("opposite", "抽血不约早上第一个号")
+                    1 -> {
+                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("相反"))
+                        assertFalse(tools.any { it.name == "remember" })
+                        remember("retry", "采血预约上午首号")
+                    }
+                    2 -> remember("confirmed", "抽血一律约早上第一个号")
+                    3 -> {
+                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("已记住"))
+                        ModelReply(listOf(Part.Text("已经记住了。")), StopReason.EndTurn, null)
+                    }
+                    else -> error("Unexpected additional model call")
+                }
+        }
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val agent = PersonalAgent(store, scope, { model }, actions, serverMemory = memory)
+            agent.send(quote)
+            val first = withTimeout(5000) { store.state.first { s -> s.messages.any { it.role == "assistant" } } }
+            assertEquals(clarification, first.messages.last().text)
+            assertTrue(writes.isEmpty())
+            agent.send("对")
+            val second = withTimeout(5000) { store.state.first { s -> s.messages.count { it.role == "assistant" } == 2 } }
+            assertEquals("已经记住了。", second.messages.last().text)
+            assertEquals(quote, writes.single().getValue("source_text").jsonPrimitive.content)
+            assertEquals(4, invocation)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test fun turnsEndpointKeepsRequestPendingWhenMemoryIsUnavailableDespiteHttp202() = runBlocking {

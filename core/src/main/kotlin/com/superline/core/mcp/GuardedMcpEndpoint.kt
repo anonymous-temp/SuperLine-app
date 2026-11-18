@@ -48,6 +48,7 @@ sealed interface ConfirmGrant {
         val requestId: String? = null,
         val checkSubmitted: suspend () -> Boolean = { false },
         val recoverBooking: suspend () -> McpResult? = { null },
+        val bookingItems: JsonArray? = null,
         val finished: (McpResult?) -> Unit = {},
     ) : ConfirmGrant
     class Submitted(val result: McpResult) : ConfirmGrant
@@ -93,7 +94,8 @@ class GuardedMcpEndpoint(
         val grant = when (val decision = approve(run, operation)) {
             is ConfirmGrant.Approved -> decision
             is ConfirmGrant.Submitted -> return decision.result
-            ConfirmGrant.Declined -> return failure("他没同意。请停止这项操作。")
+            ConfirmGrant.Declined -> return if (kind == ConfirmKind.Proposal) cancelledBooking(ref)
+                else failure("他没同意。请停止这项操作。")
             is ConfirmGrant.Blocked -> return failure(decision.feedback)
         }
         var receipt: McpResult? = null
@@ -127,13 +129,18 @@ class GuardedMcpEndpoint(
                         } catch (_: Exception) {
                             null
                         }
-                        receipt = recovered
-                        recovered ?: failure("正在核对提交结果，请先查看当前状态。")
+                        receipt = if (kind == ConfirmKind.Proposal && recovered != null) {
+                            val data = parseObject(recovered.text)
+                            data?.let { McpResult(bookingReceipt(it, ref, grant.bookingItems), costUnits = recovered.costUnits) }
+                        } else recovered
+                        receipt ?: failure("正在核对提交结果，请先查看当前状态。")
                     }
                 }
             }
             val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
-            val safe = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString()
+            val fields = JsonObject(envelope.filterKeys { it in allowed })
+            val safe = if (kind == ConfirmKind.Proposal) bookingReceipt(fields, ref, grant.bookingItems)
+                else safeConfirmationJson(fields).toString()
             return McpResult(safe, costUnits = result.costUnits).also { receipt = it }
         } finally {
             grant.finished(receipt)
@@ -144,7 +151,49 @@ class GuardedMcpEndpoint(
 
     private fun failure(text: String) = McpResult(text, isError = true)
 
+    private fun bookingReceipt(envelope: JsonObject, ref: String, approvedItems: JsonArray?): String {
+        val data = (envelope["data"] as? JsonObject).orEmpty()
+        val outcome = buildJsonObject {
+            put("proposal_id", ref)
+            put("status", "submitted")
+            val items = bookingTimes(data["items"]) ?: approvedItems
+            if (items != null) put("items", items)
+            data["booking_ids"]?.let { put("booking_ids", it) }
+            for ((key, value) in data) {
+                if (key !in setOf("proposal_id", "status", "items", "booking_ids")) put(key, value)
+            }
+        }
+        return safeConfirmationJson(JsonObject(envelope + ("data" to outcome))).toString()
+    }
+
+    private fun cancelledBooking(ref: String) = McpResult(buildJsonObject {
+        put("ok", false)
+        putJsonObject("data") {
+            put("proposal_id", ref)
+            put("status", "cancelled")
+        }
+        putJsonObject("error") {
+            put("code", "booking_cancelled")
+            put("message", "这份预约方案已取消，请停止提交。")
+        }
+    }.toString(), isError = true)
+
     private companion object {
         val protected = mapOf("booking_submit" to ConfirmKind.Proposal, "trial_match_start" to ConfirmKind.Trial)
     }
+}
+
+/** Keep only the appointment fields needed to identify a scheduled slot. */
+fun bookingTimes(value: JsonElement?): JsonArray? {
+    val items = (value as? JsonArray)?.takeIf { it.size in 1..6 } ?: return null
+    return JsonArray(items.map { element ->
+        val item = element as? JsonObject ?: return null
+        val date = item.wireString("date")?.takeIf { it.isNotBlank() && it.length <= 32 } ?: return null
+        val time = item.wireString("time")?.takeIf { it.isNotBlank() && it.length <= 32 } ?: return null
+        buildJsonObject {
+            put("date", date)
+            put("time", time)
+            item.wireString("label")?.take(120)?.let { put("label", it) }
+        }
+    })
 }

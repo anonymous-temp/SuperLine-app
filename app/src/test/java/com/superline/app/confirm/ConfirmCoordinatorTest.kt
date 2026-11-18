@@ -1,5 +1,7 @@
 package com.superline.app.confirm
 
+import com.superline.app.cards.CardLoad
+import com.superline.app.cards.CardRepository
 import com.superline.core.mcp.*
 import com.superline.app.net.SuperlineClient
 import com.superline.app.personal.ManagedReadTools
@@ -143,9 +145,12 @@ class ConfirmCoordinatorTest {
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             val ref = "prop_0123456789ab"
             val token = "cfm_" + "B".repeat(32)
+            val cardId = "card_0123456789ab"
+            val items = """[{"service":"lab","label":"抽血","date":"2026-12-07","time":"08:00","place":"临江医院","prep":"空腹"},
+                {"service":"inject","label":"打针","date":"2026-12-07","time":"09:30","place":"临江医院","prep":"带就诊卡"}]"""
             val proposal = """{"proposal_id":"$ref","status":"held","expires_at":"2026-11-18T09:30:00+08:00",
                 "server_time":"2026-11-18T09:00:00+08:00","total_on_site_min_est":42,"what_happens":"请按时到院",
-                "items":[{"label":"抽血","date":"2026-11-19","time":"08:00","place":"临江医院","prep":"空腹"}]}"""
+                "items":$items}"""
             fun rpc(id: Int, result: String) = MockResponse().setBody("""{"jsonrpc":"2.0","id":$id,"result":$result}""")
             server.enqueue(rpc(1, """{"protocolVersion":"2025-03-26"}"""))
             server.enqueue(MockResponse().setResponseCode(202))
@@ -174,7 +179,7 @@ class ConfirmCoordinatorTest {
                         "id":"propose","type":"function","function":{"name":"booking_propose",
                         "arguments":"{\"items\":[{\"service\":\"lab\",\"date\":\"2026-11-19\",\"time\":\"08:00\"}],\"confirm_token\":\"forged-value\"}"}
                     }]}}]}"""))
-                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"data":{"proposal_id":"$ref"}}}"""))
+                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"card":"$cardId","data":{"proposal_id":"$ref"}}}"""))
                 server.enqueue(MockResponse().setBody(proposal))
                 val conversation = object : PersonalStore {
                     override val state = MutableStateFlow(PersonalState())
@@ -191,27 +196,38 @@ class ConfirmCoordinatorTest {
                 agent.send("帮我约抽血")
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("请确认预约方案", card.summary.title)
-                assertEquals(BookingStatus.Pending, coordinator.bookingStates.value[ref])
+                val cards = CardRepository("patient", scope, {
+                    Json.parseToJsonElement("""{"card_id":"$cardId","title":"预约方案","type":"confirm.booking",
+                        "created_at":"2026-11-18T09:00:00+08:00","data":$proposal}""").jsonObject
+                }, coordinator)
+                val inlineRef = checkNotNull((cards.get(cardId) as CardLoad.Available).card.bookingProposalId)
+                assertEquals(ref, inlineRef)
+                assertEquals("待确认", cards.bookingStates?.value?.get(inlineRef)?.label)
                 assertEquals(6, server.requestCount)
                 val approved = choice == ConfirmChoice.Approve
                 if (approved) server.enqueue(MockResponse().setBody(proposal))
                 server.enqueue(MockResponse().setBody(if (approved) """{"confirm_token":"$token"}""" else "{}"))
-                if (approved) server.enqueue(rpc(4, """{"structuredContent":{"ok":true,"data":{"booking_ids":["booking-1"],"confirm_token":"$token"}}}"""))
-                val answer = if (approved) "预约已提交。" else "我已停止办理。"
+                if (approved) server.enqueue(rpc(4, """{"structuredContent":{"ok":true,"data":{"booking_ids":["booking-1","booking-2"],"confirm_token":"$token"}}}"""))
+                val answer = "请查看预约卡。"
                 server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"content":"$answer"}}]}"""))
                 assertTrue(coordinator.decide(owner, card.challenge, choice))
                 val response = withTimeout(5000) { conversation.state.first { it.messages.any { m -> m.role == "assistant" } } }
-                assertEquals(answer, response.messages.last().text)
+                assertEquals("$answer\n\n```superline-card $cardId```", response.messages.last().text)
                 val repeat = registry.snapshot().call(Part.ToolCall("retry", "booking_submit", """{"proposal_id":"$ref"}"""))
                 assertEquals(!approved, repeat.isError)
                 assertNull(coordinator.pending.value)
-                assertEquals(if (approved) BookingStatus.Submitted else BookingStatus.Cancelled, coordinator.bookingStates.value[ref])
+                cards.refreshBookingStatus(ref)
+                assertEquals(if (approved) "已提交" else "已取消", cards.bookingStates?.value?.get(inlineRef)?.label)
+                conversation.state.value = decodePersonalState(Json, Json.encodeToString(PersonalState.serializer(), response))
+                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"content":"收到。"}}]}"""))
+                agent.send("12月7日这两项还需要我确认吗？")
+                withTimeout(5000) { conversation.state.first { it.messages.last().text == "收到。" } }
                 val requests = List(server.requestCount) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
-                assertEquals(if (approved) 10 else 8, requests.size)
+                assertEquals(if (approved) 11 else 9, requests.size)
                 assertEquals("/app/v1/proposals/$ref", requests[5].path)
                 val modelRequests = requests.filter { it.path == "/v1/chat/completions" }
-                assertEquals(2, modelRequests.size)
-                val body = modelRequests.last().body.readUtf8()
+                assertEquals(3, modelRequests.size)
+                val body = modelRequests[1].body.readUtf8()
                 val messages = Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
                 assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "tool"), messages.map { it.wireString("role") })
                 val names = listOf("booking_propose", "booking_submit")
@@ -225,8 +241,26 @@ class ConfirmCoordinatorTest {
                     val args = Json.parseToJsonElement(function.getValue("arguments").jsonPrimitive.content).jsonObject
                     if (index == 1) assertEquals(mapOf("proposal_id" to JsonPrimitive(ref)), args)
                 }
-                assertTrue((if (approved) "booking-1" else "他没同意") in messages.last().wireString("content").orEmpty())
+                val receipt = messages.last().wireString("content")!!
+                val outcome = Json.parseToJsonElement(receipt).jsonObject.getValue("data").jsonObject
+                assertEquals(if (approved) "submitted" else "cancelled", outcome.wireString("status"))
+                assertEquals(ref, outcome.wireString("proposal_id"))
+                if (approved) {
+                    assertEquals(listOf("booking-1", "booking-2"), outcome.getValue("booking_ids").jsonArray.map { it.jsonPrimitive.content })
+                    assertEquals(listOf("2026-12-07 08:00", "2026-12-07 09:30"), outcome.getValue("items").jsonArray.map {
+                        val item = it.jsonObject
+                        "${item.wireString("date")} ${item.wireString("time")}"
+                    })
+                }
+                val followupBody = modelRequests.last().body.readUtf8()
+                val followupMessages = Json.parseToJsonElement(followupBody).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
+                assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "user"), followupMessages.map { it.wireString("role") })
+                val replay = followupMessages[2].getValue("tool_calls").jsonArray.single().jsonObject
+                assertEquals("booking_submit", replay.getValue("function").jsonObject.wireString("name"))
+                assertEquals(replay.wireString("id"), followupMessages[3].wireString("tool_call_id"))
+                assertEquals(receipt, followupMessages[3].wireString("content"))
                 assertFalse(token in body || "confirm_token" in body || "forged-value" in body)
+                assertFalse(token in followupBody || "confirm_token" in followupBody)
                 val post = requests.single { it.path == "/app/v1/confirm" }
                 val decision = if (approved) "confirm" else "decline"
                 assertEquals("""{"kind":"proposal","ref":"$ref","decision":"$decision"}""", post.body.readUtf8())
@@ -246,15 +280,18 @@ class ConfirmCoordinatorTest {
                 val restarted = ConfirmCoordinator(api::summary, api::decide, journal)
                 restarted.foreground(owner, true)
                 if (approved) server.enqueue(MockResponse().setBody(
-                    """{"proposal_id":"$ref","status":"submitted","booking_ids":["booking-1"]}""",
+                    """{"proposal_id":"$ref","status":"submitted","booking_ids":["booking-1","booking-2"],"items":$items}""",
                 ))
                 val operation = ConfirmOperation(ConfirmKind.Proposal, ref, "confirm-$ref")
                 val recovered = restarted.await(ConfirmRun("after-restart", "personal-main"), operation)
                 if (approved) {
-                    assertTrue("booking-1" in (recovered as ConfirmGrant.Submitted).result.text)
+                    val recoveredData = parseObject((recovered as ConfirmGrant.Submitted).result.text)!!.getValue("data").jsonObject
+                    assertEquals("submitted", recoveredData.wireString("status"))
+                    assertEquals("09:30", recoveredData.getValue("items").jsonArray.last().jsonObject.wireString("time"))
                     assertEquals("/app/v1/proposals/$ref", server.takeRequest().path)
                 } else assertEquals(ConfirmGrant.Declined, recovered)
                 assertNull(restarted.pending.value)
+                assertEquals(if (approved) "已提交" else "已取消", restarted.bookingStates.value[ref]?.label)
                 assertEquals(requests.size + if (approved) 1 else 0, server.requestCount)
                 assertEquals("先生成预约方案。", messages[2].wireString("reasoning_content"))
                 assertEquals("The app-authored tool call has no model reasoning", "", messages[4].wireString("reasoning_content"))
