@@ -1,8 +1,9 @@
 package com.superline.core.personal
 
 import java.time.LocalDate
+import java.time.OffsetDateTime
 
-data class PersonalServerTime(val today: LocalDate, val prompt: String)
+data class PersonalServerTime(val today: LocalDate, val prompt: String, val serverAt: OffsetDateTime? = null)
 
 /** Supplies the managed identity and the current server date at each conversation generation. */
 class PersonalPromptContext(

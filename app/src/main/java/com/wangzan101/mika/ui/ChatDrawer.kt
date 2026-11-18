@@ -244,9 +244,13 @@ fun drawerSections(
     canSwitch: Boolean,
     now: Long,
     zone: ZoneId = ZoneId.systemDefault(),
+    displayDate: ((String) -> String)? = null,
 ): DrawerSections {
     val byId = all.associateBy { it.id }
-    fun timeOf(id: String?) = byId[id]?.takeIf { it.updatedAt != 0L }?.let { conversationTime(it.updatedAt, now, zone) }.orEmpty()
+    fun timeOf(id: String?): String {
+        if (displayDate != null) return id?.let(displayDate).orEmpty()
+        return byId[id]?.takeIf { it.updatedAt != 0L }?.let { conversationTime(it.updatedAt, now, zone) }.orEmpty()
+    }
     fun pinned(id: String?) = byId[id]?.pinnedAt != null
     fun archived(id: String?) = byId[id]?.archivedAt != null
     fun saved(id: String?) = byId[id]?.updatedAt?.let { it != 0L } ?: false
@@ -402,6 +406,7 @@ fun ChatDrawer(
     archived: List<DrawerConversation> = emptyList(),
     /** 正在看归档视图:列表换成归档对话,搜索框和导航入口收起。 */
     archivedView: Boolean = false,
+    groupArchiveByDate: Boolean = true,
     onOpenArchive: () -> Unit = {},
     onExitArchive: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -480,7 +485,10 @@ fun ChatDrawer(
         LaunchedEffect(first) { list.scrollToItem(0) }
         val terms = remember(query) { ConversationSearch.termsOf(query) }
         // 归档视图按本周 / 本月 / 更早分组;分组也跟着列表走
-        val archiveGrouping = remember(archived) { archiveGroups(archived, System.currentTimeMillis()) }
+        val archiveGrouping = remember(archived, groupArchiveByDate) {
+            if (groupArchiveByDate) archiveGroups(archived, System.currentTimeMillis())
+            else listOf(ArchiveGroup(ArchivePeriod.Earlier, archived))
+        }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).lazyListScrollbar(list), state = list) {
             if (searchActive) {
                 item("h-search") { SectionLabel(stringResource(R.string.drawer_search_results)) }
@@ -508,7 +516,7 @@ fun ChatDrawer(
                 item("h-archive") { ArchiveHeader(archived.size, onExitArchive) }
                 if (archived.isEmpty()) item("archive-empty") { ArchiveEmpty() }
                 archiveGrouping.forEach { group ->
-                    item("h-archive-${group.period.name}") { SectionLabel(archivePeriodLabel(group.period)) }
+                    if (groupArchiveByDate) item("h-archive-${group.period.name}") { SectionLabel(archivePeriodLabel(group.period)) }
                     items(group.rows, key = { "a-${it.id}" }) {
                         ConversationEntry(
                             it, onOpen, onActions, showArchivedMark = false,
@@ -1047,7 +1055,7 @@ fun ChatWithDrawer(
     resetKey: Int = 0,
     // Super-Line: Optional managed patient pages are shared by both chat routes.
     onPatientPage: ((PatientPage) -> Unit)? = null,
-    managedTasks: Set<String>? = null,
+    managedTasks: Map<String, LocalDate?>? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1282,7 +1290,14 @@ fun ChatWithDrawer(
                     searchOutcome = SearchOutcome(q, result.hits, searching = false, truncated = result.truncated)
                 }
                 val byId = remember(candidates) { candidates.associateBy { it.id } }
-                val now = System.currentTimeMillis()
+                val now = if (managedTasks == null) System.currentTimeMillis() else 0L
+                val dayFormat = personalDayFormat()
+                val displayDate: ((String) -> String)? = if (managedTasks == null) null else { id ->
+                    managedTasks[id]?.let(dayFormat::format).orEmpty()
+                }
+                fun timeOf(summary: ConversationSummary): String =
+                    displayDate?.invoke(summary.id) ?: if (summary.updatedAt != 0L)
+                        conversationTime(summary.updatedAt, now) else ""
                 val runningIds = remember(others, ui.conversationId, running) {
                     (others + listOfNotNull(ui.conversationId?.takeIf { running })).toSet()
                 }
@@ -1290,10 +1305,9 @@ fun ChatWithDrawer(
                     DrawerSearch(
                         outcome.hits.mapNotNull { hit ->
                             val s = byId[hit.id] ?: return@mapNotNull null
-                            val time = if (s.updatedAt != 0L) conversationTime(s.updatedAt, now) else ""
                             drawerEntry(
                                 s, ui.conversationId, canSwitch, running = hit.id in runningIds,
-                                time = time, subtitle = hit.snippet.orEmpty(), target = hit.target,
+                                time = timeOf(s), subtitle = hit.snippet.orEmpty(), target = hit.target,
                             )
                         },
                         outcome.searching,
@@ -1301,21 +1315,20 @@ fun ChatWithDrawer(
                     )
                 }
                 // 删掉的对话当场不列,不等后台删完
-                val sections = remember(all, current, others, canSwitch, deleted, managedTasks) {
+                val sections = remember(all, current, others, canSwitch, deleted, managedTasks, dayFormat) {
                     drawerSections(all.filter { it.id !in deleted }, current,
                         others.filter { it !in deleted && (managedTasks == null || it in managedTasks) },
-                        vm::runningGoal, canSwitch, System.currentTimeMillis())
+                        vm::runningGoal, canSwitch, now, displayDate = displayDate)
                 }
                 // 归档视图里的行:按归档时间倒序,最近收起来的在前;副标题写清归档了多久
-                val archivedRows = remember(all, current, canSwitch, deleted, runningIds) {
-                    val now = System.currentTimeMillis()
+                val archivedRows = remember(all, current, canSwitch, deleted, runningIds, managedTasks, dayFormat) {
                     all.filter { it.id !in deleted && it.archivedAt != null }
                         .sortedByDescending { it.archivedAt }
                         .map { s ->
                             drawerEntry(
                                 s, current.id, canSwitch, running = s.id in runningIds,
-                                time = if (s.updatedAt != 0L) conversationTime(s.updatedAt, now) else "",
-                                subtitle = s.archivedAt?.let { archivedAgo(it, now) }.orEmpty(),
+                                time = timeOf(s),
+                                subtitle = if (managedTasks == null) s.archivedAt?.let { archivedAgo(it, now) }.orEmpty() else "",
                             )
                         }
                 }
@@ -1411,6 +1424,7 @@ fun ChatWithDrawer(
                     },
                     archived = archivedRows,
                     archivedView = archivedView,
+                    groupArchiveByDate = managedTasks == null,
                     onOpenArchive = { archivedView = true },
                     onExitArchive = {
                         archivedView = false

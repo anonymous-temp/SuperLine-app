@@ -11,13 +11,16 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PromptClockTest {
     @Test fun personalTaskAndContinuationUseTheLatestServerDateWithoutADeviceFallback() = runTest {
         val dates = listOf("2026-11-18", "2026-11-20", null).map { date ->
-            date?.let { PersonalServerTime(java.time.LocalDate.parse(it), "本轮服务端日期：$it") }
+            date?.let { PersonalServerTime(LocalDate.parse(it), "本轮服务端日期：$it", OffsetDateTime.parse("${it}T08:00:00+08:00")) }
         }.iterator()
         val prompts = mutableListOf<String>()
         val taskPrompts = mutableListOf<String>()
@@ -40,7 +43,8 @@ class PromptClockTest {
                 return ModelReply(listOf(Part.Text("我是小茵")), StopReason.EndTurn, null)
             }
         }
-        val agent = PersonalAgent(store, backgroundScope, { model }, actions, { 0L }, promptContext = context)
+        val agent = PersonalAgent(store, backgroundScope, { model }, actions, { 0L },
+            promptContext = context, turnOwner = { "subject" })
         listOf("今天是哪天？", "继续说", "今天是哪天？").forEach {
             agent.send(it)
             runCurrent()
@@ -66,7 +70,16 @@ class PromptClockTest {
             assertTrue(taskPrompts[index].contains(supplied[index]))
             assertFalse(taskPrompts[index].contains("1970"))
             assertFalse(prompts[index].contains("当前当地时间"))
+            assertFalse(prompts[index].contains("1970"))
         }
         assertEquals(1, store.state.value.messages.count { it.text == "周叔，我是小茵。" })
+        val messages = store.state.value.messages.drop(1)
+        val serverDays = listOf("2026-11-18", "2026-11-18", "2026-11-20", "2026-11-20", null, null)
+        assertEquals(serverDays, messages.map { it.conversationDay(managed = true, ZoneOffset.UTC)?.toString() })
+        assertTrue(messages.all { it.at == 0L })
+        assertEquals("1970-01-01", messages.first().conversationDay(managed = false, ZoneOffset.UTC)?.toString())
+        val turns = store.state.value.turnOutbox
+        assertEquals(2, turns.size)
+        assertEquals(serverDays.take(4), turns.flatMap { turn -> turn.parts.map { it.ts.take(10) } })
     }
 }

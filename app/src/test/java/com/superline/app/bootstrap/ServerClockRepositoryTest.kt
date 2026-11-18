@@ -14,8 +14,12 @@ class ServerClockRepositoryTest {
             server.enqueue(MockResponse().setBody("""{"today":"2026-11-18","server_time":"2026-11-18T08:00:00+08:00"}"""))
             server.enqueue(MockResponse().setBody("""{"today":"2026-11-20","server_time":"2026-11-20T08:00:00+08:00"}"""))
             server.enqueue(MockResponse().setBody("""{"today":"2026-11-18","server_time":"2026-11-20T08:00:00Z"}"""))
-            assertTrue(clock.promptTime()!!.contains("2026-11-18"))
-            assertTrue(clock.promptTime()!!.contains("2026-11-20"))
+            val first = checkNotNull(clock.serverTime())
+            assertTrue(first.prompt.contains("2026-11-18"))
+            assertEquals("2026-11-18T08:00+08:00", first.serverAt.toString())
+            val next = checkNotNull(clock.serverTime())
+            assertEquals("2026-11-20", next.today.toString())
+            assertEquals(next.today, next.serverAt?.toLocalDate())
             assertNull(clock.promptTime())
             repeat(3) { assertEquals("/app/v1/today", server.takeRequest().path) }
         }

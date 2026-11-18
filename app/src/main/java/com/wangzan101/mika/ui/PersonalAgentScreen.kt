@@ -83,7 +83,6 @@ import com.wangzan101.mika.voice.VoiceSource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -189,9 +188,9 @@ fun PersonalAgentScreen(
         terminal = terminalStatus,
     )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
-    // Super-Line: Managed conversation dates use the server time zone.
-    val zone = remember { if (com.superline.app.bootstrap.ManagedInstallation.enabled)
-        ZoneId.of("Asia/Shanghai") else ZoneId.systemDefault() }
+    val managed = com.superline.app.bootstrap.ManagedInstallation.enabled
+    val zone = remember { ZoneId.systemDefault() }
+    val dates = remember(messages, managed, zone) { messages.map { it.conversationDay(managed, zone) } }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
     // Super-Line: Keep the permission prompt optional and read Android's actual accessibility state.
@@ -272,14 +271,12 @@ fun PersonalAgentScreen(
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                    val date = Instant.ofEpochMilli(message.at).atZone(zone).toLocalDate()
-                    val priorDate = messages.getOrNull(index - 1)?.let {
-                        Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate()
-                    }
+                    val date = dates[index]
+                    val priorDate = dates.getOrNull(index - 1)
                     val task = message.taskId?.let { id -> state.tasks.find { it.id == id } }
                     val user = message.role == "user"
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-                        if (date != priorDate) {
+                        if (date != null && date != priorDate) {
                             Text(dayFormat.format(date), Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
                                 color = c.ink3, fontSize = 11.sp)
                             Spacer(Modifier.height(12.dp))

@@ -443,7 +443,15 @@ private fun MikaRoot(
         if (managed || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
         root = if (managed) Route.Personal else Route.Chat,
     )
-    val managedTasks = if (managed) app.personal.state.collectAsState().value.tasks.map { it.conversationId }.toSet() else null
+    val managedState = if (managed) app.personal.state.collectAsState().value else null
+    val managedTasks = remember(managedState?.tasks, managedState?.messages) {
+        managedState?.let { state ->
+            val messages = state.messages.associateBy { it.id }
+            state.tasks.associate { task ->
+                task.conversationId to messages[task.sourceId]?.conversationDay(true, java.time.ZoneOffset.UTC)
+            }
+        }
+    }
     val managedChatId = if (managed) app.chat.ui.collectAsState().value.conversationId else null
     var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
     var filesFromDrawer by rememberSaveable { mutableStateOf(false) }
@@ -478,7 +486,7 @@ private fun MikaRoot(
     LaunchedEffect(requestedConversation) {
         if (requestedConversation != null) {
             if (managed) {
-                val route = managedChatRoute(requestedConversation, managedTasks.orEmpty())
+                val route = managedChatRoute(requestedConversation, managedTasks.orEmpty().keys)
                 if (route == Route.Chat) app.chat.openPersonalTask(requestedConversation)
                 nav.show(route)
             } else if (requestedConversation == "personal-main") nav.show(Route.Personal)
@@ -633,7 +641,7 @@ private fun MikaRoot(
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (nav.current == Route.Personal ||
-                            managed && managedChatRoute(managedChatId, managedTasks.orEmpty()) == Route.Personal
+                            managed && managedChatRoute(managedChatId, managedTasks.orEmpty().keys) == Route.Personal
                         ) PersonalAgentScreen(
                             runtime = app.personal,
                             voice = app.voice,
@@ -754,14 +762,14 @@ private fun MikaRoot(
             if (opened) nav.reset()
             opened
         }, onOpenSource = { id, target ->
-            if (managed && managedChatRoute(id, managedTasks.orEmpty()) != Route.Chat) false
+            if (managed && managedChatRoute(id, managedTasks.orEmpty().keys) != Route.Chat) false
             else {
                 app.chat.openConversationAt(id, target)
                 val opened = app.chat.ui.value.conversationId == id
                 if (opened) { if (managed) nav.show(Route.Chat) else nav.reset() }
                 opened
             }
-        }, allowAddToChat = !managed, sourceConversations = managedTasks)
+        }, allowAddToChat = !managed, sourceConversations = managedTasks?.keys)
         Route.Memory -> {
             val registry = remember { WebSites.registry(context) }
             val sites by registry.entries.collectAsState()

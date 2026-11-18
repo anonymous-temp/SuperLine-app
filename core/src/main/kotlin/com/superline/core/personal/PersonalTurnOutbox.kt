@@ -42,15 +42,19 @@ fun managedTurnBatch(messages: List<PersonalMessage>): List<PersonalMessage> {
 
 fun completePersonalTurn(
     state: PersonalState, users: List<PersonalMessage>, answer: PersonalMessage?, owner: String?,
+    requireServerTime: Boolean = false,
 ): PersonalState {
     val ids = users.mapTo(mutableSetOf()) { it.id }
     val next = state.copy(messages = state.messages.map { if (it.id in ids) it.copy(handled = true) else it } + listOfNotNull(answer))
     if (owner == null || answer == null || answer.error || answer.text.isBlank()) return next
+    val patientMessages = users.filter { it.role == "user" && it.taskId == null && !it.error }
+    if (requireServerTime && (answer.serverTime == null || patientMessages.any { it.serverTime == null })) return next
     fun partsOf(message: PersonalMessage) =
         splitText(safeConfirmationText(message.text)).map { part ->
-            PersonalTurnPart(message.role, part, Instant.ofEpochMilli(message.at).atOffset(patientOffset).toString())
+            val timestamp = message.serverTime ?: Instant.ofEpochMilli(message.at).atOffset(patientOffset).toString()
+            PersonalTurnPart(message.role, part, timestamp)
         }
-    val userParts = users.filter { it.role == "user" && it.taskId == null && !it.error }.flatMap(::partsOf)
+    val userParts = patientMessages.flatMap(::partsOf)
     if (userParts.none { it.text.isNotBlank() }) return next
     val parts = userParts + partsOf(answer).take(MAX_PARTS - userParts.size)
     return next.copy(turnOutbox = state.turnOutbox + PersonalOutboxTurn(owner, "turn-${answer.id}-${answer.at}", parts))

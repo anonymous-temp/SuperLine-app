@@ -26,9 +26,9 @@ class ServerClockRepository(private val fetch: suspend () -> ServerDate) {
                     null
                 }
                 val line = date?.let {
-                    val local = OffsetDateTime.parse(it.serverTime).atZoneSameInstant(SHANGHAI)
+                    val local = OffsetDateTime.parse(it.serverTime).atZoneSameInstant(SHANGHAI).toOffsetDateTime()
                     PersonalServerTime(LocalDate.parse(it.today),
-                        "本轮服务端日期（今天）：${it.today}，当前服务端时间：${local.toOffsetDateTime()}（上海时间）。")
+                        "本轮服务端日期（今天）：${it.today}，当前服务端时间：$local（上海时间）。", local)
                 }
                 latest = Snapshot(line)
             }

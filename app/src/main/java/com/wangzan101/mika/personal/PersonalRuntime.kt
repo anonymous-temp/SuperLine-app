@@ -163,6 +163,7 @@ class PersonalRuntime(private val app: MikaApp) {
     }
 
     init {
+        if (managed != null) scope.launch { agent.dateGreeting() }
         // Super-Line: Resume durable turns after process death and pause on memory opt-out.
         managed?.let { installation ->
             installation.coordinator?.let { bootstrap ->
@@ -224,7 +225,7 @@ class PersonalRuntime(private val app: MikaApp) {
         }
     }
 
-    private fun refresh() {
+    private suspend fun refresh() {
         state.value.tasks.filter { it.needsRefresh }.forEach { task ->
             val turns = app.conversations.turns(task.conversationId)
             val turn = turns.lastOrNull()
@@ -234,7 +235,8 @@ class PersonalRuntime(private val app: MikaApp) {
                     "failed" -> "failed"
                     else -> if (turn.result == "partial") "partial" else if (turn.result == "not_possible") "failed" else "completed"
                 }
-                agent.updateTask(task.id, status, result = turn.outcome, resultSystemType = turn.outcomeSystemType)
+                agent.updateTask(task.id, status, result = turn.outcome, resultSystemType = turn.outcomeSystemType,
+                    serverTime = if (!task.delivered) managed?.serverTime() else null)
             } else {
                 val run = app.taskState.run(task.conversationId)
                 val current = run?.state?.value
@@ -252,9 +254,11 @@ class PersonalRuntime(private val app: MikaApp) {
                 }
                 val persisted = app.runStore.all().lastOrNull { it.threadId == task.conversationId }
                 if (run == null && persisted?.phase == RunPhase.Interrupted) {
-                    agent.updateTask(task.id, "failed", result = "上次运行中断了。已保留聊天与任务记录，你可以重新交代这件事。", resultSystemType = "task_interrupted")
+                    agent.updateTask(task.id, "failed", result = "上次运行中断了。已保留聊天与任务记录，你可以重新交代这件事。",
+                        resultSystemType = "task_interrupted", serverTime = managed?.serverTime())
                 } else if (run == null && persisted?.phase == RunPhase.Ended && persisted.reply != null) {
-                    agent.updateTask(task.id, if (persisted.runSucceeded == true) "completed" else "failed", result = persisted.reply)
+                    agent.updateTask(task.id, if (persisted.runSucceeded == true) "completed" else "failed",
+                        result = persisted.reply, serverTime = managed?.serverTime())
                 } else agent.updateTask(task.id, pair.first, pair.second, detailSystemType = when (current) {
                     is TaskState.Running -> if (com.superline.app.bootstrap.ManagedInstallation.enabled) "patient_progress" else null
                     is TaskState.WaitingConfirmation -> "wait_confirmation"

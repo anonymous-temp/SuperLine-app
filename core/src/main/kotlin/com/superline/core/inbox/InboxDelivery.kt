@@ -94,6 +94,7 @@ fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Bo
     val greeting = message.kind == "greeting"
     val visible = !(greeting && greetingShown)
     val followup = InboxFollowup(message.id, safeConfirmationText(message.hint))
+    // Inbox message ids preserve that createdAt came from the server, including in older transcripts.
     val bubble = PersonalMessage(followup.speakId, "assistant", safeConfirmationText(message.speak), message.createdAt, cardId = message.card)
     return copy(
         greetingShown = greetingShown || greeting,
