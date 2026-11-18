@@ -64,6 +64,18 @@ class PersonalReadToolsTest {
         assertEquals(JsonArray(listOf(JsonPrimitive("lab"), JsonPrimitive("inject"))), requests.single()["services"])
     }
 
+    @Test fun bookingSubmissionRequiresASuccessfulProposalWithAValidReference() = runBlocking {
+        var response = McpResult("""{"ok":true,"data":{"proposal_id":"prop_0123456789ab"}}""", isError = true)
+        val turn = snapshot(catalogue) { _, _, _ -> response }
+        val call = Part.ToolCall("propose", "booking_propose", """{"items":[{"service":"lab","date":"2026-11-19","time":"08:00"}]}""")
+        val patient = PatientWriteTurn("message-1", "约抽血", null)
+        assertNull(turn.bookingSubmission(call, turn.call(call, patient)))
+        response = McpResult("""{"ok":true,"data":{"proposal_id":"invalid"}}""")
+        assertNull(turn.bookingSubmission(call, turn.call(call, patient)))
+        response = McpResult("""{"ok":true,"data":{"proposal_id":"prop_0123456789ab"}}""")
+        assertEquals("booking_submit", turn.bookingSubmission(call, turn.call(call, patient))?.name)
+    }
+
     @Test fun validatesFreshnessAndRetainsCardAndTimeWhenBoundingResults() = runBlocking {
         val raw = Json.parseToJsonElement(result(19)).jsonObject
         val undated = JsonObject(raw - "as_of" + ("data" to buildJsonObject { put("value", 19) }))

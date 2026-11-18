@@ -35,6 +35,7 @@ data class CardDto(
     val sections: List<CardSection>,
     val recovery: RecoveryCard? = null,
     val source: CardSource? = null,
+    val bookingProposalId: String? = null,
 ) {
     fun plainText() = buildList {
         add(title)
@@ -58,13 +59,13 @@ data class CardDto(
             return when (root.text("type")) {
                 "chart.recovery" -> CardDto(id, title, emptyList(), recovery(data))
                 "confirm.booking" -> {
-                    data.text("proposal_id")
                     val items = data.objects("items").map { item ->
                         item.text("service")
                         section(item.text("label"), item.text("date") + " " + item.text("time"),
                             item.text("place"), item.text("prep", empty = true))
                     }
-                    contents(*(items + section(null, "预计在院 ${data.number("total_on_site_min_est").display()} 分钟")).toTypedArray())
+                    CardDto(id, title, items + section(null, "预计在院 ${data.number("total_on_site_min_est").display()} 分钟"),
+                        bookingProposalId = data.text("proposal_id"))
                 }
                 "confirm.trial" -> {
                     data.text("trial_id")

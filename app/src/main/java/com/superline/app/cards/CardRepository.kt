@@ -1,5 +1,6 @@
 package com.superline.app.cards
 
+import com.superline.app.confirm.ConfirmCoordinator
 import com.superline.app.net.SuperlineHttpError
 import com.superline.core.cards.CardDto
 import com.superline.core.cards.CardReference
@@ -20,7 +21,12 @@ internal class CardRepository(
     val patient: String,
     private val scope: CoroutineScope,
     private val fetch: suspend (String) -> JsonObject,
+    private val confirmation: ConfirmCoordinator? = null,
 ) {
+    val bookingStates get() = confirmation?.bookingStates
+
+    suspend fun refreshBookingStatus(ref: String) { confirmation?.refreshBookingStatus(ref) }
+
     private val mutex = Mutex()
     private val cache = LinkedHashMap<String, CardLoad.Available>(64, 0.75f, true)
     private val pending = mutableMapOf<String, Deferred<CardLoad>>()

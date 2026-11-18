@@ -21,6 +21,7 @@ internal fun copyCardReply(parts: List<ReplyPart>, results: Map<String, CardLoad
 internal fun CardReply(parts: List<ReplyPart>, repository: CardRepository, style: TextStyle,
     bubble: Modifier, results: MutableMap<String, CardLoad>,
 ) {
+    val bookingStates = repository.bookingStates?.collectAsState()?.value.orEmpty()
     Column(bubble, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parts.forEachIndexed { index, part ->
             key(index, part) {
@@ -35,7 +36,11 @@ internal fun CardReply(parts: List<ReplyPart>, repository: CardRepository, style
                                 results[part.id] = repository.get(part.id)
                             }
                         }
-                        SuperlineCardContent(result) { retry++ }
+                        val proposal = (result as? CardLoad.Available)?.card?.bookingProposalId
+                        LaunchedEffect(repository, proposal) {
+                            if (proposal != null) repository.refreshBookingStatus(proposal)
+                        }
+                        SuperlineCardContent(result, proposal?.let(bookingStates::get)) { retry++ }
                     }
                 }
             }

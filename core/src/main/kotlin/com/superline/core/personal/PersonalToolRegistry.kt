@@ -1,6 +1,9 @@
 package com.superline.core.personal
 
 import com.superline.core.cards.CardReference
+import com.superline.core.mcp.ConfirmKind
+import com.superline.core.mcp.parseObject
+import com.superline.core.mcp.wireString
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.cap.mcp.McpToolDescriptor
 import com.wangzan101.mika.core.model.Part
@@ -103,6 +106,15 @@ class ReadToolTurn internal constructor(
     private val execute: suspend (Part.ToolCall, PatientWriteTurn?) -> McpResult,
 ) {
     suspend fun call(call: Part.ToolCall, patient: PatientWriteTurn? = null) = execute(call, patient)
+
+    fun bookingSubmission(call: Part.ToolCall, result: McpResult): Part.ToolCall? {
+        if (call.name != "booking_propose" || result.isError) return null
+        val envelope = parseObject(result.text)?.takeIf { it.flag("ok") == true } ?: return null
+        val ref = (envelope["data"] as? JsonObject)?.wireString("proposal_id")
+            ?.takeIf(ConfirmKind.Proposal.refPattern::matches) ?: return null
+        return Part.ToolCall("app_" + UUID.randomUUID().toString().replace("-", ""), "booking_submit",
+            buildJsonObject { put("proposal_id", ref) }.toString())
+    }
 }
 
 private fun canonicalJson(value: JsonElement): JsonElement = when (value) {
@@ -135,6 +147,7 @@ private fun ownedArguments(descriptor: McpToolDescriptor) =
 private fun parseWriteResult(result: McpResult): McpResult {
     val envelope = runCatching { Json.parseToJsonElement(result.text) as? JsonObject }.getOrNull()
     val ok = envelope?.flag("ok")
+    if (ok == true && result.isError) return unavailableRead()
     if (envelope == null || ok == null) {
         val message = result.text.takeIf { it.isNotBlank() && result.isError }?.take(300) ?: "现在办不了，请稍后再试。"
         return McpResult(buildJsonObject {

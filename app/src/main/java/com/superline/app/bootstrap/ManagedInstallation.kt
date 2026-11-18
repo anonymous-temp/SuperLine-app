@@ -48,6 +48,10 @@ class ManagedInstallation(private val app: MikaApp) {
                     check(prefs.edit().putString(entry(key), requestId).commit())
                 }
                 override fun complete(key: String) { prefs.edit().remove(entry(key)).apply() }
+                override fun declined(key: String): Boolean = prefs.getBoolean(entry("$key.declined"), false)
+                override fun decline(key: String) {
+                    prefs.edit().remove(entry(key)).putBoolean(entry("$key.declined"), true).apply()
+                }
             }
             com.superline.app.confirm.ConfirmCoordinator(api::summary, api::decide, journal, recoverTrial = { operation ->
                 val result = app.mcpServers.managedInternalCall("trial_match_result",
@@ -89,7 +93,7 @@ class ManagedInstallation(private val app: MikaApp) {
             return null
         }
         return cardCache?.takeIf { it.patient == active }
-            ?: com.superline.app.cards.CardRepository(active, cardScope, client::card).also { cardCache = it }
+            ?: com.superline.app.cards.CardRepository(active, cardScope, client::card, confirmation).also { cardCache = it }
     }
 
     private val inbox by lazy {

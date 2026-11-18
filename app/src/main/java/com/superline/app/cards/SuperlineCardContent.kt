@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.superline.app.confirm.BookingStatus
 import com.superline.core.cards.CardDto
 import com.superline.core.cards.RecoveryCard
 import com.wangzan101.mika.ui.theme.MikaTheme
@@ -26,7 +27,7 @@ import com.wangzan101.mika.ui.theme.MikaType
 import kotlin.math.ceil
 
 @Composable
-internal fun SuperlineCardContent(state: CardLoad, retry: () -> Unit) {
+internal fun SuperlineCardContent(state: CardLoad, bookingStatus: BookingStatus?, retry: () -> Unit) {
     val c = MikaTheme.colors
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -40,15 +41,16 @@ internal fun SuperlineCardContent(state: CardLoad, retry: () -> Unit) {
                 Body("卡片暂时打不开")
                 TextButton(onClick = retry) { Body("重试") }
             }
-            is CardLoad.Available -> CardDetails(state.card)
+            is CardLoad.Available -> CardDetails(state.card, bookingStatus)
         }
     }
 }
 
 @Composable
-private fun CardDetails(card: CardDto) {
+private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
     Text(card.title, Modifier.semantics { heading() }, style = MikaType.Body.copy(fontWeight = FontWeight.Bold),
         color = MikaTheme.colors.ink)
+    if (card.bookingProposalId != null) Body(bookingStatus?.label ?: "暂时无法查看预约状态", strong = true)
     card.recovery?.let { RecoveryPlot(it) }
     card.sections.filter { it.values.isNotEmpty() }.forEach { section ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

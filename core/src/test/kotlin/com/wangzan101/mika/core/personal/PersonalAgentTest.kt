@@ -1,10 +1,14 @@
 package com.wangzan101.mika.core.personal
 
+import com.superline.core.personal.PersonalToolRegistry
+import com.superline.core.mcp.withoutConfirmationSchema
+import com.wangzan101.mika.core.cap.mcp.McpResult
+import com.wangzan101.mika.core.cap.mcp.mcpToolDescriptor
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -32,6 +36,57 @@ class PersonalAgentTest {
     private fun text(value: String) = ModelReply(listOf(Part.Text(value)), StopReason.EndTurn, null)
     private fun call(id: String, name: String, args: String) = ModelReply(listOf(Part.ToolCall(id, name, args)), StopReason.ToolUse, null)
     private fun flatten(messages: List<Message>) = messages.flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+
+    @Test fun successfulBookingProposalRunsAppSubmissionBeforeTheModelContinues() = runTest {
+        val store = Store()
+        val catalogue = Json.parseToJsonElement(
+            checkNotNull(javaClass.getResource("/superline/tools.json")).readText(),
+        ).jsonObject.getValue("tools").jsonArray.map {
+            val tool = mcpToolDescriptor(it.jsonObject)
+            if (tool.name == "booking_submit") tool.copy(
+                inputSchema = withoutConfirmationSchema(tool.inputSchema, ownsRequestId = true),
+            ) else tool
+        }
+        val dispatched = mutableListOf<String>()
+        val refArgs = """{"proposal_id":"prop_0123456789ab"}"""
+        val registry = PersonalToolRegistry {
+            PersonalToolRegistry.snapshot("superline", catalogue, emptySet(), null, true) { _, name, args ->
+                dispatched += name
+                when (name) {
+                    "booking_propose" -> McpResult("""{"ok":true,"data":$refArgs,"card":"card_0123456789ab"}""")
+                    "booking_submit" -> {
+                        assertEquals(refArgs, args.toString())
+                        McpResult("""{"ok":true,"data":{"booking_ids":["booking-1"]}}""")
+                    }
+                    else -> error("Unexpected tool")
+                }
+            }
+        }
+        var invocation = 0
+        val agent = PersonalAgent(store, backgroundScope, { Model { history ->
+            when (invocation++) {
+                0 -> call("proposal", "booking_propose", """{"items":[{"service":"lab","date":"2026-11-19","time":"08:00"}]}""")
+                1 -> {
+                    val appCall = history[history.lastIndex - 1].parts.single() as Part.ToolCall
+                    val receipt = history.last().parts.single() as Part.ToolResult
+                    assertEquals("booking_submit", appCall.name)
+                    assertEquals(appCall.id, receipt.callId)
+                    assertTrue(receipt.content.contains("booking-1"))
+                    call("repeated", "booking_submit", refArgs)
+                }
+                else -> {
+                    val receipt = history.last().parts.single() as Part.ToolResult
+                    assertEquals("repeated", receipt.callId)
+                    assertTrue(receipt.content.contains("booking-1"))
+                    text("已提交预约。")
+                }
+            }
+        } }, Actions(), toolRegistry = registry)
+        agent.send("帮我约抽血")
+        runCurrent()
+        assertEquals(listOf("booking_propose", "booking_submit"), dispatched)
+        assertTrue(store.state.value.messages.last().text.contains("card_0123456789ab"))
+    }
 
     @Test fun chatDoesNotCreateWorkAndLaterTurnReceivesHistory() = runTest {
         val store = Store()

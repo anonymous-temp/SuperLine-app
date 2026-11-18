@@ -3,6 +3,8 @@ package com.superline.app.net
 import com.superline.app.bootstrap.FAKE_TOKEN
 import com.superline.app.bootstrap.localServer
 import com.superline.app.bootstrap.loopbackUrl
+import com.superline.app.confirm.ConfirmApi
+import com.superline.app.confirm.ConfirmSummaryResult
 import com.superline.core.mcp.ConfirmGrant
 import com.superline.core.mcp.ConfirmRun
 import com.superline.core.mcp.withManagedInvocation
@@ -53,13 +55,20 @@ class R2ProbeTransportTest {
         )) localServer().use { server ->
             val url = server.loopbackUrl("/mcp").toString()
             val marker = "cfm_" + "X".repeat(32)
+            val api = ConfirmApi(SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }))
             var submissionsAtLookup = 0
             val store = McpServerStore(tmp.newFolder(), AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
-                managedUrl = { url }, managedConfirm = { _, _ ->
-                    ConfirmGrant.Approved(marker, checkSubmitted = {
-                        submissionsAtLookup = server.requestCount - 3
-                        true
-                    })
+                managedUrl = { url }, managedConfirm = { _, operation ->
+                    ConfirmGrant.Approved(marker,
+                        checkSubmitted = {
+                            submissionsAtLookup = server.requestCount - 3
+                            true
+                        },
+                        recoverBooking = {
+                            submissionsAtLookup = server.requestCount - 3
+                            (api.summary(operation) as ConfirmSummaryResult.BookingSubmitted).result
+                        },
+                    )
                 })
             val config = McpServerConfig(id = "superline", name = "Super-Line", url = url,
                 allowLocalHttp = true, trust = "trust-annotations")
@@ -70,15 +79,18 @@ class R2ProbeTransportTest {
             val endpoint = checkNotNull(store.openManagedRead(config, FAKE_TOKEN))
             (endpoint as Closeable).use {
                 server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
-                server.enqueue(MockResponse().setResponseCode(503))
+                if (name == "booking_submit") server.enqueue(MockResponse().setBody(
+                    """{"proposal_id":"$ref","status":"submitted","booking_ids":["booking-1"]}""",
+                ))
                 val result = withManagedInvocation(ConfirmRun("run", "conversation"), Origin.Model(0)) {
                     endpoint.call(name, buildJsonObject { put(field, ref) })
                 }
-                assertTrue(result.text.contains("已经提交"))
+                assertTrue(result.text.contains(if (name == "booking_submit") "booking-1" else "已经提交"))
                 assertEquals(1, submissionsAtLookup)
-                assertEquals(4, server.requestCount)
+                assertEquals(if (name == "booking_submit") 5 else 4, server.requestCount)
                 repeat(3) { server.takeRequest() }
                 assertTrue(server.takeRequest().body.readUtf8().contains(marker))
+                if (name == "booking_submit") assertEquals("/app/v1/proposals/$ref", server.takeRequest().path)
             }
         }
     }

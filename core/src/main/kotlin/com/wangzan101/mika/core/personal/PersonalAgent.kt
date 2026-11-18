@@ -1,7 +1,10 @@
 package com.wangzan101.mika.core.personal
 
 import com.superline.core.inbox.*
+import com.superline.core.cards.CardReference
+import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationText
+import com.superline.core.mcp.wireString
 import com.superline.core.personal.PersonalPromptContext
 import com.superline.core.personal.PatientWriteTurn
 import com.superline.core.personal.PersonalMemory
@@ -9,6 +12,7 @@ import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
 import com.wangzan101.mika.core.agent.TokenEstimate
+import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -301,6 +305,22 @@ class PersonalAgent(
                 val source = latestPatient.copy(text = batch.joinToString("\n") { it.text })
                 val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text, serverTime?.today)
                 val receipts = mutableMapOf<String, Part.ToolResult>()
+                val bookingCards = mutableSetOf<String>()
+                val bookingProposals = mutableSetOf<String>()
+                suspend fun toolResult(call: Part.ToolCall, local: Boolean = false): Part.ToolResult {
+                    val key = call.name + ":" + call.argsJson
+                    return receipts.getOrPut(key) {
+                        try {
+                            if (local) Part.ToolResult(call.id, execute(call, source, batch), false)
+                            else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
+                                ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Part.ToolResult(call.id, jsonResult("error", if (local) e.message ?: "操作未完成" else "现在取不到查询结果"), true)
+                        }
+                    }.copy(callId = call.id)
+                }
                 var answered = false
                 repeat(8) {
                     if (answered) return@repeat
@@ -315,7 +335,9 @@ class PersonalAgent(
                     if (calls.isEmpty()) {
                         val raw = reply.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
                         if (raw.isBlank()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
-                        val text = stripReplyMetadata(raw)
+                        val text = listOf(stripReplyMetadata(raw), *bookingCards.filterNot { it in raw }
+                            .map { "```superline-card $it```" }.toTypedArray())
+                            .filter(String::isNotBlank).joinToString("\n\n")
                         // Super-Line: Commit the answer, handled users and outbox together.
                         val answer = text.takeIf(String::isNotBlank)?.let { entry("assistant", it) }
                         val owner = turnOwner()
@@ -323,26 +345,27 @@ class PersonalAgent(
                         completed = true
                         answered = true
                     } else {
+                        val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
                         for (call in calls) {
                             // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
                             val local = localTools.any { it.name == call.name }
                             if (local && call.name != "recall_history" || reads?.writes?.contains(call.name) == true) actionAttempted = true
-                            val key = call.name + ":" + call.argsJson
-                            val result = receipts.getOrPut(key) {
-                                try {
-                                    if (local) Part.ToolResult(call.id, execute(call, source, batch), false)
-                                    else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
-                                        ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Part.ToolResult(call.id, jsonResult("error", if (local) e.message ?: "操作未完成" else "现在取不到查询结果"), true)
-                                }
-                            }
+                            val result = toolResult(call, local)
                             if (serverMemory != null && call.name == "remember" && "已记住" in result.content) {
                                 memory = serverMemory.open()
                             }
-                            history += Message(Role.Tool, listOf(result.copy(callId = call.id)), Author.Mika)
+                            history += Message(Role.Tool, listOf(result), Author.Mika)
+                            val submit = reads?.bookingSubmission(call, McpResult(result.content, result.isError))
+                            if (submit != null && bookingProposals.add(submit.argsJson)) {
+                                parseObject(result.content)?.wireString("card")?.takeIf(CardReference::valid)?.let(bookingCards::add)
+                                // Start the native flow immediately. Append its transcript after all the
+                                // model's own results to keep each assistant/tool message group complete.
+                                appCalls += submit to toolResult(submit)
+                            }
+                        }
+                        for ((call, result) in appCalls) {
+                            history += Message(Role.Assistant, listOf(call), Author.Mika)
+                            history += Message(Role.Tool, listOf(result), Author.Mika)
                         }
                     }
                 }
@@ -499,7 +522,8 @@ else "较早的长期记忆用 recall_history 从服务端查找，不承诺找�
         private val MANAGED_READ_PROMPT = """
 查询和记录用已提供的受管工具直接调用，不创建后台任务。手机操作、上网等其他行动才委派任务。
 他说起某天的垫片数、夜里起夜次数、练了几组或哪里不舒服，就用 checkin 记下（他说了是哪天才填 observed_at，App 会绑定本轮原话）。回执里有到期的问卷时，接着一题一题问他，答完用 scale_submit 提交。他要你记住的事用 remember。工具要求澄清时，先问他，等下一轮答复后再写入。
-他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案，随后直接调用 booking_submit：App 会弹出确认卡，只有他本人点同意才会提交，聊天里说“好”不算同意。回执说明结果前不说已约好。需要提醒用 reminder_set。
+他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案。App 会弹出确认卡，只有他本人点同意才会提交，聊天里说“好”不算同意。App 会回填 booking_submit 的结果，据此回复；提交成功前不说已约好。他没同意就停止。需要提醒用 reminder_set。
+trial_prescreen 是初筛。先问他是否愿意逐条核对，他在对话里明确同意后再用 trial_match_start，由他在 App 的原生卡上确认。
 问下一针哪天，先用 status_read（必要时用 today）；其他病程或安排数字也在本轮现查，只用带 as_of 的结果，注明估计。查询失败就说现在取不到，不引用旧数。
 若工具返回 card，把三反引号、superline-card、空格、卡片编号、三反引号写在独占一行的标记里。
 """

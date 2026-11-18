@@ -1,23 +1,35 @@
 package com.superline.app.confirm
 
 import com.superline.app.net.SuperlineClient
+import com.superline.app.net.SuperlineHttpError
 import com.superline.core.mcp.ConfirmKind
 import com.superline.core.mcp.ConfirmOperation
 import com.superline.core.mcp.safeConfirmationText
+import com.superline.core.mcp.safeConfirmationJson
 import com.superline.core.mcp.wireString
+import com.wangzan101.mika.core.cap.mcp.McpResult
 import java.time.OffsetDateTime
 import kotlinx.serialization.json.*
 
 internal sealed interface ConfirmSummaryResult {
-    data object Submitted : ConfirmSummaryResult
+    data class BookingSubmitted(val result: McpResult) : ConfirmSummaryResult
+    data object BookingCancelled : ConfirmSummaryResult
 }
 internal data class ConfirmSummary(val title: String, val lines: List<String>, val approval: String) : ConfirmSummaryResult
+internal enum class BookingStatus(val label: String) {
+    Pending("待确认"), Submitted("已提交"), Cancelled("已取消"),
+}
 
 internal class ConfirmApi(private val client: SuperlineClient) {
     suspend fun summary(operation: ConfirmOperation): ConfirmSummaryResult {
         // Reference formats exclude path separators, whitespace and URL escape characters.
         require(operation.kind.refPattern.matches(operation.ref) && operation.ref !in setOf(".", ".."))
-        val data = client.get("/app/v1/${operation.kind.route}/${operation.ref}")
+        val data = try {
+            client.get("/app/v1/${operation.kind.route}/${operation.ref}")
+        } catch (e: SuperlineHttpError) {
+            if (operation.kind == ConfirmKind.Proposal && e.status == 410) return ConfirmSummaryResult.BookingCancelled
+            throw e
+        }
         require(data.wireString(operation.kind.refField) == operation.ref)
         return when (operation.kind) {
             ConfirmKind.Proposal -> booking(data)
@@ -51,12 +63,28 @@ internal class ConfirmApi(private val client: SuperlineClient) {
     }
 
     private fun booking(data: JsonObject): ConfirmSummaryResult {
-        if (data.wireString("status") == "submitted") {
-            require((data["booking_ids"] as? JsonArray)?.isNotEmpty() == true)
-            return ConfirmSummaryResult.Submitted
+        when (data.wireString("status")) {
+            "submitted" -> {
+                val ids = data["booking_ids"] as? JsonArray ?: error("Missing booking IDs")
+                require(ids.isNotEmpty() && ids.all { it is JsonPrimitive && it.isString && it.content.isNotBlank() })
+                val receipt = buildJsonObject {
+                    put("ok", true)
+                    put("duplicate", true)
+                    putJsonObject("data") {
+                        put("proposal_id", data.getValue("proposal_id"))
+                        put("booking_ids", ids)
+                    }
+                    put("say", "这份预约已提交。")
+                }
+                return ConfirmSummaryResult.BookingSubmitted(McpResult(safeConfirmationJson(receipt).toString()))
+            }
+            "cancelled", "declined", "released", "expired" -> return ConfirmSummaryResult.BookingCancelled
+            "held" -> Unit
+            else -> error("Invalid proposal status")
         }
-        require(data.wireString("status") == "held")
-        require(OffsetDateTime.parse(data.requireText("expires_at")).isAfter(OffsetDateTime.parse(data.requireText("server_time"))))
+        if (!OffsetDateTime.parse(data.requireText("expires_at")).isAfter(OffsetDateTime.parse(data.requireText("server_time")))) {
+            return ConfirmSummaryResult.BookingCancelled
+        }
         val items = (data["items"] as? JsonArray)?.takeIf { it.size in 1..6 } ?: error("Missing booking items")
         val lines = items.map {
             val item = it as? JsonObject ?: error("Invalid booking item")

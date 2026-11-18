@@ -47,8 +47,10 @@ sealed interface ConfirmGrant {
         val token: String,
         val requestId: String? = null,
         val checkSubmitted: suspend () -> Boolean = { false },
-        val finished: (Boolean) -> Unit = {},
+        val recoverBooking: suspend () -> McpResult? = { null },
+        val finished: (McpResult?) -> Unit = {},
     ) : ConfirmGrant
+    class Submitted(val result: McpResult) : ConfirmGrant
     data object Declined : ConfirmGrant
     class Blocked(val feedback: String) : ConfirmGrant
 }
@@ -86,13 +88,15 @@ class GuardedMcpEndpoint(
             ?: return failure("请打开 Super-Line 确认后再办。")
         val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
             ?: return failure("确认项目编号有误。")
-        val operation = ConfirmOperation(kind, ref, "confirm-" + UUID.randomUUID())
+        val requestId = if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
+        val operation = ConfirmOperation(kind, ref, requestId)
         val grant = when (val decision = approve(run, operation)) {
             is ConfirmGrant.Approved -> decision
+            is ConfirmGrant.Submitted -> return decision.result
             ConfirmGrant.Declined -> return failure("他没同意。请停止这项操作。")
             is ConfirmGrant.Blocked -> return failure(decision.feedback)
         }
-        var submitted = false
+        var receipt: McpResult? = null
         try {
             coroutineContext.ensureActive()
             if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
@@ -112,24 +116,27 @@ class GuardedMcpEndpoint(
                     "not_found", "invalid_argument", "unavailable", "rate_limited" ->
                         failure("服务端未受理这项操作，请查看当前状态。")
                     else -> {
-                        submitted = try {
-                            withTimeoutOrNull(10_000) { grant.checkSubmitted() } == true
+                        val recovered = try {
+                            withTimeoutOrNull(10_000) {
+                                if (kind == ConfirmKind.Proposal) grant.recoverBooking()
+                                else if (grant.checkSubmitted()) failure("这项操作已经提交，请查看办理结果。")
+                                else null
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            false
+                            null
                         }
-                        if (submitted) failure("这项操作已经提交，请查看办理结果。")
-                        else failure("正在核对提交结果，请先查看当前状态。")
+                        receipt = recovered
+                        recovered ?: failure("正在核对提交结果，请先查看当前状态。")
                     }
                 }
             }
-            submitted = true
             val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
             val safe = safeConfirmationJson(JsonObject(envelope.filterKeys { it in allowed })).toString()
-            return McpResult(safe, costUnits = result.costUnits)
+            return McpResult(safe, costUnits = result.costUnits).also { receipt = it }
         } finally {
-            grant.finished(submitted)
+            grant.finished(receipt)
         }
     }
 

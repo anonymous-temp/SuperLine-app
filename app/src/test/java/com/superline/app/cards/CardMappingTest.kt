@@ -45,7 +45,9 @@ class CardMappingTest {
         )
         for ((type, data, expected) in cases) {
             val json = Json.parseToJsonElement("""{"card_id":"$id","type":"$type","title":"标题","created_at":"2026-11-20T08:30:00+08:00","data":$data}""").jsonObject
-            assertTrue(type, CardDto.decode(id, json).plainText().contains(expected))
+            val card = CardDto.decode(id, json)
+            assertTrue(type, card.plainText().contains(expected))
+            assertEquals(if (type == "confirm.booking") "prop_abc" else null, card.bookingProposalId)
         }
     }
 }
