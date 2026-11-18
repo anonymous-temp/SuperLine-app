@@ -13,7 +13,6 @@ import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
 import com.wangzan101.mika.core.agent.TokenEstimate
-import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -399,7 +398,7 @@ class PersonalAgent(
                                 memory = serverMemory.open()
                             }
                             history += Message(Role.Tool, listOf(result), Author.Mika)
-                            val submit = reads?.bookingSubmission(call, McpResult(result.content, result.isError))
+                            val submit = reads?.bookingSubmission(call, result.content, result.isError)
                             if (submit != null && bookingProposals.add(submit.argsJson)) {
                                 parseObject(result.content)?.wireString("card")?.takeIf(CardReference::valid)?.let(bookingCards::add)
                                 // Start the native flow immediately. Append its transcript after all the

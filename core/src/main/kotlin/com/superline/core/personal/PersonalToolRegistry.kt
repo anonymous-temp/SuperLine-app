@@ -107,6 +107,10 @@ class ReadToolTurn internal constructor(
 ) {
     suspend fun call(call: Part.ToolCall, patient: PatientWriteTurn? = null) = execute(call, patient)
 
+    /** Core-facing overload: the personal agent passes plain result fields and never sees the MCP capability types. */
+    fun bookingSubmission(call: Part.ToolCall, content: String, isError: Boolean): Part.ToolCall? =
+        bookingSubmission(call, McpResult(content, isError))
+
     fun bookingSubmission(call: Part.ToolCall, result: McpResult): Part.ToolCall? {
         if (call.name != "booking_propose" || result.isError) return null
         val envelope = parseObject(result.text)?.takeIf { it.flag("ok") == true } ?: return null
