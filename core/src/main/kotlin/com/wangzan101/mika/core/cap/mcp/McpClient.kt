@@ -47,6 +47,7 @@ data class McpAnnotations(
     val readOnlyHint: Boolean? = null,
     val destructiveHint: Boolean? = null,
     val openWorldHint: Boolean? = null,
+    val title: String? = null,
 )
 
 data class McpToolDescriptor(
@@ -55,6 +56,7 @@ data class McpToolDescriptor(
     val inputSchema: JsonObject,
     val annotations: McpAnnotations = McpAnnotations(),
     val estimatedCostUnits: Long = 0,
+    val title: String? = null,
 )
 
 data class McpResult(val text: String, val isError: Boolean = false, val costUnits: Long = 0)
@@ -94,6 +96,8 @@ data class McpConnection(
     val trust: McpTrust = McpTrust.Restricted,
     /** 只暴露这些工具;null 表示全部,空集表示一个都不给。 */
     val allowedTools: Set<String>? = null,
+    // Super-Line: Publish the exact model name once the capability has allocated it.
+    val onToolTitle: ((modelName: String, originalName: String, title: String?) -> Unit)? = null,
 ) {
     init { require(previewChars > 0 && (maxCostUnits == null || maxCostUnits >= 0)) }
 }
@@ -125,6 +129,7 @@ internal class McpCapability(connection: McpConnection, override val id: String)
                 McpClientTool(id, endpoint, descriptor, name, budget, connection.resultStore, connection.previewChars, connection.trust)
             }
             add(assembled.tool)
+            connection.onToolTitle?.invoke(name, descriptor.name, descriptor.title ?: descriptor.annotations.title)
             assembled.failure?.let(assemblyFailures::add)
         }
         try {

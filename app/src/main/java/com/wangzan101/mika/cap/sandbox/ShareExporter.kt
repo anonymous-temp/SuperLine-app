@@ -26,7 +26,7 @@ class ShareExporter(private val context: Context) {
     /**
      * [file] 已过关口核实(不跟随链接打开一次,按句柄确认在它自己的工作区里、是普通文件、只有一个硬链接);
      * 这里再看大小不超过 100 MB,然后从这同一个句柄复制。检查之后被换成链接或别的文件也读不到外面的东西。
-     * 返回导出的文件,其中 savedAs 是 "Download/Mika/<实际名字>"(重名时系统加序号);不会把 Mika 的私有路径交出去。
+     * 返回导出的文件,其中 savedAs 是 "Download/Super-Line/<实际名字>"(重名时系统加序号);不会把 Mika 的私有路径交出去。
      */
     suspend fun export(file: GatedFile, requestedName: String): SharedFile = withContext(Dispatchers.IO) {
         if (!ShareRules.plainName(requestedName)) throw SandboxError("invalid_arguments", "name: must be a plain file name", recoverable = true)
@@ -42,7 +42,7 @@ class ShareExporter(private val context: Context) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Mika/")
+            put(MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Super-Line/")
             mimeOf(name)?.let { put(MediaStore.Downloads.MIME_TYPE, it) }
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -71,7 +71,7 @@ class ShareExporter(private val context: Context) {
             throw e
         }
         val actual = displayName(uri) ?: name
-        return SharedFile(actual, size, "Download/Mika/$actual", uri.toString(), digest.digest().joinToString("") { "%02x".format(it) })
+        return SharedFile(actual, size, "Download/Super-Line/$actual", uri.toString(), digest.digest().joinToString("") { "%02x".format(it) })
     }
 
     /**
@@ -82,7 +82,7 @@ class ShareExporter(private val context: Context) {
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
                 "${MediaStore.MediaColumns.IS_PENDING} = 1 AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("${android.os.Environment.DIRECTORY_DOWNLOADS}/Mika/%", context.packageName))
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("${android.os.Environment.DIRECTORY_DOWNLOADS}/Super-Line/%", context.packageName))
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
         }
         val ids = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { c ->

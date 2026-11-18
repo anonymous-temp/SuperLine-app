@@ -16,6 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -38,13 +39,17 @@ class WechatImageChannelTest {
     }
     private fun json(value: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(value)
     private fun store(server: MockWebServer, dir: File = tmp.newFolder()) = WechatStore(dir, cipher).apply {
-        saveAccount(WechatAccount("token", server.url("/").toString(), "bot", "owner"))
+        saveAccount(WechatAccount("token", server.loopbackUrl("/").toString(), "bot", "owner"))
         setEnabled(true)
     }
-    private fun api(server: MockWebServer) = WechatApi(OkHttpClient(), "test", cdnBaseUrl = server.url("/cdn").toString())
+    // The host in CDN fixtures must match the explicit loopback binding, regardless of reverse DNS.
+    private fun MockWebServer.loopbackUrl(path: String): HttpUrl =
+        url(path).newBuilder().host("127.0.0.1").build()
+
+    private fun api(server: MockWebServer) = WechatApi(OkHttpClient(), "test", cdnBaseUrl = server.loopbackUrl("/cdn").toString())
     private fun update(server: MockWebServer, owner: String = "owner", id: String = "1", caption: String = "") = """{
         "get_updates_buf":"next","msgs":[{"message_id":"$id","from_user_id":"$owner","message_type":1,"context_token":"ctx",
-        "item_list":[{"type":1,"text_item":{"text":"$caption"}},{"type":2,"image_item":{"media":{"full_url":"${server.url("/picture")}"}}}]}]}
+        "item_list":[{"type":1,"text_item":{"text":"$caption"}},{"type":2,"image_item":{"media":{"full_url":"${server.loopbackUrl("/picture")}"}}}]}]}
     """
 
     @Test fun pictureOnlyMessageDownloadsIntoWorkspaceAndReplaysJournalWithoutDownloadingAgain() = runBlocking {
@@ -129,7 +134,7 @@ class WechatImageChannelTest {
             val peer = store.peer("owner")
             store.rememberContext("owner", "ctx")
             val channel = WechatChannel(store, api(server), log = {}, imageFiles = fakeFiles())
-            server.enqueue(json("""{"upload_full_url":"${server.url("/cdn/upload")}"}"""))
+            server.enqueue(json("""{"upload_full_url":"${server.loopbackUrl("/cdn/upload")}"}"""))
             server.enqueue(MockResponse().setHeader("x-encrypted-param", "download-reference"))
             server.enqueue(json("""{"ret":0}"""))
             assertEquals(SendOutcome.Delivered, channel.send(peer,
@@ -172,7 +177,7 @@ class WechatImageChannelTest {
             val image = Delivery.Image("result:1:image:0", peer.threadId, "content://media/external/downloads/1", "shot.png", png.size.toLong())
             server.enqueue(json("""{"ret":-1,"errmsg":"no upload"}"""))
             assertEquals(SendOutcome.Failed, channel.send(peer, image))
-            server.enqueue(json("""{"upload_full_url":"${server.url("/cdn/upload")}"}"""))
+            server.enqueue(json("""{"upload_full_url":"${server.loopbackUrl("/cdn/upload")}"}"""))
             server.enqueue(MockResponse().setHeader("x-encrypted-param", "reference"))
             server.enqueue(MockResponse().setResponseCode(500))
             assertEquals(SendOutcome.Uncertain, channel.send(peer, image))
@@ -185,14 +190,14 @@ class WechatImageChannelTest {
             val store = store(server)
             val peer = store.peer("owner")
             val channel = WechatChannel(store, api(server), log = {}, imageFiles = fakeFiles())
-            server.enqueue(json("""{"upload_full_url":"${server.url("/cdn/upload")}"}"""))
+            server.enqueue(json("""{"upload_full_url":"${server.loopbackUrl("/cdn/upload")}"}"""))
             server.enqueue(MockResponse().setHeader("x-encrypted-param", "reference").setHeadersDelay(300, TimeUnit.MILLISECONDS))
             val outcome = CompletableDeferred<SendOutcome>()
             val job = launch(Dispatchers.Default) { outcome.complete(channel.send(peer,
                 Delivery.Image("result:1:image:0", peer.threadId, "content://media/external/downloads/1", "shot.png", png.size.toLong()))) }
             assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
             assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
-            store.saveAccount(WechatAccount("new-token", server.url("/").toString(), "other-bot", "owner"))
+            store.saveAccount(WechatAccount("new-token", server.loopbackUrl("/").toString(), "other-bot", "owner"))
             store.setEnabled(true)
             job.join()
             assertEquals(SendOutcome.Failed, outcome.await())

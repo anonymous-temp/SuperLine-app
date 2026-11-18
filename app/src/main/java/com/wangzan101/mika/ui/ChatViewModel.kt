@@ -1,5 +1,8 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.progress.PatientProgressText
+import com.superline.app.progress.PatientToolTitles
 import com.wangzan101.mika.R
 import com.wangzan101.mika.cap.web.KeptPage
 import com.wangzan101.mika.i18n.tr
@@ -628,7 +631,7 @@ class ChatViewModel(
                     if (s != TaskState.Idle) { parked.remove(id); parkedJobs.remove(id)?.cancel() }
                     return@collect
                 }
-                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label), p.screenSeen, p.pipClosed) }
+                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label, ManagedInstallation.enabled), p.screenSeen, p.pipClosed) }
             }
         }
     }
@@ -2069,7 +2072,7 @@ class ChatViewModel(
         }
         _ui.update { ui ->
             val old = ui.exchanges[liveIndex]
-            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label).let {
+            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label, ManagedInstallation.enabled).let {
                 if (it.status.active() || !old.status.active()) {
                     // 跑的时候就挂上这个对话的任务的编号,「运行过程」当场可用;结束那一下仍走下面那一支
                     val live = if (it.status.active() && it.runId == null) ui.conversationId?.let(liveRunId) else null
@@ -2162,8 +2165,11 @@ class ChatViewModel(
             this is ExchangeStatus.NeedsTakeover || this is ExchangeStatus.NeedsInput || this is ExchangeStatus.Paused ||
                 this is ExchangeStatus.NeedsConfirmation
 
-        internal fun reduce(ex: Exchange, s: TaskState, appLabel: (String) -> String = { it }, toolLabel: (String) -> String = { it }): Exchange =
-            state(ex, s, appLabel).let {
+        internal fun reduce(
+            ex: Exchange, s: TaskState, appLabel: (String) -> String = { it }, toolLabel: (String) -> String = { it },
+            patientFacing: Boolean = false,
+        ): Exchange =
+            state(ex, s, appLabel, toolLabel, patientFacing).let {
                 it.copy(steps = rows(it, toolLabel, appLabel), stepActions = actionsOf(it.activities, appLabel, toolLabel))
             }
 
@@ -2174,9 +2180,16 @@ class ChatViewModel(
                 list.map { a -> StepAction(toolLabel(a.label), a.target?.let { where(it, appLabel) }, a.effect, a.failed) }
             }
 
-        private fun state(ex: Exchange, s: TaskState, appLabel: (String) -> String): Exchange = when (s) {
+        private fun state(
+            ex: Exchange, s: TaskState, appLabel: (String) -> String, toolLabel: (String) -> String,
+            patientFacing: Boolean,
+        ): Exchange = when (s) {
             TaskState.Idle -> ex
-            is TaskState.Running -> {
+            // Super-Line: Only the terminal answer or an explicit question is shown verbatim.
+            is TaskState.Running -> if (patientFacing) {
+                ex.copy(status = ExchangeStatus.Working, waitingForModel = s.step > 0 && s.tool == null && s.progress == null,
+                    line = PatientProgressText.running(s, toolLabel), draft = null, notes = emptyMap())
+            } else {
                 val progress = s.progress?.let(StatusCopy::progress)
                 // 「在做什么」先用模型随调用写的话,没有再用调用里的用意
                 val said = (s.narration ?: s.reason)?.takeIf(String::isNotBlank)
@@ -2348,9 +2361,17 @@ private val EVIDENCE = Regex("""(^|\n|[。.!！?？]\s*)[\s*#>\-]*\**(?:依据|�
  * 工具在界面上的说法:工具声明里的 label(中文)按界面语言换成对应的资源;没有 label 的原样显示工具名。
  * 改名前的运行记录里的旧名按 [legacy] 认成现在的工具。
  */
-class ToolLabels(private val tools: ToolIndex, private val legacy: LegacyNames = legacyNames()) {
+class ToolLabels(
+    private val tools: ToolIndex,
+    private val legacy: LegacyNames = legacyNames(),
+    private val patientFacing: Boolean = ManagedInstallation.enabled,
+    private val patientTitles: PatientToolTitles = PatientToolTitles.managed,
+) {
     fun label(tool: String): String {
-        val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label ?: return tool
+        // Super-Line: Do not expose an unresolved model name or an old hash.
+        if (patientFacing) patientTitles.label(tool)?.let { return it }
+        val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
+            ?: return if (patientFacing) PatientProgressText.WORKING else tool
         return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
     }
 
@@ -2418,7 +2439,7 @@ class ToolLabels(private val tools: ToolIndex, private val legacy: LegacyNames =
             "查看设置" to R.string.tool_list_settings,
             "改设置" to R.string.tool_set_setting,
             "查看自身状态" to R.string.tool_mika_status,
-            "打开 Mika 的页面" to R.string.tool_mika_open_screen,
+            "打开 Super-Line 的页面" to R.string.tool_mika_open_screen,
             "打开文件" to R.string.tool_mika_open_file,
             "发通知" to R.string.tool_mika_notify,
             "复制文字" to R.string.tool_mika_copy,

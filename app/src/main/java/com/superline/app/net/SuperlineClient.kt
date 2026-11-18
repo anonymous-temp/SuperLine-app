@@ -4,6 +4,11 @@ import com.superline.app.Product
 import com.superline.app.bootstrap.BootstrapConfig
 import com.superline.app.bootstrap.ServerDate
 import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ListedModel
+import com.wangzan101.mika.core.model.ModelCatalog
+import com.wangzan101.mika.core.model.ModelEndpoint
+import com.wangzan101.mika.core.model.ModelListResult
+import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.OpenAiCompatModel
 import com.wangzan101.mika.core.net.LocalHosts
 import java.io.IOException
@@ -47,7 +52,7 @@ class SuperlineClient(
     suspend fun bootstrap(): BootstrapConfig {
         val root = get("/app/v1/bootstrap")
         val patient = root.obj("patient")
-        val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}"))) }
+        val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
         val assistant = root.obj("assistant")
         require(assistant.string("name") == Product.ASSISTANT)
         val model = root.obj("model")
@@ -81,9 +86,21 @@ class SuperlineClient(
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
-    fun model(name: String, apiKey: String = token()) = OpenAiCompatModel(
-        origin.resolve("/v1").toString(), apiKey, name, modelCapabilities, modelHttp,
-    )
+    private val modelBase = origin.resolve("/v1").toString()
+
+    fun model(name: String, apiKey: String = token()) = ManagedProxyModel(OpenAiCompatModel(
+        modelBase, apiKey, name, modelCapabilities, modelHttp,
+    ))
+
+    suspend fun listModels(main: String): ModelListResult {
+        val models = ModelCatalog(apiHttp).openAiCompat(modelBase, token())
+        return if (models is ModelListResult.Ok) ModelListResult.Ok(models.models.map {
+            ListedModel(
+                it.id, toolCalls = it.id == main,
+                endpoint = ModelEndpoint(ModelProtocol.ChatCompletions, modelBase),
+            )
+        }) else models
+    }
 
     private suspend fun get(path: String): JsonObject = runInterruptible(Dispatchers.IO) {
         val url = origin.resolve(path) ?: error("Invalid API route")

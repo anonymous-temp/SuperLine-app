@@ -1,18 +1,19 @@
 package com.superline.app.bootstrap
 
 import com.superline.app.net.SuperlineClient
+import com.wangzan101.mika.core.model.ModelListResult
+import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.ToolSpec
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 
 class ProxyRoutingTest {
     @Test fun realAdapterSendsJsonSseAndToolsToThePinnedProxy() = runBlocking {
-        MockWebServer().use { server ->
-            val client = SuperlineClient(server.url("/").toString(), { FAKE_TOKEN })
+        localServer().use { server ->
+            val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
             val model = client.model("deepseek-flash")
             server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"你好"},"finish_reason":"stop"}]}"""))
             assertEquals(listOf(Part.Text("你好")), model.complete("system", emptyList(), emptyList()).parts)
@@ -39,16 +40,28 @@ class ProxyRoutingTest {
     }
 
     @Test fun proxyFailureAndRedirectNeverUseAnotherOrigin() = runBlocking {
-        MockWebServer().use { server ->
-            MockWebServer().use { other ->
-                val client = SuperlineClient(server.url("/").toString(), { FAKE_TOKEN })
+        localServer().use { server ->
+            localServer().use { other ->
+                val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
                 val model = client.model("deepseek-flash")
-                server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.url("/v1/chat/completions")))
+                server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", other.loopbackUrl("/v1/chat/completions")))
                 server.enqueue(MockResponse().setResponseCode(429))
                 repeat(2) { assertTrue(runCatching { model.complete("system", emptyList(), emptyList()) }.isFailure) }
                 assertEquals(0, other.requestCount)
                 assertEquals(2, server.requestCount)
             }
+        }
+    }
+    @Test fun discoveryUsesThePinnedModelsRouteAndKeepsChatCompletions() = runBlocking {
+        localServer().use { server ->
+            val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"deepseek-flash"}]}"""))
+            val listed = (client.listModels("deepseek-flash") as ModelListResult.Ok).models.single()
+            assertEquals("deepseek-flash", listed.id)
+            assertEquals(ModelProtocol.ChatCompletions, listed.endpoint?.protocol)
+            val request = server.takeRequest()
+            assertEquals("/v1/models", request.path)
+            assertEquals("Bearer $FAKE_TOKEN", request.getHeader("Authorization"))
         }
     }
 }

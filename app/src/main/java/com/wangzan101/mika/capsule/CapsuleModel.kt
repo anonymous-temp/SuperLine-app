@@ -157,7 +157,10 @@ sealed interface CapsuleView {
  * 卡片按什么先后挑那一件见 [cardRuns]。
  * [reasonLabel] 把接管原因(login 等)换成给人看的名字,认不出为 null。时间由调用方给,测试里用假时钟。
  */
-class CapsuleModel(private val reasonLabel: (String) -> String? = { null }) {
+class CapsuleModel(
+    private val reasonLabel: (String) -> String? = { null },
+    private val patientFacing: Boolean = false,
+) {
     private class Ended(val run: CapsuleRun, val at: Long)
 
     /** 一件事此刻在等的那一下:同一件、同一个状态、同一个接管阶段算同一个。 */
@@ -381,7 +384,7 @@ class CapsuleModel(private val reasonLabel: (String) -> String? = { null }) {
         is TaskState.WaitingInput -> Line(CapsuleKind.NeedAnswer, tr(R.string.capsule_asks, oneLine(s.prompt)))
         is TaskState.Held -> if (s.reason.needsYou) Line(CapsuleKind.NeedStep, tr(R.string.capsule_needs_you, oneLine(s.reason.why).ifEmpty { tr(R.string.capsule_handle_it) }))
         else Line(CapsuleKind.Held, oneLine(s.reason.why).let { if (it.isEmpty()) tr(R.string.capsule_hold) else tr(R.string.capsule_hold_why, it) })
-        is TaskState.Running -> Line(CapsuleKind.Running, runningText(s))
+        is TaskState.Running -> Line(CapsuleKind.Running, runningText(s, patientFacing))
         else -> Line(CapsuleKind.Running, THINKING)
     }
 
@@ -398,7 +401,9 @@ class CapsuleModel(private val reasonLabel: (String) -> String? = { null }) {
         val KEPT: String get() = tr(R.string.kept_capsule)
 
         /** 此刻在做什么:回放、批量执行写进度;否则先用模型随调用写的话,再用调用里的用意,都没有用固定说法。 */
-        fun runningText(s: TaskState.Running): String {
+        fun runningText(s: TaskState.Running, patientFacing: Boolean = false): String {
+            // Super-Line: Reuse the same display adaptation as personal chat.
+            if (patientFacing) return com.superline.app.progress.PatientProgressText.running(s)
             s.progress?.let { return progressText(it) }
             val said = listOfNotNull(s.narration, s.reason).map(::oneLine).firstOrNull { it.isNotEmpty() }
             return said ?: if (s.step == 0) PREPARING else THINKING

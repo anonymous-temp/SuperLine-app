@@ -115,7 +115,7 @@ class CapsuleController(
     private val takeoverQueue: TakeoverQueue,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val model = CapsuleModel(::reasonLabel)
+    private val model = CapsuleModel(::reasonLabel, com.superline.app.bootstrap.ManagedInstallation.enabled)
     private val flags = FeatureFlags.get(context)
     /** 任务结束后留在后台运行的那一页(没有任务时胶囊说它,卡片里能看画面、关掉)。 */
     private val keeper get() = (context.applicationContext as MikaApp).pageKeeper

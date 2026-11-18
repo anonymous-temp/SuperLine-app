@@ -34,23 +34,28 @@ class BootstrapCoordinator(
     private val mutableState = MutableStateFlow<BootstrapState>(BootstrapState.Connecting)
     val state = mutableState.asStateFlow()
 
-    suspend fun ensureReady(): BootstrapState = mutex.withLock {
-        val previousState = mutableState.value
-        if (previousState is BootstrapState.Ready) return@withLock previousState
-        mutableState.value = BootstrapState.Connecting
-        val result = withContext(Dispatchers.IO) {
-            try {
-                loadOrInstall()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SuperlineHttpError) {
-                BootstrapState.Failed(if (e.status == 401 || e.status == 403) BootstrapFailure.Unauthorized else BootstrapFailure.Connection)
-            } catch (_: Exception) {
-                BootstrapState.Failed(BootstrapFailure.Connection)
+    suspend fun ensureReady(): BootstrapState {
+        val observed = mutableState.value
+        return mutex.withLock {
+            val current = mutableState.value
+            if (current is BootstrapState.Ready || current !== observed && current is BootstrapState.Failed) {
+                return@withLock current
             }
+            mutableState.value = BootstrapState.Connecting
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    loadOrInstall()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SuperlineHttpError) {
+                    BootstrapState.Failed(if (e.status == 401 || e.status == 403) BootstrapFailure.Unauthorized else BootstrapFailure.Connection)
+                } catch (_: Exception) {
+                    BootstrapState.Failed(BootstrapFailure.Connection)
+                }
+            }
+            mutableState.value = result
+            result
         }
-        mutableState.value = result
-        result
     }
 
     private suspend fun loadOrInstall(): BootstrapState {

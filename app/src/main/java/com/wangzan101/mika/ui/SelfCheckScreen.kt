@@ -228,7 +228,10 @@ fun SelfCheckContent(
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MikaButton(stringResource(R.string.selfcheck_copy), onCopy, Modifier.weight(1f).testTag("selfcheck-copy"))
-                MikaButton(stringResource(R.string.selfcheck_github), onGithub, Modifier.weight(1f).testTag("selfcheck-github"), kind = ButtonKind.Tonal)
+                // Super-Line: Keep diagnostic copying while hiding the upstream feedback action.
+                if (com.superline.app.Product.UPSTREAM_UPDATES) {
+                    MikaButton(stringResource(R.string.selfcheck_github), onGithub, Modifier.weight(1f).testTag("selfcheck-github"), kind = ButtonKind.Tonal)
+                }
             }
             FooterNote(stringResource(R.string.selfcheck_report_note))
         }

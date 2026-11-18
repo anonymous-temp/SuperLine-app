@@ -280,6 +280,9 @@ class McpServerStore(
                 previewChars = config.previewChars,
                 trust = if (config.trust == "trust-annotations") McpTrust.TrustAnnotations else McpTrust.Restricted,
                 allowedTools = config.allowedTools?.toSet(),
+                // Super-Line: Only the authenticated catalogue supplies patient-facing titles.
+                onToolTitle = if (managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID)
+                    com.superline.app.progress.PatientToolTitles.managed::register else null,
             )
         }
         _health.update {
@@ -411,9 +414,9 @@ class McpServerStore(
         McpHealth(false, e.message ?: e.javaClass.simpleName, emptyList(), System.currentTimeMillis())
 
     private fun oauthPage(ok: Boolean): String = if (ok) {
-        "<html><body><h3>Mika: 登录成功</h3><p>Sign-in complete. You can return to Mika.</p></body></html>"
+        "<html><body><h3>Super-Line: 登录成功</h3><p>Sign-in complete. You can return to Super-Line.</p></body></html>"
     } else {
-        "<html><body><h3>Mika: 登录失败</h3><p>Sign-in failed. Return to Mika and try again.</p></body></html>"
+        "<html><body><h3>Super-Line: 登录失败</h3><p>Sign-in failed. Return to Super-Line and try again.</p></body></html>"
     }
 
     private fun loadServers(): List<McpServerConfig> = runCatching {

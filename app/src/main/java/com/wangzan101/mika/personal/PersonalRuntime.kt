@@ -184,7 +184,10 @@ class PersonalRuntime(private val app: MikaApp) {
                 val run = app.taskState.run(task.conversationId)
                 val current = run?.state?.value
                 val pair = when (current) {
-                    is TaskState.Running -> "running" to (current.narration ?: current.reason ?: current.note)
+                    // Super-Line: Give active task cards and historical task details the same status text.
+                    is TaskState.Running -> "running" to if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+                        com.superline.app.progress.PatientProgressText.running(current)
+                    else (current.narration ?: current.reason ?: current.note)
                     is TaskState.WaitingInput -> "needs_you" to current.prompt
                     is TaskState.WaitingConfirmation -> "needs_you" to "需要你确认，点开任务处理"
                     is TaskState.WaitingTakeover -> "needs_you" to current.message
@@ -198,6 +201,7 @@ class PersonalRuntime(private val app: MikaApp) {
                 } else if (run == null && persisted?.phase == RunPhase.Ended && persisted.reply != null) {
                     agent.updateTask(task.id, if (persisted.runSucceeded == true) "completed" else "failed", result = persisted.reply)
                 } else agent.updateTask(task.id, pair.first, pair.second, detailSystemType = when (current) {
+                    is TaskState.Running -> if (com.superline.app.bootstrap.ManagedInstallation.enabled) "patient_progress" else null
                     is TaskState.WaitingConfirmation -> "wait_confirmation"
                     is TaskState.Terminal -> "saving"
                     null, TaskState.Idle -> "waiting"
@@ -225,6 +229,6 @@ internal fun personalMemoryText(items: List<MemoryItem>, max: Int = PERSONAL_MEM
     return out.toString()
 }
 
-internal const val PERSONAL_INFERRED_MARK = "(Mika 自己归纳的,不是用户说的)"
+internal const val PERSONAL_INFERRED_MARK = "(小茵自己归纳的,不是用户说的)"
 private const val PERSONAL_MEMORY_ITEMS = 40
 private const val PERSONAL_MEMORY_CHARS = 6500

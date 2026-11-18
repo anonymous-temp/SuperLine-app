@@ -158,3 +158,10 @@ val cliTest by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir)
     commandLine(providers.gradleProperty("mikaPython").getOrElse("python3"), "-m", "unittest", "discover", "-s", "tools/mika/tests", "-v")
 }
+
+// Super-Line: The lab runner selects the Android test task name for both modules.
+tasks.register("testDebugUnitTest") {
+    group = "verification"
+    description = "Run the core JVM tests through the lab runner."
+    dependsOn(tasks.test)
+}

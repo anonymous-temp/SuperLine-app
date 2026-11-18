@@ -55,8 +55,8 @@
     <string name="browser_home">Halaman awal</string>
     <string name="share">Bagikan</string>
     <string name="more">Lainnya</string>
-    <string name="browser_login_for_mika">Masuk untuk 小茵</string>
-    <string name="browser_login_for_mika_sub">" · membuka versi %1$s yang dipakai 小茵 untuk tugas; setelah Anda masuk, 小茵 juga bisa memakainya"</string>
+    <string name="browser_login_for_mika">Masuk untuk Super-Line</string>
+    <string name="browser_login_for_mika_sub">" · membuka versi %1$s yang dipakai Super-Line untuk tugas; setelah Anda masuk, Super-Line juga bisa memakainya"</string>
     <string name="browser_mobile">Seluler</string>
     <string name="browser_copy_link">Salin tautan</string>
     <string name="browser_open_outside">Buka di browser lain</string>

@@ -11,7 +11,7 @@ ELEMENT = re.compile(
     r'(<(string|plurals|string-array)\b[^>]*\bname="([^"]+)"[^>]*>)(.*?)(</\2>)',
     re.DOTALL,
 )
-ASSISTANT_PREFIXES = ("personal_", "call_helper_", "browser_login_for_")
+ASSISTANT_PREFIXES = ("personal_", "call_helper_")
 PRIVACY = {
     "values": "Super-Line forwards model requests through its server using your device authorization. Conversation memory in this version is stored on this device.",
     "values-zh": "Super-Line 使用本机授权，经服务端转发模型请求。此版本的对话记忆保存在本机。",
@@ -50,6 +50,8 @@ def update(path, keys):
                 brand = "小茵" if key.startswith(ASSISTANT_PREFIXES) else "Super-Line"
                 value = UPSTREAM_URL.sub("https://github.com", value)
                 value = BRAND.sub(brand, value)
+                if key.startswith("browser_login_for_"):
+                    value = value.replace("小茵", "Super-Line")
             value = value.replace("\u6f14\u793a", "示例")
         return opening + value + closing
 

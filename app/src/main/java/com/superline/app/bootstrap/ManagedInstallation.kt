@@ -7,6 +7,9 @@ import com.superline.app.net.SuperlineClient
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.core.model.ListedModel
+import com.wangzan101.mika.core.usage.UsagePurpose
+import com.wangzan101.mika.core.usage.UsageSource
+import com.wangzan101.mika.core.usage.metered
 import com.wangzan101.mika.core.model.ModelEndpoint
 import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.ModelRole
@@ -32,7 +35,10 @@ class ManagedInstallation(private val app: MikaApp) {
 
     fun model() = config?.let { cfg ->
         app.providers.providerKey(ManagedSettings.PROVIDER_ID)?.takeIf { it == token }?.let { key ->
-            client?.model(cfg.model.main, key)
+            client?.model(cfg.model.main, key)?.metered(
+                UsageSource(ManagedSettings.PROVIDER_ID, Product.NAME, cfg.model.main, UsagePurpose.of(ModelRole.Main)),
+                app.usage,
+            )
         }
     }
 
@@ -73,8 +79,8 @@ private class AndroidBootstrapSettings(private val app: MikaApp, token: String) 
     override fun install(config: BootstrapConfig, previous: BootstrapConfig?) {
         settings.installProvider(config)
         settings.installMcp(config)
-        FeatureFlags.get(app).setPersonalStart(true)
-        OnboardingState(app).markModelSetupDone()
+        FeatureFlags.get(app).setPersonalStart(true, durable = true)
+        OnboardingState(app).markModelSetupDone(durable = true)
     }
 }
 

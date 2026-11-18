@@ -55,8 +55,8 @@
     <string name="browser_home">起始頁</string>
     <string name="share">分享</string>
     <string name="more">更多</string>
-    <string name="browser_login_for_mika">給 小茵 登入</string>
-    <string name="browser_login_for_mika_sub">" · 用 小茵 辦事時的%1$s開啟，登入好了 小茵 也能用"</string>
+    <string name="browser_login_for_mika">給 Super-Line 登入</string>
+    <string name="browser_login_for_mika_sub">" · 用 Super-Line 辦事時的%1$s開啟，登入好了 Super-Line 也能用"</string>
     <string name="browser_mobile">手機版</string>
     <string name="browser_copy_link">複製連結</string>
     <string name="browser_open_outside">在其他瀏覽器裡開啟</string>

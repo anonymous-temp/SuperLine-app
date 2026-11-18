@@ -36,8 +36,10 @@ class FeatureFlags(private val prefs: SharedPreferences) {
 
     fun personalStart(): Boolean = prefs.getBoolean(PERSONAL_START, false)
 
-    fun setPersonalStart(on: Boolean) {
-        prefs.edit().putBoolean(PERSONAL_START, on).apply()
+    fun setPersonalStart(on: Boolean, durable: Boolean = false) {
+        val edit = prefs.edit().putBoolean(PERSONAL_START, on)
+        // Super-Line: Persist the route before recording a complete managed installation.
+        if (durable) check(edit.commit()) else edit.apply()
     }
 
     /** 还没做过的默认值升级(见 [SPEED_UPGRADES])各做一次;升级之后用户手动关掉就保持关闭。 */

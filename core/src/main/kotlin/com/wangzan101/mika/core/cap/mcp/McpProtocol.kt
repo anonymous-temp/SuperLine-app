@@ -18,8 +18,10 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
             readOnlyHint = (annotations?.get("readOnlyHint") as? JsonPrimitive)?.booleanOrNull,
             destructiveHint = (annotations?.get("destructiveHint") as? JsonPrimitive)?.booleanOrNull,
             openWorldHint = (annotations?.get("openWorldHint") as? JsonPrimitive)?.booleanOrNull,
+            title = (annotations?.get("title") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
         ),
         estimatedCostUnits = (o["estimatedCostUnits"] as? JsonPrimitive)?.longOrNull ?: 0,
+        title = (o["title"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
     )
 }
 

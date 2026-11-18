@@ -1,4 +1,5 @@
 package com.wangzan101.mika.settings
+import com.wangzan101.mika.BuildConfig
 
 import android.content.Context
 import com.wangzan101.mika.core.agent.ContextLimits
@@ -859,6 +860,15 @@ class ProviderStore(
 
     /** 重新列一个已连接服务商的模型:用存着的 Key;订阅登录用访问令牌(快过期先换新的)。 */
     suspend fun listModels(p: Provider): ModelListResult {
+        // Super-Line: Keep managed model discovery on the build-time origin too.
+        if (p.id == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
+            val key = providerKey(p.id)?.takeIf { it == BuildConfig.SUPERLINE_DEVICE_TOKEN }
+                ?: return ModelListResult.Failed(ListFailure.Auth)
+            val client = runCatching {
+                com.superline.app.net.SuperlineClient(BuildConfig.SUPERLINE_BASE_URL, { key })
+            }.getOrNull() ?: return ModelListResult.Failed(ListFailure.BadUrl)
+            return client.listModels(configFor(ModelRole.Main)?.model.orEmpty())
+        }
         if (p.kind != ProviderConfig.Kind.ChatGpt && p.kind != ProviderConfig.Kind.Xai) {
             return listModels(p.kind, p.baseUrl, providerKey(p.id), p.sessionHeader)
         }

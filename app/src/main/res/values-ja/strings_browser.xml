@@ -55,8 +55,8 @@
     <string name="browser_home">スタートページ</string>
     <string name="share">共有</string>
     <string name="more">その他</string>
-    <string name="browser_login_for_mika">小茵 用にログイン</string>
-    <string name="browser_login_for_mika_sub">" · 小茵 がタスクで使う %1$s 版を開きます。ログインすると 小茵 も使えます"</string>
+    <string name="browser_login_for_mika">Super-Line 用にログイン</string>
+    <string name="browser_login_for_mika_sub">" · Super-Line がタスクで使う %1$s 版を開きます。ログインすると Super-Line も使えます"</string>
     <string name="browser_mobile">モバイル版</string>
     <string name="browser_copy_link">リンクをコピー</string>
     <string name="browser_open_outside">別のブラウザで開く</string>

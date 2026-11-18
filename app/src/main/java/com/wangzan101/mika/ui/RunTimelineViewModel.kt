@@ -133,7 +133,7 @@ class RunTimelineViewModel(
             usedMemory = resolveMemory(events.filterIsInstance<RunEvent.MemoryUsed>().lastOrNull()?.ids.orEmpty()),
             metrics = metrics,
         )
-        return TimelineUi.Ready(header, steps(events, toolLabels::label))
+        return TimelineUi.Ready(header, steps(events, toolLabels::label, com.superline.app.bootstrap.ManagedInstallation.enabled))
     }
 
     fun screen(screenshotId: Int): File? = store.screen(runId, screenshotId)
@@ -144,7 +144,9 @@ class RunTimelineViewModel(
         const val SAID_MAX = 80
 
         /** 按步号归组;没有步号的事件(核查、确认、接管、障碍)挂在它之前最近的一步上。 */
-        internal fun steps(events: List<RunEvent>, toolLabel: (String) -> String = { it }): List<TimelineStep> {
+        internal fun steps(
+            events: List<RunEvent>, toolLabel: (String) -> String = { it }, patientFacing: Boolean = false,
+        ): List<TimelineStep> {
             val rows = LinkedHashMap<Int, TimelineStep>()
             val modelTimes = mutableMapOf<Int, Long>()
             val retryTimes = mutableMapOf<Int, Long>()
@@ -160,11 +162,12 @@ class RunTimelineViewModel(
                     if (e.retryWaitMs > 0) retryTimes[e.step] = retryTimes.getOrDefault(e.step, 0) + e.retryWaitMs
                     if (e.acted) {
                         val row = at(e.step)
-                        val said = listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                        // Super-Line: Keep only the step action on the patient timeline.
+                        val said = if (patientFacing) "" else listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
                         rows[e.step] = row.copy(
                             said = said,
                             tool = e.tool?.let(toolLabel) ?: row.tool,
-                            detail = e.argsJson?.let(::detailOf) ?: row.detail,
+                            detail = if (patientFacing) null else e.argsJson?.let(::detailOf) ?: row.detail,
                         )
                     }
                 }

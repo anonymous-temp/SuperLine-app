@@ -8,7 +8,6 @@ import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -19,9 +18,9 @@ class ManagedSettingsTest {
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun installsIdempotentlyAfterEachInterruptedStoreAndKeepsKeysEncrypted() = runBlocking {
-        MockWebServer().use { server ->
+        localServer().use { server ->
             server.enqueue(MockResponse().setBody(server.bootstrap()))
-            val config = SuperlineClient(server.url("/").toString(), { FAKE_TOKEN }).bootstrap()
+            val config = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).bootstrap()
             val cipher = AesGcmKeyCipher { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
             fun providers() = ProviderStore(tmp.root, cipher)
             fun mcp() = McpServerStore(tmp.root, cipher)

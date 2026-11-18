@@ -43,8 +43,10 @@ class OnboardingState(context: Context) {
 
     fun modelSetupDone(): Boolean = prefs.getBoolean(MODEL_DONE, false)
 
-    fun markModelSetupDone() {
-        prefs.edit().putBoolean(MODEL_DONE, true).apply()
+    fun markModelSetupDone(durable: Boolean = false) {
+        val edit = prefs.edit().putBoolean(MODEL_DONE, true)
+        // Super-Line: Commit onboarding before recording a complete managed installation.
+        if (durable) check(edit.commit()) else edit.apply()
     }
 
     private companion object {

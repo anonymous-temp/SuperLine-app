@@ -56,8 +56,8 @@
     <string name="browser_home">صفحهٔ شروع</string>
     <string name="share">اشتراک‌گذاری</string>
     <string name="more">بیشتر</string>
-    <string name="browser_login_for_mika">ورود برای 小茵</string>
-    <string name="browser_login_for_mika_sub">" · نسخهٔ %1$s را که 小茵 برای کارها استفاده می‌کند باز می‌کند؛ پس از ورود، 小茵 نیز می‌تواند از آن استفاده کند"</string>
+    <string name="browser_login_for_mika">ورود برای Super-Line</string>
+    <string name="browser_login_for_mika_sub">" · نسخهٔ %1$s را که Super-Line برای کارها استفاده می‌کند باز می‌کند؛ پس از ورود، Super-Line نیز می‌تواند از آن استفاده کند"</string>
     <string name="browser_mobile">موبایل</string>
     <string name="browser_copy_link">کپی پیوند</string>
     <string name="browser_open_outside">باز کردن در مرورگری دیگر</string>
