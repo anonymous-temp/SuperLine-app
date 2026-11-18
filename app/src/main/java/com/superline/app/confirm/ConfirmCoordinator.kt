@@ -126,7 +126,12 @@ internal class ConfirmCoordinator(
                     val token = decideOnServer(operation, true)?.takeIf(confirmationToken::matches)
                         ?: return blocked("确认凭证无效，请重新查看确认卡。")
                     synchronized(lock) { inFlight.add(key) }
-                    return ConfirmGrant.Approved(token, requestId) { submitted ->
+                    return ConfirmGrant.Approved(token, requestId, checkSubmitted = {
+                        when (operation.kind) {
+                            ConfirmKind.Proposal -> load(operation) == ConfirmSummaryResult.Submitted
+                            ConfirmKind.Trial -> recoverTrial(operation) == TrialRecovery.Submitted
+                        }
+                    }) { submitted ->
                         synchronized(lock) {
                             if (submitted) {
                                 settle(run, key, blocked("这项操作已经提交，请查看办理结果。"))

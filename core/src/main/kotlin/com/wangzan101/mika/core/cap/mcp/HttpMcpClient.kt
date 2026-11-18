@@ -21,8 +21,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.Closeable
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -62,6 +64,8 @@ class HttpMcpEndpoint private constructor(
     // MCP 端点不应该靠重定向跳转;禁止重定向,避免把请求(含认证头)带去别的主机
     private val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
+    private val credentialClient = client.newBuilder().retryOnConnectionFailure(false).build()
+
     override fun tools(): List<McpToolDescriptor> = tools
     override fun resources(): List<McpResourceDescriptor> = resources
     override fun prompts(): List<McpPromptDescriptor> = prompts
@@ -91,7 +95,7 @@ class HttpMcpEndpoint private constructor(
             rpc("tools/call", buildJsonObject {
                 put("name", name)
                 put("arguments", arguments)
-            })
+            }, oneShot = true, carriesConfirmation = "confirm_token" in arguments)
         } catch (e: McpClientException) {
             // Super-Line: Managed reads can refresh a disconnected session once.
             return McpResult(e.message.orEmpty(), isError = true, transportFailure = true)
@@ -122,7 +126,12 @@ class HttpMcpEndpoint private constructor(
         }
     }
 
-    private suspend fun rpc(method: String, params: JsonObject): JsonObject {
+    private suspend fun rpc(
+        method: String,
+        params: JsonObject,
+        oneShot: Boolean = false,
+        carriesConfirmation: Boolean = false,
+    ): JsonObject {
         val id = ids.incrementAndGet()
         val body = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -130,7 +139,7 @@ class HttpMcpEndpoint private constructor(
             put("method", method)
             put("params", params)
         }
-        val response = post(body.toString())
+        val response = post(body.toString(), oneShot, carriesConfirmation)
         if (response.code !in 200..299) throw McpClientException("MCP server returned HTTP ${response.code} for $method")
         val message = parseMessages(response.body).firstOrNull { it.matchesId(id) }
             ?: throw McpClientException("MCP server returned no response for $method")
@@ -142,15 +151,22 @@ class HttpMcpEndpoint private constructor(
         return message["result"] as? JsonObject ?: throw McpClientException("MCP server returned no result for $method")
     }
 
-    private suspend fun post(body: String): RawResponse {
+    private suspend fun post(body: String, oneShot: Boolean, carriesConfirmation: Boolean): RawResponse {
         val builder = Request.Builder().url(url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", protocolVersion)
         sessionId?.let { builder.header("MCP-Session-Id", it) }
         headers.forEach { (k, v) -> if (!k.equals("Content-Type", true) && !k.equals("Accept", true)) builder.header(k, v) }
-        val request = builder.post(body.toRequestBody(JSON_MEDIA)).build()
-        return client.newCall(request).awaitBody(timeoutSec) { response ->
+        val payload = body.toRequestBody(JSON_MEDIA)
+        val request = builder.post(if (oneShot) object : RequestBody() {
+            override fun contentType() = payload.contentType()
+            override fun contentLength() = payload.contentLength()
+            override fun writeTo(sink: BufferedSink) = payload.writeTo(sink)
+            override fun isOneShot() = true
+        } else payload).build()
+        val transport = if (carriesConfirmation) credentialClient else client
+        return transport.newCall(request).awaitBody(timeoutSec) { response ->
             RawResponse(response.code, response.header("Mcp-Session-Id"), response.body?.string().orEmpty())
         }
     }

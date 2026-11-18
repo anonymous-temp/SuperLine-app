@@ -133,7 +133,7 @@ internal class ManagedReadTools(
         // On the lab, sched_constraints waits on the server's memory service and took 12-40 s.
         const val READ_MS = 30_000L
         const val WRITE_MS = 30_000L
-        // The coordinator waits 120 s for his decision plus its own API calls.
-        const val CONFIRM_MS = 170_000L
+        // The coordinator waits 120 s for his decision plus summary, grant, submission and recovery calls.
+        const val CONFIRM_MS = 195_000L
     }
 }

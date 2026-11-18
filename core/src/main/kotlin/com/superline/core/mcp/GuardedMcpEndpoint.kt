@@ -8,8 +8,10 @@ import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 
 data class ConfirmRun(val runId: String, val conversationId: String)
@@ -42,7 +44,10 @@ data class ConfirmOperation(val kind: ConfirmKind, val ref: String, val suggeste
 
 sealed interface ConfirmGrant {
     class Approved(
-        val token: String, val requestId: String? = null, val finished: (Boolean) -> Unit = {},
+        val token: String,
+        val requestId: String? = null,
+        val checkSubmitted: suspend () -> Boolean = { false },
+        val finished: (Boolean) -> Unit = {},
     ) : ConfirmGrant
     data object Declined : ConfirmGrant
     class Blocked(val feedback: String) : ConfirmGrant
@@ -92,11 +97,13 @@ class GuardedMcpEndpoint(
             coroutineContext.ensureActive()
             if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
             // Only the transport gets this object. The caller's arguments are untouched.
-            val result = raw.call(name, buildJsonObject {
-                put(kind.refField, ref)
-                put("request_id", grant.requestId ?: operation.suggestedRequestId)
-                put("confirm_token", grant.token)
-            })
+            val result = withTimeoutOrNull(20_000) {
+                raw.call(name, buildJsonObject {
+                    put(kind.refField, ref)
+                    put("request_id", grant.requestId ?: operation.suggestedRequestId)
+                    put("confirm_token", grant.token)
+                })
+            } ?: McpResult("", isError = true, transportFailure = true)
             val envelope = result.structuredContent ?: parseObject(result.text)
             if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
                 return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
@@ -104,7 +111,17 @@ class GuardedMcpEndpoint(
                         failure("确认凭证已失效，请重新查看确认卡。")
                     "not_found", "invalid_argument", "unavailable", "rate_limited" ->
                         failure("服务端未受理这项操作，请查看当前状态。")
-                    else -> failure("正在核对提交结果，请先查看当前状态。")
+                    else -> {
+                        submitted = try {
+                            withTimeoutOrNull(10_000) { grant.checkSubmitted() } == true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (submitted) failure("这项操作已经提交，请查看办理结果。")
+                        else failure("正在核对提交结果，请先查看当前状态。")
+                    }
                 }
             }
             submitted = true

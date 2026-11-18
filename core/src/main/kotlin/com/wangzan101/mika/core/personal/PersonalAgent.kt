@@ -263,7 +263,8 @@ class PersonalAgent(
         var actionAttempted = false
         var completed = false
         try {
-            withTimeout(150_000) {
+            // The managed path includes time for a native confirmation and a status lookup.
+            withTimeout(if (toolRegistry == null) 150_000L else 230_000L) {
                 val client = model() ?: throw PersonalSystemException("no_model", "请先在设置里选择主模型，再回来接着聊。")
                 compact(client)
                 val snapshot = state.value
