@@ -111,12 +111,14 @@ class InboxConsumerTest {
         assertEquals(InboxStage.IN_FLIGHT, store.state.value.inbox.followups.single().stage)
         val secondScope = CoroutineScope(coroutineContext + SupervisorJob())
         val second = createAgent(store, secondScope) { prompt, messages, tools ->
-            assertTrue(prompt.contains(hint))
-            assertTrue(prompt.contains("77"))
+            assertFalse(prompt.contains(hint))
+            assertFalse(prompt.contains("77"))
             assertTrue(tools.isEmpty())
-            // The shown message, then the labelled internal trigger that providers need after it.
-            assertEquals(listOf(Role.Assistant, Role.User), messages.map { it.role })
-            assertEquals(INBOX_TRIGGER, (messages.last().parts.single() as Part.Text).text)
+            // The shown message and hint are part of the labelled internal data message.
+            assertEquals(listOf(Role.User), messages.map { it.role })
+            val data = (messages.single().parts.single() as Part.Text).text
+            assertTrue(data.startsWith(INBOX_TRIGGER))
+            assertTrue(data.contains(hint) && data.contains("77"))
             listOf(Part.Text("复查说明。"))
         }
         try {
@@ -140,8 +142,8 @@ class InboxConsumerTest {
         val store = Disk().open()
         val calls = mutableListOf<String>()
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
-        val agent = createAgent(store, scope, PersonWithGreeting) { prompt, messages, tools ->
-            if (prompt.contains(hint)) {
+        val agent = createAgent(store, scope, PersonWithGreeting) { _, messages, tools ->
+            if (((messages.last().parts.singleOrNull() as? Part.Text)?.text).orEmpty().startsWith(INBOX_TRIGGER)) {
                 assertTrue(tools.isEmpty())
                 calls += "inbox"
                 listOf(Part.Text("结果说明。"))
@@ -221,7 +223,7 @@ class InboxConsumerTest {
         // A provider rejects tools after a trailing assistant message; the closing turn is labelled internal.
         val last = seen.single()
         assertEquals(Role.User, last.role)
-        assertEquals(INBOX_TRIGGER, (last.parts.single() as Part.Text).text)
+        assertTrue((last.parts.single() as Part.Text).text.startsWith(INBOX_TRIGGER))
         assertTrue(store.state.value.messages.none { it.role == "user" })
     }
 

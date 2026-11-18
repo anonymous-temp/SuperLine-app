@@ -29,9 +29,13 @@ class R2ProbeConversationTest {
         override fun memory() = ""
     }
 
-    private fun model(next: (String, List<ToolSpec>) -> List<Part>) = object : ChatModel {
+    private fun model(
+        observe: (List<Message>) -> Unit = {},
+        next: (String, List<ToolSpec>) -> List<Part>,
+    ) = object : ChatModel {
         override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 16384, reasoning = false)
         override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+            observe(messages)
             val parts = next(system, tools)
             val stop = if (parts.any { it is Part.ToolCall }) StopReason.ToolUse else StopReason.EndTurn
             return ModelReply(parts, stop, null)
@@ -69,20 +73,29 @@ class R2ProbeConversationTest {
         val background = "复查报告已归档。"
         var prompt: String? = null
         var names: List<String>? = null
+        var messages = emptyList<Message>()
+        val shown = "有一条新消息。"
         val registry = PersonalToolRegistry {
             PersonalToolRegistry.snapshot("superline", listOf(reminder), emptySet(), null, true) { _, _, _ ->
                 error("Unexpected write")
             }
         }
-        val agent = PersonalAgent(Store(), backgroundScope, { model { system, tools ->
+        val agent = PersonalAgent(Store(), backgroundScope, { model(observe = { messages = it.toList() }) { system, tools ->
             prompt = system
             names = tools.map { it.name }
             listOf(Part.Text("收到了。"))
         } }, actions, toolRegistry = registry)
-        agent.receiveInbox("P000043", InboxMessage(7, 1, "lab_result", "有一条新消息。", background, null))
+        agent.receiveInbox("P000043", InboxMessage(7, 1, "lab_result", shown, background, null))
         runCurrent()
         assertEquals(emptyList<String>(), names)
-        assertFalse("Inbox event text in system role", background in checkNotNull(prompt))
+        assertFalse("Inbox event text in system role", background in checkNotNull(prompt) || shown in checkNotNull(prompt))
+        assertFalse("Inbox prompt contains main-chat write instructions", "checkin" in checkNotNull(prompt))
+        val data = messages.last()
+        assertEquals(Role.User, data.role)
+        assertEquals(Author.Mika, data.author)
+        val text = (data.parts.single() as Part.Text).text
+        assertTrue("服务端背景" in text && background in text)
+        assertTrue("已显示的小茵消息" in text && shown in text)
     }
 
     @Test fun patientOnlyOutboxContainsOnlyPatientWords() {

@@ -228,8 +228,7 @@ class PersonalAgent(
             val text = withTimeoutOrNull(90_000) {
                 val client = model() ?: return@withTimeoutOrNull null
                 generateInboxReply(client, pending, followup, toolRegistry) {
-                    (promptContext?.identity ?: "你是小茵，个人助手。") + "\n" +
-                        (promptContext?.promptTime() ?: PersonalPromptContext.DATE_UNAVAILABLE) + MANAGED_READ_PROMPT
+                    promptContext?.promptTime() ?: PersonalPromptContext.DATE_UNAVAILABLE
                 }
             }?.let(::stripReplyMetadata)?.takeIf(String::isNotBlank)
             if (text == null) retryInbox(followup)
