@@ -19,9 +19,14 @@ fun safeConfirmationJson(value: JsonElement): JsonElement = when (value) {
     is JsonPrimitive -> if (value.isString) JsonPrimitive(safeConfirmationText(value.content)) else value
 }
 
-fun withoutConfirmationSchema(schema: JsonObject): JsonObject = JsonObject(
-    (safeConfirmationJson(schema) as JsonObject).mapValues { (key, value) ->
-        if (key == "required" && value is JsonArray) JsonArray(value.filterNot { it == JsonPrimitive(TOKEN_KEY) })
-        else value
-    },
-)
+fun withoutConfirmationSchema(schema: JsonObject, ownsRequestId: Boolean = false): JsonObject {
+    val hidden = if (ownsRequestId) setOf(TOKEN_KEY, "request_id") else setOf(TOKEN_KEY)
+    return JsonObject((safeConfirmationJson(schema) as JsonObject).mapValues { (key, value) ->
+        when {
+            key == "required" && value is JsonArray ->
+                JsonArray(value.filterNot { (it as? JsonPrimitive)?.contentOrNull in hidden })
+            key == "properties" && value is JsonObject -> JsonObject(value.filterKeys { it !in hidden })
+            else -> value
+        }
+    })
+}

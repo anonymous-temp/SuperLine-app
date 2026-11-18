@@ -1,7 +1,13 @@
 package com.superline.core.mcp
 
-import com.wangzan101.mika.core.action.Origin
-import com.wangzan101.mika.core.cap.mcp.HttpMcpEndpoint
+import com.wangzan101.mika.core.action.*
+import com.wangzan101.mika.core.assembly.toolDispatcher
+import com.wangzan101.mika.core.cap.mcp.*
+import com.wangzan101.mika.core.guard.OperationGuards
+import com.wangzan101.mika.core.model.Part
+import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.record.RunSink
+import com.wangzan101.mika.core.tool.FakeScreen
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
@@ -91,4 +97,49 @@ class ConfirmDispatchTest {
         assertEquals("forged", args["confirm_token"]?.jsonPrimitive?.content)
         assertFalse(endpoint.call("status_read", buildJsonObject {}).isError)
     }
+
+    @Test fun generatedCredentialNeverReachesTaskEventsOrLongResultStore() = runBlocking {
+        val token = "cfm_" + "R".repeat(32)
+        val received = mutableListOf<JsonObject>()
+        val raw = object : McpEndpoint {
+            override val serverId = "test"
+            override fun tools() = listOf(mcpToolDescriptor(parseObject("""
+                {"name":"booking_submit","annotations":{"x-superline-confirm":true,"destructiveHint":true},
+                 "inputSchema":{"type":"object","properties":{"proposal_id":{"type":"string"},
+                   "request_id":{"type":"string"},"confirm_token":{"type":"string"}},
+                   "required":["proposal_id","confirm_token","request_id"]}}
+            """)!!))
+            override suspend fun call(name: String, arguments: JsonObject): McpResult {
+                received.add(arguments)
+                return McpResult("""{"ok":true,"data":{"confirm_token":"$token","receipt":"$token ${"x".repeat(500)}"}}""")
+            }
+        }
+        val resultStore = mutableListOf<String>()
+        val guarded = GuardedMcpEndpoint(raw) { _, _ -> ConfirmGrant.Approved(token, "confirm-fixed-123") }
+        val dispatcher = toolDispatcher(FakeScreen(), mcpServers = listOf(
+            McpConnection(guarded, resultStore = McpResultStore { _, _, result ->
+                resultStore.add(result)
+                "receipt.json"
+            }, previewChars = 128),
+        ))
+        val events = mutableListOf<RunEvent>()
+        val executor = ActionExecutor(dispatcher, OperationGuards(), null, {}, ActionRecorder(object : RunSink {
+            override fun event(e: RunEvent) { events.add(e) }
+        }))
+        val tool = "mcp_test__booking_submit"
+        val schema = dispatcher.definitions().single { it.name == tool }.parametersJsonSchema
+        assertFalse("confirm_token" in schema || "request_id" in schema)
+        val outcome = withConfirmRun(ConfirmRun("run", "conversation")) {
+            executor.run(Part.ToolCall("call", tool, """{"proposal_id":"prop_123456789abc"}"""), Origin.Model(1))
+        }
+        assertTrue(outcome is ActionOutcome.Ran)
+        assertEquals(JsonPrimitive(true), (outcome as ActionOutcome.Ran).exec.content["ok"])
+        assertEquals(token, received.single().wireString("confirm_token"))
+        assertEquals("confirm-fixed-123", received.single().wireString("request_id"))
+        assertFalse(token in resultStore.single() || "confirm_token" in resultStore.single())
+        val recorded = events.filterIsInstance<RunEvent.ToolResult>().single().resultJson
+        assertTrue(recorded.contains("receipt.json"))
+        assertFalse(token in recorded || "confirm_token" in recorded)
+    }
+
 }

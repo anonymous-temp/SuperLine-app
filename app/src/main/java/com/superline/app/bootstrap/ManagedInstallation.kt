@@ -42,7 +42,7 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
-    internal val confirmation by lazy {
+    internal val confirmation: com.superline.app.confirm.ConfirmCoordinator? by lazy {
         client?.let {
             val api = com.superline.app.confirm.ConfirmApi(it)
             val journal = object : com.superline.app.confirm.ConfirmJournal {

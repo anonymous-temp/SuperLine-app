@@ -57,7 +57,7 @@ class GuardedMcpEndpoint(
 
     override fun tools() = raw.tools().filter { allowTool(it.name) }.map { tool ->
         if (tool.name in protected || tool.annotations.superlineConfirm != null) tool.copy(
-            inputSchema = withoutConfirmationSchema(tool.inputSchema),
+            inputSchema = withoutConfirmationSchema(tool.inputSchema, ownsRequestId = tool.name in protected),
         ) else tool
     }
 

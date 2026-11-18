@@ -127,7 +127,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val childRuns by lazy { FileChildRunStore(java.io.File(filesDir, "children-v3.json")) }
 
     /** 外部 MCP server 的设置(与「连接电脑」的 inbound 设置分开)。 */
-    val mcpServers by lazy {
+    val mcpServers: com.wangzan101.mika.settings.McpServerStore by lazy {
         com.wangzan101.mika.settings.McpServerStore(
             java.io.File(filesDir, "settings"),
             com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-servers"),

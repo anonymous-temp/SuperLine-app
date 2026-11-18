@@ -64,7 +64,8 @@ internal class ConfirmCoordinator(
     suspend fun await(run: ConfirmRun, operation: ConfirmOperation): ConfirmGrant {
         if (!hasForeground()) return blocked("请打开 Super-Line 确认后再办。")
         return try {
-            withTimeoutOrNull(waitMs) { queue.withLock { request(run, operation) } }
+            // API calls have their own deadline. Keep a separate window for the patient's decision.
+            withTimeoutOrNull(waitMs + 40_000) { queue.withLock { request(run, operation) } }
                 ?: blocked("确认已超时，请重新查看确认卡。")
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -107,7 +108,8 @@ internal class ConfirmCoordinator(
             _pending.value = PendingConfirm(request.challenge, run, summary, previous != null)
         }
         try {
-            when (response.await()) {
+            when (withTimeoutOrNull(waitMs) { response.await() }) {
+                null -> return blocked("确认已超时，请重新查看确认卡。")
                 ConfirmChoice.Dismiss -> return blocked("他还没同意。请停止这项操作。")
                 ConfirmChoice.Decline -> {
                     settle(run, key, ConfirmGrant.Declined)
