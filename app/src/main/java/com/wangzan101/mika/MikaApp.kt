@@ -138,7 +138,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
             managedConfirm = { run, operation ->
                 managedInstallation.confirmation?.await(run, operation)
-                    ?: com.superline.core.mcp.ConfirmGrant.Blocked("请打开 Super-Line 确认后再办。")
+                    ?: com.superline.core.mcp.ConfirmGrant.Blocked(com.superline.core.mcp.ConfirmFeedback.NoCard)
             },
             stdio = com.wangzan101.mika.core.cap.mcp.McpStdioLauncher { workspace, argv ->
                 val process = AndroidSandbox(this, SandboxState.get(this)).openProcess(workspace, argv, null)

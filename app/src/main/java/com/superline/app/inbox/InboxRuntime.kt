@@ -26,6 +26,7 @@ internal class InboxRuntime(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val visible = MutableStateFlow<Set<Activity>>(emptySet())
     private val startedService = MutableStateFlow(false)
+    private val defaultNetwork = MutableStateFlow<Network?>(null)
     private val worker = AtomicReference<InboxConsumer?>()
     private val notifier = InboxNotifier(app)
 
@@ -42,15 +43,20 @@ internal class InboxRuntime(
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { worker.get()?.expedite() }
+                    override fun onAvailable(network: Network) { defaultNetwork.value = network }
                 },
             )
         }
         scope.launch {
-            combine(visible, startedService) { activities, active -> activities.isNotEmpty() || active }
-                .distinctUntilChanged().collectLatest { active ->
+            val deliveryActive = combine(visible, startedService) { activities, active ->
+                activities.isNotEmpty() || active
+            }.distinctUntilChanged()
+            combine(deliveryActive, defaultNetwork) { active, network -> active to network }
+                .collectLatest { (active, _) ->
                     if (!active) return@collectLatest
                     val patient = patientId() ?: return@collectLatest
+                    // Cancel the old socket and resume from the durable cursor on the new network.
+                    client.resetInboxConnections()
                     val runtime = personal()
                     notifier.prepareChannels()
                     val consumer = createConsumer(runtime, patient)

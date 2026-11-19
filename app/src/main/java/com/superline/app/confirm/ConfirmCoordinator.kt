@@ -70,11 +70,11 @@ internal class ConfirmCoordinator(
         return try {
             // API calls have their own deadline. Keep a separate window for the patient's decision.
             withTimeoutOrNull(waitMs + 40_000) { queue.withLock { request(run, operation) } }
-                ?: blocked("确认已超时，请重新查看确认卡。")
+                ?: blocked(ConfirmFeedback.TimedOut)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            blocked("现在无法完成确认，请查看这项操作的当前状态。")
+            blocked(ConfirmFeedback.Unverified)
         }
     }
 
@@ -89,24 +89,24 @@ internal class ConfirmCoordinator(
                 }
             }
             settled[run to key]?.let { return it }
-            if (key in inFlight) return blocked("正在核对提交结果，请先查看当前状态。")
+            if (key in inFlight) return blocked(ConfirmFeedback.Unverified)
         }
-        if (!hasForeground()) return blocked("请打开 Super-Line 确认后再办。")
+        if (!hasForeground()) return blocked(ConfirmFeedback.NoCard)
         val summary = when (val result = loadSummary(operation)) {
             is ConfirmSummaryResult.BookingSubmitted -> {
                 journal.complete(key)
                 return ConfirmGrant.Submitted(result.result)
             }
-            ConfirmSummaryResult.BookingCancelled -> return ConfirmGrant.Declined
+            ConfirmSummaryResult.BookingCancelled -> return ConfirmGrant.Closed
             is ConfirmSummary -> result
         }
         val previous = journal.requestId(key)
         if (previous != null && operation.kind == ConfirmKind.Trial) {
             when (recoverTrial(operation)) {
-                TrialRecovery.Unknown -> return blocked("正在核对提交结果，请先查看当前状态。")
+                TrialRecovery.Unknown -> return blocked(ConfirmFeedback.Unverified)
                 TrialRecovery.Submitted -> {
                     journal.complete(key)
-                    return blocked("这项试验已在核对或已完成，请查看核对结果。")
+                    return blocked(ConfirmFeedback.TrialStarted)
                 }
                 TrialRecovery.None -> Unit
             }
@@ -115,15 +115,15 @@ internal class ConfirmCoordinator(
         val response = CompletableDeferred<ConfirmChoice>()
         val request = Active(UUID.randomUUID().toString(), parent, response)
         synchronized(lock) {
-            if (foreground == null) return blocked("请打开 Super-Line 确认后再办。")
+            if (foreground == null) return blocked(ConfirmFeedback.NoCard)
             ConfirmInputGuard.showing = true
             active = request
             _pending.value = PendingConfirm(request.challenge, run, summary, previous != null)
         }
         try {
             when (withTimeoutOrNull(waitMs) { response.await() }) {
-                null -> return blocked("确认已超时，请重新查看确认卡。")
-                ConfirmChoice.Dismiss -> return blocked("他还没同意。请停止这项操作。").also { settle(run, key, it) }
+                null -> return blocked(ConfirmFeedback.TimedOut).also { settle(run, key, it) }
+                ConfirmChoice.Dismiss -> return blocked(ConfirmFeedback.Dismissed).also { settle(run, key, it) }
                 ConfirmChoice.Decline -> {
                     settle(run, key, ConfirmGrant.Declined)
                     if (operation.kind == ConfirmKind.Proposal) {
@@ -136,12 +136,12 @@ internal class ConfirmCoordinator(
                     return ConfirmGrant.Declined
                 }
                 ConfirmChoice.Approve -> {
-                    if (loadSummary(operation) != summary) return blocked("确认内容已变化，请重新查看。")
+                    if (loadSummary(operation) != summary) return blocked(ConfirmFeedback.Changed)
                     currentCoroutineContext().ensureActive()
                     val requestId = previous ?: operation.suggestedRequestId
                     journal.save(key, requestId)
                     val token = decideOnServer(operation, true)?.takeIf(confirmationToken::matches)
-                        ?: return blocked("确认凭证无效，请重新查看确认卡。")
+                        ?: return blocked(ConfirmFeedback.Invalid)
                     synchronized(lock) { inFlight.add(key) }
                     return ConfirmGrant.Approved(token, requestId,
                         checkSubmitted = { recoverTrial(operation) == TrialRecovery.Submitted },
@@ -161,7 +161,7 @@ internal class ConfirmCoordinator(
                             if (receipt != null) {
                                 if (operation.kind == ConfirmKind.Proposal) {
                                     rememberBooking(operation.ref, ConfirmGrant.Submitted(receipt))
-                                } else settle(run, key, blocked("这项操作已经提交，请查看办理结果。"))
+                                } else settle(run, key, blocked(ConfirmFeedback.TrialStarted))
                                 runCatching { journal.complete(key) }
                             }
                             inFlight.remove(key)

@@ -11,6 +11,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProxyRoutingTest {
+    @Test fun anInterruptedBufferedStreamIsRegeneratedBeforeAnyToolCanRun() = runBlocking {
+        localServer().use { server ->
+            val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"partial","function":{"name":"today","arguments":"{}"}}]}}]}""" + "\n\n",
+            ))
+            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"连接恢复了"},"finish_reason":"stop"}]}"""))
+            val reply = client.model("deepseek-flash").complete("system", emptyList(), listOf(ToolSpec("today", "Read date", "{}")))
+            assertEquals(listOf(Part.Text("连接恢复了")), reply.parts)
+            assertEquals(2, server.requestCount)
+            val first = server.takeRequest()
+            val retry = server.takeRequest()
+            assertEquals(first.path, retry.path)
+            assertEquals(first.body.readUtf8(), retry.body.readUtf8())
+        }
+    }
+
     @Test fun realAdapterSendsJsonSseAndToolsToThePinnedProxy() = runBlocking {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })

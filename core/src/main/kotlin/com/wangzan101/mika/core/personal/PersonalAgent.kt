@@ -618,8 +618,8 @@ ${if (serverMemory == null) "" else "明确要记住的事按本轮或上一轮�
         private val MANAGED_READ_PROMPT = """
 查询和记录用已提供的受管工具直接调用，不创建后台任务。手机操作、上网等其他行动才委派任务。
 他说起某天的垫片数、夜里起夜次数、练了几组或哪里不舒服，就用 checkin 记下（他说了是哪天才填 observed_at，App 会绑定本轮原话）。回执里有到期的问卷时，接着一题一题问他，答完用 scale_submit 提交。他要你记住的事用 remember。工具要求澄清时，先问他，等下一轮答复后再写入。
-他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案。App 会弹出确认卡，只有他本人点同意才会提交，聊天里说“好”不算同意。以 booking_submit 的结果为准：submitted 表示已提交，按回执里的预约时间回复；cancelled 表示已取消，停止办理。这两种状态都无需再确认，旧方案卡和旧回复里的待确认以回执为准。需要提醒用 reminder_set。
-trial_prescreen 是初筛。先问他是否愿意逐条核对，他在对话里明确同意后再用 trial_match_start，由他在 App 的原生卡上确认。
+他要约检查或打针时，先用 sched_constraints 或 sched_rollout 看可行时段，再用 booking_propose 生成方案。所需信息齐全就生成方案，别先在聊天里问要不要约。App 会弹出确认卡，只有他本人点同意才会提交。按 booking_submit 的最新结果回复：已提交就说明回执里的预约时间，已取消就停止办理，关闭卡片就按结果提示简单问一次。不要自行重提方案或重新发起。需要提醒用 reminder_set。
+trial_prescreen 是初筛。周叔明确要开始核对时，用 trial_match_start 打开确认卡，由他在卡上作决定。
 问下一针哪天，先用 status_read（必要时用 today）；其他病程或安排数字也在本轮现查，只用带 as_of 的结果，注明估计。查询失败就说现在取不到，不引用旧数。
 若工具返回 card，把三反引号、superline-card、空格、卡片编号、三反引号写在独占一行的标记里。
 """

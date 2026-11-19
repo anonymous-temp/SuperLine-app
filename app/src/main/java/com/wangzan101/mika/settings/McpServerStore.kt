@@ -100,7 +100,8 @@ class McpServerStore(
     // Super-Line: Only this factory can access the unwrapped managed transport.
     private val managedMemoryEnabled: () -> Boolean = { true },
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
-        { _, _ -> ConfirmGrant.Blocked("请打开 Super-Line 确认后再办。") },
+        // Super-Line: Tell the model when the native confirmation surface is unavailable.
+        { _, _ -> ConfirmGrant.Blocked(com.superline.core.mcp.ConfirmFeedback.NoCard) },
 ) {
     private val file = File(dir, "mcp-servers.json")
     private val secretsFile = File(dir, "mcp-server-secrets.bin")

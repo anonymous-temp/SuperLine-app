@@ -88,7 +88,8 @@ android {
 
     buildTypes {
         // 真机验收时并排安装,保留发行版和用户数据;默认构建标识不变。
-        if (providers.gradleProperty("devInstall").isPresent) getByName("debug") {
+        // Super-Line: A provisioned debug APK always installs beside the release app.
+        if (providers.gradleProperty("devInstall").isPresent || superlineBaseUrl.isNotEmpty()) getByName("debug") {
             applicationIdSuffix = ".dev"
             resValue("string", "app_name", "Super-Line")
         }

@@ -63,7 +63,7 @@ class ManagedInstallation(private val app: MikaApp) {
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
 
-    internal val mcpUrl: String? get() = client?.managedMcpUrl
+    internal val mcpUrl: String? get() = config?.mcp?.url ?: client?.managedMcpUrl
 
     internal fun memoryOwner(config: BootstrapConfig? = this.config): String? =
         config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
@@ -124,9 +124,6 @@ class ManagedInstallation(private val app: MikaApp) {
         )
     }
 
-    fun permissionPromptPending(): Boolean = !prefs.getBoolean("phone_prompt_seen", false)
-    fun dismissPermissionPrompt() { prefs.edit().putBoolean("phone_prompt_seen", true).apply() }
-
     companion object {
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
         private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
@@ -142,10 +139,10 @@ internal class ManagedModelFactory(
 ) {
     fun connect(): TargetedModel? {
         val proxy = client ?: return null
-        val main = config()?.model?.main ?: return null
+        val model = config()?.model ?: return null
         if (token.isBlank() || installedKey() != token) return null
-        val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, main)
-        return TargetedModel(target, proxy.model(main, token))
+        val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, model.main)
+        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl))
     }
 }
 

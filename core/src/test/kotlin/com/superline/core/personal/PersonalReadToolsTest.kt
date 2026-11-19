@@ -184,11 +184,12 @@ class PersonalReadToolsTest {
         turn.call(Part.ToolCall("f", "ledger_correct", """{"fact_id":"f1","value":1,"reason":"他说记错了"}"""), patient.copy(messageId = "message-2"))
         assertNotEquals(firstCorrection, sent.last().second["request_id"])
 
-        // A declined or blocked submission comes back from the gate as plain text.
-        reply = "他没同意。请停止这项操作。"
-        val declined = turn.call(Part.ToolCall("s", "booking_submit", """{"proposal_id":"prop_0123456789ab"}"""))
-        assertTrue(declined.isError)
-        assertTrue("他没同意" in declined.text)
+        // A dismissed card comes back from the gate as plain text.
+        reply = "周叔把确认卡关掉了，没有做选择，什么都没有提交。简单问他一句是否还需要，不要自行再次发起。"
+        val dismissed = turn.call(Part.ToolCall("s", "booking_submit", """{"proposal_id":"prop_0123456789ab"}"""))
+        assertTrue(dismissed.isError)
+        val feedback = Json.parseToJsonElement(dismissed.text).jsonObject.getValue("error").jsonObject
+        assertEquals(JsonPrimitive(reply), feedback["message"])
         assertFalse("request_id" in sent.last().second)
         assertEquals("booking_submit", sent.last().first)
     }

@@ -710,6 +710,10 @@ class TaskRun(
             suspend fun connectPhone(): AndroidScreen {
                 // 版本要求只属于手机操作;旧系统仍可聊天、使用网页和沙箱,也不应被引导去配对不支持的助手。
                 if (Build.VERSION.SDK_INT < Prerequisites.MIN_SDK) throw PhoneUnavailable(TaskService.TOO_OLD)
+                // Super-Line: Prompt for accessibility only when a tool actually needs phone control.
+                if (com.superline.app.bootstrap.ManagedInstallation.enabled &&
+                    !phoneServices.recovery.accessibility.value.enabled
+                ) throw PhoneUnavailable(StatusCopy.accessibilityUnavailable(enabled = false))
                 val conn = connection ?: phoneServices.sharedShell.acquire().also { connection = it }
                 val shell = withTimeoutOrNull(SHELL_WAIT_MS) { conn.shell.filterNotNull().first() }
                     ?: run {

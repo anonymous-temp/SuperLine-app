@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import com.superline.app.Product
@@ -43,6 +44,7 @@ internal class InboxNotifier(private val context: Context) {
         ) return
         val notification = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(Icon.createWithResource(context, R.drawable.xiaoyin_avatar))
             .setContentTitle(Product.NAME)
             .setContentText("小茵有一条新消息")
             .setVisibility(Notification.VISIBILITY_PRIVATE)

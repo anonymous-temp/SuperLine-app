@@ -90,11 +90,22 @@ class ConfirmDispatchTest {
         assertEquals(2, approvals)
         assertFalse(booking.isError)
         assertFalse(trial.isError)
+        assertTrue(parseObject(trial.text)?.wireString("say").orEmpty().contains("已经确认过了，不要再让他确认"))
         assertTrue("receipt" in booking.text)
         assertFalse(token in booking.text || "confirm_token" in booking.text)
         assertEquals(setOf("proposal_id", "request_id", "confirm_token"), calls.first().getValue("arguments").jsonObject.keys)
         assertEquals(token, calls.first().getValue("arguments").jsonObject["confirm_token"]?.jsonPrimitive?.content)
         assertEquals("forged", args["confirm_token"]?.jsonPrimitive?.content)
+        val refusedTrial = GuardedMcpEndpoint(raw) { _, _ -> ConfirmGrant.Declined }
+        val declined = withManagedInvocation(run, Origin.Model(2)) {
+            refusedTrial.call("trial_match_start", buildJsonObject { put("trial_id", "SLT-0007") })
+        }
+        assertTrue(declined.isError)
+        assertEquals(
+            "周叔在确认卡上点了“不同意”，什么都没有提交。请用一句话回应他（例如“好，那先不核对了”），不要追问原因，不要重复方案，不要再次发起。",
+            declined.text,
+        )
+        assertEquals(2, calls.size)
         assertFalse(endpoint.call("status_read", buildJsonObject {}).isError)
     }
 

@@ -2,6 +2,7 @@ package com.superline.app.confirm
 
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
+import com.superline.core.mcp.ConfirmFeedback
 import com.superline.core.mcp.ConfirmKind
 import com.superline.core.mcp.ConfirmOperation
 import com.superline.core.mcp.bookingTimes
@@ -82,7 +83,7 @@ internal class ConfirmApi(private val client: SuperlineClient) {
                         put("booking_ids", ids)
                         bookingTimes(data["items"])?.let { put("items", it) }
                     }
-                    put("say", "这份预约已提交。")
+                    put("say", "这份预约已提交。${ConfirmFeedback.Confirmed}")
                 }
                 return ConfirmSummaryResult.BookingSubmitted(McpResult(safeConfirmationJson(receipt).toString()))
             }

@@ -42,6 +42,8 @@ class OpenAiCompatModel(
     private val headers: Map<String, String> = emptyMap(),
     /** 用户选的思考强度(`reasoning_effort`);null 不发。 */
     private val reasoningEffort: String? = null,
+    // Super-Line: An apparently clean EOF can still truncate a buffered tool call.
+    private val allowUnterminatedBufferedSse: Boolean = true,
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
@@ -314,7 +316,8 @@ class OpenAiCompatModel(
             }
         }
         dispatch()
-        if (out.lastOrNull() != STREAM_DONE) out += STREAM_DONE
+        // Super-Line: The managed proxy requires a real terminal event or finish reason.
+        if (allowUnterminatedBufferedSse && out.lastOrNull() != STREAM_DONE) out += STREAM_DONE
         return out
     }
 

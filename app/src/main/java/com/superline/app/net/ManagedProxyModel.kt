@@ -6,15 +6,29 @@ import com.superline.core.mcp.safeConfirmationJson
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.withoutConfirmationSchema
 import com.wangzan101.mika.core.model.Message
+import com.wangzan101.mika.core.model.ModelError
+import com.wangzan101.mika.core.model.ModelReply
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StreamingChatModel
 import com.wangzan101.mika.core.model.ToolSpec
+import kotlinx.coroutines.delay
 
 /** Protect managed model input, visible streaming output and the parts handed to task persistence. */
 class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingChatModel by delegate {
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) =
-        delegate.complete(productText(system), messages.map(::safeMessage), tools.map(::productTool))
-            .let { it.copy(parts = it.parts.map(::safePart)) }
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+        val prompt = productText(system)
+        val history = messages.map(::safeMessage)
+        val specs = tools.map(::productTool)
+        val reply = try {
+            delegate.complete(prompt, history, specs)
+        } catch (e: ModelError) {
+            if (e !is ModelError.Network && e !is ModelError.StreamCut) throw e
+            // Only regenerate the interrupted model step. No tool call has been returned yet.
+            delay(1_000)
+            delegate.complete(prompt, history, specs)
+        }
+        return reply.copy(parts = reply.parts.map(::safePart))
+    }
 
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,

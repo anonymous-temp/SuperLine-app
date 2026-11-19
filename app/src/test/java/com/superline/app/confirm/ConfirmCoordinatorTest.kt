@@ -53,6 +53,20 @@ class ConfirmCoordinatorTest {
         assertNull(coordinator.pending.value)
     }
 
+    @Test fun dismissingTheCardSettlesTheRunWithoutReportingADecision() = runBlocking {
+        val decisions = mutableListOf<Boolean>()
+        val coordinator = coordinator(decisions)
+        coordinator.foreground(owner, true)
+        val awaiting = async { coordinator.await(run, op) }
+        val card = coordinator.pending.filterNotNull().first()
+        assertTrue(coordinator.decide(owner, card.challenge, ConfirmChoice.Dismiss))
+        val feedback = "周叔把确认卡关掉了，没有做选择，什么都没有提交。简单问他一句是否还需要，不要自行再次发起。"
+        assertEquals(feedback, (awaiting.await() as ConfirmGrant.Blocked).feedback)
+        assertEquals(feedback, (coordinator.await(run, op) as ConfirmGrant.Blocked).feedback)
+        assertNull(coordinator.pending.value)
+        assertTrue(decisions.isEmpty())
+    }
+
     @Test fun changedSummaryAndTimeoutInvalidateTheButton() = runBlocking {
         val decisions = mutableListOf<Boolean>()
         var latest = summary
@@ -101,7 +115,7 @@ class ConfirmCoordinatorTest {
             },
         )
         coordinator.foreground(owner, true)
-        assertTrue((coordinator.await(run, op) as ConfirmGrant.Blocked).feedback.contains("正在核对"))
+        assertTrue((coordinator.await(run, op) as ConfirmGrant.Blocked).feedback.contains("暂时无法核实提交结果"))
         assertTrue((coordinator.await(run, op) as ConfirmGrant.Blocked).feedback.contains("已在核对"))
         assertEquals(2, checks)
         assertNull(journal.requestId("trial:SLT-0007"))
@@ -242,16 +256,21 @@ class ConfirmCoordinatorTest {
                     if (index == 1) assertEquals(mapOf("proposal_id" to JsonPrimitive(ref)), args)
                 }
                 val receipt = messages.last().wireString("content")!!
-                val outcome = Json.parseToJsonElement(receipt).jsonObject.getValue("data").jsonObject
+                val envelope = Json.parseToJsonElement(receipt).jsonObject
+                val outcome = envelope.getValue("data").jsonObject
                 assertEquals(if (approved) "submitted" else "cancelled", outcome.wireString("status"))
                 assertEquals(ref, outcome.wireString("proposal_id"))
                 if (approved) {
+                    assertTrue(envelope.wireString("say")!!.contains("已经确认过了，不要再让他确认"))
                     assertEquals(listOf("booking-1", "booking-2"), outcome.getValue("booking_ids").jsonArray.map { it.jsonPrimitive.content })
                     assertEquals(listOf("2026-12-07 08:00", "2026-12-07 09:30"), outcome.getValue("items").jsonArray.map {
                         val item = it.jsonObject
                         "${item.wireString("date")} ${item.wireString("time")}"
                     })
-                }
+                } else assertEquals(
+                    "周叔在确认卡上点了“不同意”，什么都没有提交。请用一句话回应他（例如“好，那先不约了，想换时间跟我说”），不要追问原因，不要重复方案，不要再次发起。",
+                    envelope.getValue("error").jsonObject.wireString("message"),
+                )
                 val followupBody = modelRequests.last().body.readUtf8()
                 val followupMessages = Json.parseToJsonElement(followupBody).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
                 assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "user"), followupMessages.map { it.wireString("role") })

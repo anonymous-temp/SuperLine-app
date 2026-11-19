@@ -1,5 +1,6 @@
 package com.superline.app.personal
 
+import com.superline.core.mcp.ConfirmFeedback
 import com.superline.core.personal.PersonalToolRegistry
 import com.superline.core.personal.ReadToolTurn
 import com.superline.core.personal.unavailableRead
@@ -65,7 +66,7 @@ internal class ManagedReadTools(
                             com.superline.core.mcp.withManagedInvocation(run, com.wangzan101.mika.core.action.Origin.Model(0)) {
                                 active.call(name, args)
                             }
-                        } ?: McpResult("确认已超时，请重新查看确认卡。", isError = true)
+                        } ?: McpResult(ConfirmFeedback.Unverified, isError = true)
                         val result = read(active, name, args)
                         if (!result.transportFailure) return@dispatch result
                         close()
@@ -92,7 +93,8 @@ internal class ManagedReadTools(
         }
         close()
         if (monotonicMs() < retryAt || current() != config) return null
-        val endpoint = withTimeoutOrNull(2500) { servers.openManagedRead(config, token) }
+        // Opening a session includes several HTTPS requests and their handshakes.
+        val endpoint = withTimeoutOrNull(6_000) { servers.openManagedRead(config, token) }
         if (endpoint == null || current() != config) {
             (endpoint as? Closeable)?.close()
             retryAt = monotonicMs() + 3000

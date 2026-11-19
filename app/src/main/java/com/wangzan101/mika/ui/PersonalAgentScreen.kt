@@ -115,7 +115,6 @@ fun PersonalAgentScreen(
     onOpenTask: (String) -> Unit,
     memoryRuntime: MemoryRuntime,
     onModels: () -> Unit,
-    onAccessibility: (() -> Unit)? = null,
     onPickSpeech: () -> Unit,
     // Super-Line: Managed installations open the server memory page from the profile.
     onPatientMemory: (() -> Unit)? = null,
@@ -193,15 +192,10 @@ fun PersonalAgentScreen(
     val dates = remember(messages, managed, zone) { messages.map { it.conversationDay(managed, zone) } }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
-    // Super-Line: Keep the permission prompt optional and read Android's actual accessibility state.
+    // Super-Line: Patient cards use the managed installation, independently of phone control.
     val installation = remember(context) {
         if (com.superline.app.bootstrap.ManagedInstallation.enabled)
             (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation else null
-    }
-    var showAccessibilityPrompt by rememberSaveable { mutableStateOf(installation?.permissionPromptPending() == true) }
-    fun dismissAccessibility() {
-        showAccessibilityPrompt = false
-        installation?.dismissPermissionPrompt()
     }
     // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.
     val drafting = draft.isNotBlank()
@@ -249,12 +243,6 @@ fun PersonalAgentScreen(
             },
             assistantStatus = assistantStatus,
         )
-        if (showAccessibilityPrompt && onAccessibility != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                TextButton(onClick = { dismissAccessibility(); onAccessibility() }) { Text("允许小茵操作手机") }
-                TextButton(onClick = ::dismissAccessibility) { Text("稍后") }
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
@@ -290,8 +278,11 @@ fun PersonalAgentScreen(
                         if (user) {
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
                         } else {
-                            // Super-Line: Only managed assistant bubbles resolve card references.
-                            PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId)
+                            // Super-Line: Identify assistant messages with the same portrait as the header.
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                                XiaoyinAvatar(28.dp)
+                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId)
+                            }
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
                         if (task != null) TextButton(onClick = { selectedTask = task.id }) { Text(stringResource(R.string.personal_view_task), fontSize = 12.sp) }

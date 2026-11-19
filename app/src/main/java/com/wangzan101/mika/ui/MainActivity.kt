@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Super-Line: A denied inbox permission leaves in-app delivery enabled.
-    private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { monitor.refresh() }
 
     // 安卓 12 及以前套上 App 里选的语言;13 起系统自己套
     override fun attachBaseContext(newBase: Context) {
@@ -656,10 +656,6 @@ private fun MikaRoot(
                                 { PatientPageActivity.open(context, PatientPage.Memory) }
                             } else null,
                             onModels = { nav.push(Route.Models) },
-                            onAccessibility = if (ManagedInstallation.enabled && status.accessibility !=
-                                com.wangzan101.mika.settings.AccessibilityState.On) {
-                                { onFix(Fix.OpenAccessibility) }
-                            } else null,
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                             sharedText = sharedPersonalText,
                             onSharedTextConsumed = { sharedPersonalText = null },

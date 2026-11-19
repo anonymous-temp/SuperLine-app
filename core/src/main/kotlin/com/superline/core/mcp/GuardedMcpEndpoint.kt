@@ -53,6 +53,7 @@ sealed interface ConfirmGrant {
     ) : ConfirmGrant
     class Submitted(val result: McpResult) : ConfirmGrant
     data object Declined : ConfirmGrant
+    data object Closed : ConfirmGrant
     class Blocked(val feedback: String) : ConfirmGrant
 }
 
@@ -86,7 +87,7 @@ class GuardedMcpEndpoint(
             return failure("暂时无法确认这项操作，请重新同步后再试。")
         }
         val run = coroutineContext[ConfirmInvocation]?.run
-            ?: return failure("请打开 Super-Line 确认后再办。")
+            ?: return failure(ConfirmFeedback.NoCard)
         val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
             ?: return failure("确认项目编号有误。")
         val requestId = if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
@@ -94,14 +95,17 @@ class GuardedMcpEndpoint(
         val grant = when (val decision = approve(run, operation)) {
             is ConfirmGrant.Approved -> decision
             is ConfirmGrant.Submitted -> return decision.result
-            ConfirmGrant.Declined -> return if (kind == ConfirmKind.Proposal) cancelledBooking(ref)
-                else failure("他没同意。请停止这项操作。")
+            ConfirmGrant.Declined -> {
+                val message = ConfirmFeedback.declined(kind)
+                return if (kind == ConfirmKind.Proposal) cancelledBooking(ref, message) else failure(message)
+            }
+            ConfirmGrant.Closed -> return cancelledBooking(ref, ConfirmFeedback.Closed)
             is ConfirmGrant.Blocked -> return failure(decision.feedback)
         }
         var receipt: McpResult? = null
         try {
             coroutineContext.ensureActive()
-            if (!confirmationToken.matches(grant.token)) return failure("确认凭证无效，请重新查看确认卡。")
+            if (!confirmationToken.matches(grant.token)) return failure(ConfirmFeedback.Invalid)
             // Only the transport gets this object. The caller's arguments are untouched.
             val result = withTimeoutOrNull(20_000) {
                 raw.call(name, buildJsonObject {
@@ -114,14 +118,14 @@ class GuardedMcpEndpoint(
             if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
                 return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
                     "confirm_required", "confirm_invalid", "confirm_expired" ->
-                        failure("确认凭证已失效，请重新查看确认卡。")
+                        failure(ConfirmFeedback.Invalid)
                     "not_found", "invalid_argument", "unavailable", "rate_limited" ->
-                        failure("服务端未受理这项操作，请查看当前状态。")
+                        failure(ConfirmFeedback.NotAccepted)
                     else -> {
                         val recovered = try {
                             withTimeoutOrNull(10_000) {
                                 if (kind == ConfirmKind.Proposal) grant.recoverBooking()
-                                else if (grant.checkSubmitted()) failure("这项操作已经提交，请查看办理结果。")
+                                else if (grant.checkSubmitted()) failure(ConfirmFeedback.TrialStarted)
                                 else null
                             }
                         } catch (cancelled: CancellationException) {
@@ -133,14 +137,14 @@ class GuardedMcpEndpoint(
                             val data = parseObject(recovered.text)
                             data?.let { McpResult(bookingReceipt(it, ref, grant.bookingItems), costUnits = recovered.costUnits) }
                         } else recovered
-                        receipt ?: failure("正在核对提交结果，请先查看当前状态。")
+                        receipt ?: failure(ConfirmFeedback.Unverified)
                     }
                 }
             }
             val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
             val fields = JsonObject(envelope.filterKeys { it in allowed })
             val safe = if (kind == ConfirmKind.Proposal) bookingReceipt(fields, ref, grant.bookingItems)
-                else safeConfirmationJson(fields).toString()
+                else confirmedReceipt(fields)
             return McpResult(safe, costUnits = result.costUnits).also { receipt = it }
         } finally {
             grant.finished(receipt)
@@ -163,10 +167,20 @@ class GuardedMcpEndpoint(
                 if (key !in setOf("proposal_id", "status", "items", "booking_ids")) put(key, value)
             }
         }
-        return safeConfirmationJson(JsonObject(envelope + ("data" to outcome))).toString()
+        return confirmedReceipt(JsonObject(envelope + ("data" to outcome)))
     }
 
-    private fun cancelledBooking(ref: String) = McpResult(buildJsonObject {
+    private fun confirmedReceipt(envelope: JsonObject): String {
+        val say = envelope.wireString("say").orEmpty()
+        val message = when {
+            say.isBlank() -> ConfirmFeedback.Confirmed
+            ConfirmFeedback.Confirmed in say -> say
+            else -> "$say\n${ConfirmFeedback.Confirmed}"
+        }
+        return safeConfirmationJson(JsonObject(envelope + ("say" to JsonPrimitive(message)))).toString()
+    }
+
+    private fun cancelledBooking(ref: String, message: String) = McpResult(buildJsonObject {
         put("ok", false)
         putJsonObject("data") {
             put("proposal_id", ref)
@@ -174,7 +188,7 @@ class GuardedMcpEndpoint(
         }
         putJsonObject("error") {
             put("code", "booking_cancelled")
-            put("message", "这份预约方案已取消，请停止提交。")
+            put("message", message)
         }
     }.toString(), isError = true)
 

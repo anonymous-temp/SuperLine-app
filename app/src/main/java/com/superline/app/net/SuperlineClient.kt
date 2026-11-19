@@ -22,6 +22,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.*
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -46,7 +47,7 @@ class SuperlineClient(
     // request reaches the server, so API calls never reuse an idle connection.
     private val apiHttp = direct.newBuilder().connectionPool(singleUseConnections())
         .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
-    private val inboxHttp = direct.newBuilder().callTimeout(38, TimeUnit.SECONDS)
+    private val inboxHttp = direct.newBuilder().connectionPool(ConnectionPool()).callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -137,6 +138,8 @@ class SuperlineClient(
         return InboxPage.decode(inboxHttp.newCall(request.url(url).build()).read(::jsonBody))
     }
 
+    internal fun resetInboxConnections() = inboxHttp.connectionPool.evictAll()
+
     suspend fun ackInbox(id: Long) {
         require(id > 0)
         val request = request("/app/v1/inbox/$id/ack").post(ByteArray(0).toRequestBody()).build()
@@ -145,8 +148,8 @@ class SuperlineClient(
 
     private val modelBase = origin.resolve("/v1").toString()
 
-    fun model(name: String, apiKey: String = token()) = ManagedProxyModel(OpenAiCompatModel(
-        modelBase, apiKey, name, modelCapabilities, modelHttp,
+    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
+        endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
     ))
 
     suspend fun listModels(main: String): ModelListResult {
@@ -243,4 +246,4 @@ class SuperlineClient(
 class SuperlineHttpError(val status: Int) : IOException("Super-Line request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
-fun singleUseConnections() = okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)
+fun singleUseConnections() = ConnectionPool(0, 1, TimeUnit.SECONDS)
