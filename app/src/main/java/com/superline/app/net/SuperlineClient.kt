@@ -86,7 +86,10 @@ class SuperlineClient(
         val pages = root.obj("pages")
         return BootstrapConfig(
             patient = BootstrapConfig.Patient(id, patient.string("alias")),
-            assistant = BootstrapConfig.Assistant(assistant.string("persona_prompt")),
+            assistant = BootstrapConfig.Assistant(
+                personaPrompt = assistant.string("persona_prompt"),
+                greeting = assistant.optionalGreeting(),
+            ),
             model = BootstrapConfig.Model(endpoint(model.string("base_url"), "/v1"), main, (listOf(main) + options).distinct()),
             mcp = BootstrapConfig.Mcp(endpoint(mcp.string("url"), "/mcp"), lan, mcp.flag("trust_readonly")),
             pages = BootstrapConfig.Pages(
@@ -230,6 +233,12 @@ class SuperlineClient(
     private fun JsonObject.obj(key: String) = getValue(key).jsonObject
     private fun JsonPrimitive.stringOrNull(): String? = contentOrNull?.takeIf { isString && it.isNotBlank() }
     private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.stringOrNull() ?: error("Invalid API field")
+    private fun JsonObject.optionalGreeting(): String? {
+        val greeting = (get("greeting") as? JsonPrimitive)?.stringOrNull()?.trim() ?: return null
+        val length = greeting.codePointCount(0, greeting.length).coerceAtMost(MAX_GREETING_LENGTH)
+        return greeting.substring(0, greeting.offsetByCodePoints(0, length)).trimEnd()
+    }
+
     private fun JsonObject.flag(key: String) = getValue(key).jsonPrimitive.let {
         require(!it.isString)
         it.boolean
@@ -237,6 +246,8 @@ class SuperlineClient(
     private fun JsonObject.date() = ServerDate(string("today"), string("server_time"))
 
     companion object {
+        private const val MAX_GREETING_LENGTH = 200
+
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */
         fun permanentRejection(status: Int) = status in 400..499 && status !in setOf(401, 403, 408, 425, 429)
         val modelCapabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 32_768, reasoning = false)

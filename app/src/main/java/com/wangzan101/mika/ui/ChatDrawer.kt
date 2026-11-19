@@ -1,6 +1,7 @@
 package com.wangzan101.mika.ui
 
 import com.superline.app.Product
+import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.pages.PatientPage
 
 import com.wangzan101.mika.R
@@ -438,9 +439,12 @@ fun ChatDrawer(
             MikaLogo(36.dp, corner = 10.dp)
             Column(Modifier.weight(1f)) {
                 Text(Product.NAME, style = MikaType.Title, color = c.ink)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
-                    Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
+                // Super-Line: Optional phone control does not determine managed app readiness.
+                if (!ManagedInstallation.enabled || !check.canStartTask || check.phoneReady) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
+                        Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
+                    }
                 }
             }
             // 多选从长按菜单进;进去以后这里换成「取消」,返回键同样能退出

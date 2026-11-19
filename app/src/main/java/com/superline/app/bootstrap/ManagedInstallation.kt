@@ -119,7 +119,7 @@ class ManagedInstallation(private val app: MikaApp) {
                 |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
                 |推演的数字要注明“估计”。日期以本次服务端时间为准。
                 |需要显示工具已返回的卡片时，把三个反引号、superline-card、空格、卡片编号、三个反引号写在独占一行的标记里。""".trimMargin(),
-            greeting = "${it.patient.alias}，我是小茵。",
+            greeting = it.openingGreeting(),
             date = ::serverTime,
         )
     }

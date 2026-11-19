@@ -4,6 +4,8 @@ import com.superline.app.net.SuperlineClient
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -19,9 +21,13 @@ internal fun MockWebServer.loopbackUrl(path: String): HttpUrl =
     url(path).newBuilder().host("127.0.0.1").build()
 
 internal const val FAKE_TOKEN = "fake-device-token"
-internal fun MockWebServer.bootstrap(patient: String = "P000043", main: String = "deepseek-flash") = """
+internal fun MockWebServer.bootstrap(
+    patient: String = "P000043",
+    main: String = "deepseek-flash",
+    greeting: String? = null,
+) = """
     {"patient":{"id":"$patient","alias":"周叔"},
-     "assistant":{"name":"小茵","persona_prompt":"好好听他说话"},
+     "assistant":{"name":"小茵","persona_prompt":"好好听他说话"${greeting?.let { ",\"greeting\":${JsonPrimitive(it)}" }.orEmpty()}},
      "model":{"base_url":"${loopbackUrl("/v1")}","api_key":"$FAKE_TOKEN","main":"$main","options":[]},
      "mcp":{"url":"${loopbackUrl("/mcp")}","bearer":"$FAKE_TOKEN","allow_lan_http":true,"trust_readonly":true},
      "pages":{"trajectory":"/m/trajectory","memory":"/m/memory","foryou":"/m/foryou"},
@@ -29,6 +35,8 @@ internal fun MockWebServer.bootstrap(patient: String = "P000043", main: String =
 """.trimIndent()
 
 class BootstrapCoordinatorTest {
+    private val fallbackGreeting = "周叔，我是小茵。记打卡和化验、约检查、记住您的习惯、看看适合您的新进展，都可以跟我说。"
+
     private class Settings : BootstrapSettings {
         var record: BootstrapRecord? = null
         var writes = 0
@@ -40,6 +48,40 @@ class BootstrapCoordinatorTest {
             check(!interrupt)
         }
         override fun save(record: BootstrapRecord) { this.record = record }
+    }
+
+    @Test fun bootstrapGreetingIsTrimmedAndSurvivesReloadingTheSavedRecord() = runBlocking {
+        val config = fetchBootstrap(" \n周叔，您好！\t ")
+        val record = BootstrapRecord("scope", config, complete = true)
+        val restored = Json.decodeFromString<BootstrapRecord>(Json.encodeToString(BootstrapRecord.serializer(), record))
+
+        assertEquals("周叔，您好！", config.openingGreeting())
+        assertEquals("周叔，您好！", restored.config.openingGreeting())
+    }
+
+    @Test fun missingBootstrapGreetingUsesLocalFallback() = runBlocking {
+        val config = fetchBootstrap()
+        assertNull(config.assistant.greeting)
+        assertEquals(fallbackGreeting, config.openingGreeting())
+        val oldAssistant = Json.decodeFromString<BootstrapConfig.Assistant>("""{"personaPrompt":"好好听他说话"}""")
+        assertEquals(fallbackGreeting, config.copy(assistant = oldAssistant).openingGreeting())
+    }
+
+    @Test fun emptyBootstrapGreetingUsesLocalFallback() = runBlocking {
+        assertEquals(fallbackGreeting, fetchBootstrap("").openingGreeting())
+        assertEquals(fallbackGreeting, fetchBootstrap(" \n\t ").openingGreeting())
+    }
+
+    @Test fun longBootstrapGreetingIsCappedWithoutSplittingUnicodeCharacters() = runBlocking {
+        val expected = "您".repeat(199) + "🙂"
+        val config = fetchBootstrap(" ${expected}好 ")
+        assertEquals(expected, config.assistant.greeting)
+        assertEquals(expected, config.openingGreeting())
+    }
+
+    private suspend fun fetchBootstrap(greeting: String? = null): BootstrapConfig = localServer().use { server ->
+        server.enqueue(MockResponse().setBody(server.bootstrap(greeting = greeting)))
+        SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).bootstrap()
     }
 
     @Test fun concurrentAndRepeatedLaunchesShareOneInstallation() = runBlocking {
