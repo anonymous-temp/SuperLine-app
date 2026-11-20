@@ -100,6 +100,8 @@ class RunTimelineViewModel(
      * 页面不为它一直按秒重读。
      */
     private val alive: (runId: String) -> Boolean = { false },
+    // Super-Line: The medical display uses patient-facing activity labels.
+    private val patientFacing: Boolean = false,
 ) {
     fun load(): TimelineUi {
         val summary = store.list().firstOrNull { it.id == runId }
@@ -133,7 +135,7 @@ class RunTimelineViewModel(
             usedMemory = resolveMemory(events.filterIsInstance<RunEvent.MemoryUsed>().lastOrNull()?.ids.orEmpty()),
             metrics = metrics,
         )
-        return TimelineUi.Ready(header, steps(events, toolLabels::label, com.superline.app.bootstrap.ManagedInstallation.enabled))
+        return TimelineUi.Ready(header, steps(events, toolLabels::label, patientFacing))
     }
 
     fun screen(screenshotId: Int): File? = store.screen(runId, screenshotId)

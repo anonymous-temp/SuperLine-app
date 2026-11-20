@@ -27,7 +27,7 @@ import android.graphics.Rect
 import com.wangzan101.mika.record.RunStore
 import com.wangzan101.mika.R
 import com.superline.app.voice.VoiceDraft
-import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.bootstrap.MedicalLayer
 import com.wangzan101.mika.cap.web.KeptPage
 import com.wangzan101.mika.core.cap.web.KeptPageClose
 import com.wangzan101.mika.i18n.tr
@@ -118,7 +118,8 @@ class CapsuleController(
     private val takeoverQueue: TakeoverQueue,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val model = CapsuleModel(::reasonLabel, com.superline.app.bootstrap.ManagedInstallation.enabled)
+    // Super-Line: Use the current layer for narration and the text handoff.
+    private val model = CapsuleModel(::reasonLabel) { MedicalLayer.isEnabled(context) }
     private val flags = FeatureFlags.get(context)
     /** 任务结束后留在后台运行的那一页(没有任务时胶囊说它,卡片里能看画面、关掉)。 */
     private val keeper get() = (context.applicationContext as MikaApp).pageKeeper
@@ -604,14 +605,14 @@ class CapsuleController(
         val mode = inputUi.followUpMode
         inputUi = CardInputUi()
         cardWindow?.setFocusable(false)
-        if (!openPersonalDraft(kind, text)) {
+        if (shot != null || !openPersonalDraft(kind, text)) {
             if (shot != null) deliver(c, kind, shot, text, mode) else submit(c, kind, text, CapsuleCards.conversationOf(c), mode)
         }
         refresh()
     }
 
     private fun openPersonalDraft(kind: CardInputKind, text: String): Boolean {
-        if (!ManagedInstallation.enabled || kind !in setOf(CardInputKind.Start, CardInputKind.Continue)) return false
+        if (!MedicalLayer.isEnabled(context) || kind !in setOf(CardInputKind.Start, CardInputKind.Continue)) return false
         val intent = TaskService.openAppIntent(context, "personal-main")
         if (text.isNotBlank()) {
             intent.action = Intent.ACTION_SEND

@@ -1,6 +1,7 @@
 package com.superline.app.voice
 
 import com.superline.app.bootstrap.BootstrapConfig
+import com.superline.app.bootstrap.ManagedVoice
 import com.superline.app.bootstrap.BootstrapCoordinator
 import com.superline.app.bootstrap.BootstrapRecord
 import com.superline.app.bootstrap.BootstrapSettings
@@ -145,28 +146,22 @@ class CompanyVoiceTest {
         val body = Json.parseToJsonElement(server.bootstrap()).jsonObject
         val settings = object : BootstrapSettings {
             var record: BootstrapRecord? = null
-            var json: String? = null
             override fun load() = record
             override fun matches(config: BootstrapConfig) = config == record?.config
             override fun install(config: BootstrapConfig, previous: BootstrapConfig?) = Unit
             override fun save(record: BootstrapRecord) { this.record = record }
-            override fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) {
-                save(record)
-                val typed = Json.encodeToJsonElement(BootstrapRecord.serializer(), record).jsonObject
-                json = CompanyVoiceConfig.addToRecord(typed, voice).toString()
-            }
-            override fun hasVoiceConfig(scope: String) = CompanyVoiceConfig.read(json, scope) != null
+            override fun shouldRefresh(record: BootstrapRecord) = record.config.voice == null
         }
         val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
         server.enqueue(MockResponse().setBody(body.toString()))
         assertTrue(BootstrapCoordinator(client, settings, SCOPE).ensureReady() is BootstrapState.Ready)
         assertEquals("/app/v1/bootstrap", server.takeRequest(3, TimeUnit.SECONDS)?.path)
-        assertNull(CompanyVoiceConfig.read(settings.json, SCOPE))
+        assertNull(CompanyVoiceConfig.from(settings.record?.config?.voice))
 
         server.enqueue(MockResponse().setBody(JsonObject(body + mapOf("version" to JsonPrimitive(2), "voice" to voice)).toString()))
         assertTrue(BootstrapCoordinator(client, settings, SCOPE).ensureReady() is BootstrapState.Ready)
         assertEquals("/app/v1/bootstrap", server.takeRequest(3, TimeUnit.SECONDS)?.path)
-        val config = checkNotNull(CompanyVoiceConfig.read(settings.json, SCOPE))
+        val config = checkNotNull(CompanyVoiceConfig.from(settings.record?.config?.voice))
         assertEquals(url, config.url)
         assertEquals(12_000L, config.finishTimeoutMs)
         assertTrue(BootstrapCoordinator(client, settings, SCOPE).ensureReady() is BootstrapState.Ready)
@@ -184,14 +179,11 @@ class CompanyVoiceTest {
     }
 
     @Test fun missingInvalidOrLegacyAddressNeverSelectsAnotherEngine() {
-        fun record(fields: String) = """{"scope":"scope","complete":true,"voice":{$fields}}"""
         for (url in listOf("", "https://example.com", "ws://43.248.117.129:8454/voice", "ws://STAIC.EVIMED.COM.:8454", "ws://name:secret@example.com")) {
-            assertNull(CompanyVoiceConfig.read(record(""""realtime_url":"$url""""), SCOPE))
+            assertNull(CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = url)))
         }
-        assertNull(CompanyVoiceConfig.read(record(""), SCOPE))
-        assertNull(CompanyVoiceConfig.read(record(""""realtime_url":"ws://example.com"""").replace("true", "false"), SCOPE))
-        assertNull(CompanyVoiceConfig.read(record(""""realtime_url":"ws://example.com""""), "other-scope"))
-        assertEquals(30_000L, CompanyVoiceConfig.read(record(""""realtime_url":"ws://example.com""""), SCOPE)?.finishTimeoutMs)
+        assertNull(CompanyVoiceConfig.from(null))
+        assertEquals(30_000L, CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "ws://example.com"))?.finishTimeoutMs)
         assertEquals(
             SpeechEngineSpec.Unavailable(SpeechEngineSpec.Why.CompanyNotConfigured),
             SpeechResolver.resolve(SpeechChoice.Company, SystemCapability(available = true, onDevice = true), emptyList()),

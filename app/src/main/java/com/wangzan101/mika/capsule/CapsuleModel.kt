@@ -159,7 +159,7 @@ sealed interface CapsuleView {
  */
 class CapsuleModel(
     private val reasonLabel: (String) -> String? = { null },
-    private val patientFacing: Boolean = false,
+    private val patientFacing: () -> Boolean = { false },
 ) {
     private class Ended(val run: CapsuleRun, val at: Long)
 
@@ -384,7 +384,7 @@ class CapsuleModel(
         is TaskState.WaitingInput -> Line(CapsuleKind.NeedAnswer, tr(R.string.capsule_asks, oneLine(s.prompt)))
         is TaskState.Held -> if (s.reason.needsYou) Line(CapsuleKind.NeedStep, tr(R.string.capsule_needs_you, oneLine(s.reason.why).ifEmpty { tr(R.string.capsule_handle_it) }))
         else Line(CapsuleKind.Held, oneLine(s.reason.why).let { if (it.isEmpty()) tr(R.string.capsule_hold) else tr(R.string.capsule_hold_why, it) })
-        is TaskState.Running -> Line(CapsuleKind.Running, runningText(s, patientFacing))
+        is TaskState.Running -> Line(CapsuleKind.Running, runningText(s, patientFacing()))
         else -> Line(CapsuleKind.Running, THINKING)
     }
 

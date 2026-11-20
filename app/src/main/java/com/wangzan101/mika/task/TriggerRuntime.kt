@@ -52,6 +52,17 @@ object TriggerRuntime {
         return Scheduled(granted, notified)
     }
 
+    // Super-Line: A replay repairs an interrupted enqueue without replacing its native plan.
+    @Synchronized internal fun scheduleManagedReminder(context: Context, definition: TriggerDefinition) {
+        require(definition.reminderText != null && definition.id == definition.threadId)
+        if (store(context).get(definition.id) != null) {
+            rearm(context)
+            return
+        }
+        if (ConversationStore.shared(context).turns(definition.threadId).any { it.runId == "reminder:${definition.id}" }) return
+        schedule(context, definition)
+    }
+
     /** 模型编辑仍限本对话；在同一锁内复核后保存，不能把已删除或换了归属的计划写回来。 */
     @Synchronized fun edit(context: Context, threadId: String, id: String,
         change: (TriggerDefinition) -> TriggerDefinition): EditedSchedule? {
@@ -232,11 +243,15 @@ object TriggerRuntime {
     private fun deliverReminder(context: Context, store: FileTriggerStore, trigger: TriggerDefinition, key: String) {
         val text = trigger.reminderText ?: return
         val conversations = ConversationStore.shared(context)
-        val runId = "reminder:$key"
-        if (conversations.turns(trigger.threadId).none { it.runId == runId }) {
+        // Super-Line: A server reminder has one delivery identity across automatic and manual claims.
+        val managed = trigger.id.startsWith("sl-reminder-") && trigger.id == trigger.threadId
+        val identity = if (managed) trigger.id else key
+        val runId = "reminder:$identity"
+        val firstDelivery = conversations.turns(trigger.threadId).none { it.runId == runId }
+        if (firstDelivery) {
             conversations.append(trigger.threadId, Turn(trigger.goal, text, "succeeded", runId = runId))
         }
-        notifyLocal(context, trigger.threadId, key, tr(R.string.trigger_reminder), text)
+        if (firstDelivery || !managed) notifyLocal(context, trigger.threadId, identity, tr(R.string.trigger_reminder), text)
         store.mark(key, TriggerWindowState.Delivered)
         store.retireDeliveredOneShots()
     }

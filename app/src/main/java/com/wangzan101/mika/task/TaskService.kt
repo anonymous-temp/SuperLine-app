@@ -750,7 +750,9 @@ class TaskService : Service() {
     }
 
     private fun progressNotification(run: TaskRun, state: TaskState): Notification {
-        val (_, text) = describe(state) { ConfirmationNotifier.appLabel(this, it) }
+        val (_, text) = describe(state, patientFacing = com.superline.app.bootstrap.MedicalLayer.isEnabled(this)) {
+            ConfirmationNotifier.appLabel(this, it)
+        }
         val warning = run.muteFailedFor?.let { "\n" + tr(R.string.task_may_make_sound) }.orEmpty() +
             (if (state is TaskState.WaitingTakeover && !takeoverFirst(run)) "\n$TAKEOVER_QUEUED" else "")
         val b = Notification.Builder(this, CHANNEL_PROGRESS)
@@ -1237,10 +1239,14 @@ class TaskService : Service() {
         }
 
         /** 通知的标题和正文;[appLabel] 把包名换成 App 名。 */
-        internal fun describe(state: TaskState, appLabel: (String) -> String = { it }): Pair<String, String> = when (state) {
+        internal fun describe(
+            state: TaskState,
+            patientFacing: Boolean = false,
+            appLabel: (String) -> String = { it },
+        ): Pair<String, String> = when (state) {
             TaskState.Idle -> "Super-Line" to ""
             // Super-Line: Task notifications display the same status as the task card.
-            is TaskState.Running -> tr(R.string.task_running) to (if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+            is TaskState.Running -> tr(R.string.task_running) to (if (patientFacing)
                 com.superline.app.progress.PatientProgressText.running(state)
             else state.progress?.let(StatusCopy::progress) ?: when {
                 state.step == 0 -> state.note

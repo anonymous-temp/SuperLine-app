@@ -85,6 +85,19 @@ class ConfirmCoordinatorTest {
         assertTrue(decisions.isEmpty())
     }
 
+    @Test fun disabledLayerCannotOpenOrApproveAConfirmation() = runBlocking {
+        val coordinator = ConfirmCoordinator(
+            { error("Disabled confirmation fetched a summary") },
+            { _, _ -> error("Disabled confirmation submitted a decision") },
+            InMemoryConfirmJournal(),
+            enabled = { false },
+        )
+        coordinator.foreground(owner, true)
+        assertTrue(coordinator.await(run, op) is ConfirmGrant.Blocked)
+        assertFalse(coordinator.decide(owner, "disabled", ConfirmChoice.Approve))
+        assertNull(coordinator.pending.value)
+    }
+
     @Test fun ambiguousAttemptSurvivesCoordinatorRestartWithSameRequestId() = runBlocking {
         val journal = InMemoryConfirmJournal()
         val decisions = mutableListOf<Boolean>()

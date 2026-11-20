@@ -1,7 +1,6 @@
 package com.wangzan101.mika.ui
 
 import com.superline.app.Product
-import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.pages.PatientPage
 
 import com.wangzan101.mika.R
@@ -349,9 +348,9 @@ fun archivedAgo(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Str
 }
 
 /** 侧栏顶上 Mika 名字下面那行状态,和它是不是好的(绿点)还是要处理(橙点)。 */
-fun readiness(check: Prerequisites.Check): Pair<String, Boolean> = when {
+fun readiness(check: Prerequisites.Check, managed: Boolean = false): Pair<String, Boolean> = when {
     !check.canStartTask -> tr(R.string.chat_cannot_start) to false
-    !check.phoneReady -> tr(R.string.drawer_phone_not_ready) to false
+    !check.phoneReady -> tr(if (managed) R.string.superline_phone_setup_status else R.string.drawer_phone_not_ready) to false
     else -> tr(R.string.all_ready) to true
 }
 
@@ -414,6 +413,9 @@ fun ChatDrawer(
     containerColor: Color = MikaTheme.colors.bg,
     // Super-Line: These destinations are independent of the conversation list.
     onPatientPage: ((PatientPage) -> Unit)? = null,
+    patientPageTitle: (PatientPage) -> String? = { it.title },
+    onPhoneSetup: (() -> Unit)? = null,
+    onPersonalChat: (() -> Unit)? = null,
 ) {
     val c = MikaTheme.colors
     // 能勾的就是此刻列在侧栏里、已经存过的对话(还没存过的当前草稿没有编号,删不了);归档视图里是归档的那些
@@ -430,7 +432,7 @@ fun ChatDrawer(
             .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.navigationBars))
             .testTag("drawer"),
     ) {
-        val (state, ok) = readiness(check)
+        val (state, ok) = readiness(check, managed = onPhoneSetup != null)
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -439,12 +441,15 @@ fun ChatDrawer(
             MikaLogo(36.dp, corner = 10.dp)
             Column(Modifier.weight(1f)) {
                 Text(Product.NAME, style = MikaType.Title, color = c.ink)
-                // Super-Line: Optional phone control does not determine managed app readiness.
-                if (!ManagedInstallation.enabled || !check.canStartTask || check.phoneReady) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
-                        Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
-                    }
+                // Super-Line: Show phone readiness and open the native guide directly.
+                val setup = onPhoneSetup?.takeIf { !check.phoneReady && check.canStartTask }
+                Row(
+                    modifier = if (setup == null) Modifier else Modifier.clickable(role = Role.Button, onClick = setup),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
+                    Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
+                    if (setup != null) Text(stringResource(R.string.superline_phone_setup), style = MikaType.Hint, color = c.accent)
                 }
             }
             // 多选从长按菜单进;进去以后这里换成「取消」,返回键同样能退出
@@ -469,11 +474,20 @@ fun ChatDrawer(
         // 搜索时搜索框下面按归档状态筛;归档视图里没有搜索,自然也没有这一行
         if (searchActive) SearchArchiveFilterRow(searchFilter, onSearchFilterChange)
         // Super-Line: Display permanent entries before the scrollable conversation history.
-        if (!searchActive && !selecting && !archivedView && onPatientPage != null) {
+        if (!searchActive && !selecting && !archivedView) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                NavEntry(MikaIcons.Chart, PatientPage.Trajectory.title) { onPatientPage(PatientPage.Trajectory) }
-                NavEntry(MikaIcons.Book, PatientPage.Memory.title) { onPatientPage(PatientPage.Memory) }
-                NavEntry(MikaIcons.Star, PatientPage.ForYou.title) { onPatientPage(PatientPage.ForYou) }
+                onPersonalChat?.let { open -> NavEntry(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = open) }
+                if (onPatientPage != null) {
+                    patientPageTitle(PatientPage.Trajectory)?.let { title ->
+                        NavEntry(MikaIcons.Chart, title) { onPatientPage(PatientPage.Trajectory) }
+                    }
+                    patientPageTitle(PatientPage.Memory)?.let { title ->
+                        NavEntry(MikaIcons.Book, title) { onPatientPage(PatientPage.Memory) }
+                    }
+                    patientPageTitle(PatientPage.ForYou)?.let { title ->
+                        NavEntry(MikaIcons.Star, title) { onPatientPage(PatientPage.ForYou) }
+                    }
+                }
             }
         }
         // 侧栏关着时列表只剩末尾那一项;打开时对话插在它前面,列表会按原来那一项停在最底下。最上面一项变了就回到顶上
@@ -1059,7 +1073,9 @@ fun ChatWithDrawer(
     resetKey: Int = 0,
     // Super-Line: Optional managed patient pages are shared by both chat routes.
     onPatientPage: ((PatientPage) -> Unit)? = null,
-    managedTasks: Map<String, LocalDate?>? = null,
+    patientPageTitle: (PatientPage) -> String? = { it.title },
+    onPhoneSetup: (() -> Unit)? = null,
+    onPersonalChat: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1254,9 +1270,7 @@ fun ChatWithDrawer(
                     // 草稿元数据也在后台合并;输入草稿时只合并快照,不为每个字重新遍历会话目录。
                     value = withContext(Dispatchers.IO) { vm.withDrafts(history) }
                 }
-                val all = remember(open, cached, managedTasks) {
-                    if (open) cached.filter { managedTasks == null || it.id in managedTasks } else emptyList()
-                }
+                val all = if (open) cached else emptyList()
                 val readTitle by rememberUpdatedState(conversationTitle)
                 val stored by produceState<String?>(null, open, revision, ui.conversationId) {
                     val id = ui.conversationId
@@ -1264,9 +1278,8 @@ fun ChatWithDrawer(
                 }
                 val last = ui.exchanges.lastOrNull()
                 val running = vm.busy()
-                val currentId = ui.conversationId?.takeIf { managedTasks == null || it in managedTasks }
                 val current = CurrentConversation(
-                    currentId, running && (managedTasks == null || currentId != null),
+                    ui.conversationId, running,
                     stored ?: ChatCopy.title(ui.exchanges),
                     if (running) ChatCopy.subtitle(last, last?.let(vm::livePlace))?.first.orEmpty() else "",
                 )
@@ -1294,14 +1307,9 @@ fun ChatWithDrawer(
                     searchOutcome = SearchOutcome(q, result.hits, searching = false, truncated = result.truncated)
                 }
                 val byId = remember(candidates) { candidates.associateBy { it.id } }
-                val now = if (managedTasks == null) System.currentTimeMillis() else 0L
-                val dayFormat = personalDayFormat()
-                val displayDate: ((String) -> String)? = if (managedTasks == null) null else { id ->
-                    managedTasks[id]?.let(dayFormat::format).orEmpty()
-                }
+                val now = System.currentTimeMillis()
                 fun timeOf(summary: ConversationSummary): String =
-                    displayDate?.invoke(summary.id) ?: if (summary.updatedAt != 0L)
-                        conversationTime(summary.updatedAt, now) else ""
+                    if (summary.updatedAt != 0L) conversationTime(summary.updatedAt, now) else ""
                 val runningIds = remember(others, ui.conversationId, running) {
                     (others + listOfNotNull(ui.conversationId?.takeIf { running })).toSet()
                 }
@@ -1319,20 +1327,20 @@ fun ChatWithDrawer(
                     )
                 }
                 // 删掉的对话当场不列,不等后台删完
-                val sections = remember(all, current, others, canSwitch, deleted, managedTasks, dayFormat) {
+                val sections = remember(all, current, others, canSwitch, deleted) {
                     drawerSections(all.filter { it.id !in deleted }, current,
-                        others.filter { it !in deleted && (managedTasks == null || it in managedTasks) },
-                        vm::runningGoal, canSwitch, now, displayDate = displayDate)
+                        others.filter { it !in deleted },
+                        vm::runningGoal, canSwitch, now)
                 }
                 // 归档视图里的行:按归档时间倒序,最近收起来的在前;副标题写清归档了多久
-                val archivedRows = remember(all, current, canSwitch, deleted, runningIds, managedTasks, dayFormat) {
+                val archivedRows = remember(all, current, canSwitch, deleted, runningIds) {
                     all.filter { it.id !in deleted && it.archivedAt != null }
                         .sortedByDescending { it.archivedAt }
                         .map { s ->
                             drawerEntry(
                                 s, current.id, canSwitch, running = s.id in runningIds,
                                 time = timeOf(s),
-                                subtitle = if (managedTasks == null) s.archivedAt?.let { archivedAgo(it, now) }.orEmpty() else "",
+                                subtitle = s.archivedAt?.let { archivedAgo(it, now) }.orEmpty(),
                             )
                         }
                 }
@@ -1361,17 +1369,20 @@ fun ChatWithDrawer(
                     canSearch = searchable,
                     searchFilter = searchFilter,
                     onSearchFilterChange = { searchFilter = it },
-                    onNew = if (managedTasks == null) ({ close { vm.newConversation(); onRegularChat() } }) else null,
+                    onNew = { close { vm.newConversation(); onRegularChat() } },
                     onSettings = { leave(onSettings) },
                     // Super-Line: Open the patient page while retaining the chat composition.
                     onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
+                    patientPageTitle = patientPageTitle,
+                    onPhoneSetup = onPhoneSetup?.let { open -> { leave(open) } },
+                    onPersonalChat = onPersonalChat?.let { open -> { close(open) } },
                     onScreens = { leave(onScreens) },
                     onAbout = { leave(onAbout) },
                     aboutDot = updateAvailable,
                     onActions = { item, bounds -> if (item.id != null) acting = item to bounds },
                     onOpen = { item ->
                         close {
-                            if (managedTasks == null) onRegularChat()
+                            onRegularChat()
                             val id = item.id
                             when {
                                 id == null -> Unit
@@ -1379,9 +1390,6 @@ fun ChatWithDrawer(
                                 id == ui.conversationId -> Unit
                                 item.running -> vm.switchTo(id)
                                 else -> vm.openConversation(id)
-                            }
-                            if (managedTasks != null && id != null && id in managedTasks && vm.ui.value.conversationId == id) {
-                                onRegularChat()
                             }
                         }
                     },
@@ -1428,7 +1436,6 @@ fun ChatWithDrawer(
                     },
                     archived = archivedRows,
                     archivedView = archivedView,
-                    groupArchiveByDate = managedTasks == null,
                     onOpenArchive = { archivedView = true },
                     onExitArchive = {
                         archivedView = false

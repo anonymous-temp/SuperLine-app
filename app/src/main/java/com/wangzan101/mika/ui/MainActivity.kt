@@ -5,6 +5,7 @@ import com.superline.app.bootstrap.BootstrapFailure
 import com.superline.app.bootstrap.BootstrapScreen
 import com.superline.app.bootstrap.BootstrapState
 import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.bootstrap.MedicalLayer
 
 import com.wangzan101.mika.i18n.AppLanguage
 import androidx.compose.foundation.layout.Box
@@ -141,8 +142,9 @@ class MainActivity : ComponentActivity() {
                 // 在输入框外面点一下或拖动就收起键盘,全 App 统一
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
                     // Super-Line: Resolve provisioned settings before the first navigation read.
+                    val installation = (application as MikaApp).managedInstallation
+                    val medical by MedicalLayer.observe(this@MainActivity).collectAsState()
                     if (ManagedInstallation.enabled) {
-                        val installation = (application as MikaApp).managedInstallation
                         val coordinator = installation.coordinator
                         val retryScope = rememberCoroutineScope()
                         if (coordinator == null) {
@@ -155,7 +157,10 @@ class MainActivity : ComponentActivity() {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
                             return@KeyboardDismissArea
                         }
-                        // Super-Line: Start the shared background owner from a visible managed activity.
+                    }
+                    // Super-Line: The medical delivery owner exists only while the layer is enabled.
+                    if (medical) {
+                        LaunchedEffect(installation) { installation.recoverScheduledReminders() }
                         LifecycleStartEffect(installation) {
                             installation.inboxForeground(this@MainActivity, true)
                             com.superline.app.inbox.InboxService.startFrom(this@MainActivity)
@@ -167,7 +172,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     // Super-Line: Show the live request from both personal chat and task detail.
-                    (application as MikaApp).managedInstallation.confirmation?.let {
+                    installation.confirmation?.takeIf { medical }?.let {
                         com.superline.app.confirm.ConfirmCard(this@MainActivity, it)
                     }
                     MikaRoot(
@@ -233,29 +238,25 @@ class MainActivity : ComponentActivity() {
             rejectShare()
             return
         }
+        val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         when {
-            type == "text/plain" -> {
+            type == "text/plain" && uri == null -> {
                 if (text.isBlank()) {
                     rejectShare()
                     return
                 }
                 requestedSharedDraft = SharedDraftRequest(SharedDraft("", text), ++shareSerial, inCurrentConversation)
             }
-            type.startsWith("image/") -> {
-                if (ManagedInstallation.enabled) {
-                    requestedConversation = "personal-main"
-                    rejectShare()
-                    return
-                }
-                val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            // Super-Line: Accept a supported document or image through Mika's durable native draft.
+            SharedDraftImporter.allows(type) -> {
                 if (uri == null || (intent.clipData?.itemCount ?: 0) > 1) {
                     rejectShare()
                     return
                 }
                 shareJob = lifecycleScope.launch {
                     val prepared = try {
-                        SharedDraftImporter(this@MainActivity, (application as MikaApp).sharedDrafts).image(text, uri, type)
+                        SharedDraftImporter(this@MainActivity, (application as MikaApp).sharedDrafts).attachment(text, uri, type)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -293,7 +294,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // Super-Line: The native confirmation action is scoped to the resumed activity instance.
-        (application as MikaApp).managedInstallation.confirmation?.foreground(this, true)
+        (application as MikaApp).managedInstallation.confirmationForeground(this, true)
         monitor.refresh()
         // 回到前台时按最新设置查一次自动归档(启动时也查过,这里照顾长期不退出的进程)
         (application as MikaApp).autoArchiveNow()
@@ -301,7 +302,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         // Super-Line: Invalidate activity ownership while another screen has focus.
-        (application as MikaApp).managedInstallation.confirmation?.foreground(this, false)
+        (application as MikaApp).managedInstallation.confirmationForeground(this, false)
         super.onPause()
     }
 
@@ -437,22 +438,19 @@ private fun MikaRoot(
     val context = LocalContext.current
     val app = context.applicationContext as MikaApp
     val managed = ManagedInstallation.enabled
+    val installation = app.managedInstallation
+    val medical by MedicalLayer.observe(context).collectAsState()
     var focusedCallHistoryId by remember { mutableStateOf<String?>(null) }
     val personalStart = remember { FeatureFlags.get(context).personalStart() }
     val nav = rememberNavStack(
-        if (managed || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
-        root = if (managed) Route.Personal else Route.Chat,
+        if (medical || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
+        root = if (managed && personalStart) Route.Personal else Route.Chat,
     )
-    val managedState = if (managed) app.personal.state.collectAsState().value else null
-    val managedTasks = remember(managedState?.tasks, managedState?.messages) {
-        managedState?.let { state ->
-            val messages = state.messages.associateBy { it.id }
-            state.tasks.associate { task ->
-                task.conversationId to messages[task.sourceId]?.conversationDay(true, java.time.ZoneOffset.UTC)
-            }
-        }
-    }
-    val managedChatId = if (managed) app.chat.ui.collectAsState().value.conversationId else null
+    val chatUi by app.chat.ui.collectAsState()
+    val medicalTasks = if (medical) app.personal.state.collectAsState().value.tasks else emptyList()
+    val medicalTaskDetail = medicalTasks.any { it.conversationId == chatUi.conversationId }
+    fun openRegularChat() = nav.show(Route.Chat)
+    fun openPersonalChat() = nav.show(Route.Personal)
     var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
     var filesFromDrawer by rememberSaveable { mutableStateOf(false) }
     var filesConversation by rememberSaveable { mutableStateOf<String?>(null) }
@@ -483,17 +481,13 @@ private fun MikaRoot(
     val updateState by app.updates.state.collectAsState()
     val autoUpdate by app.automaticUpdates.enabled.collectAsState()
     val readyUpdate by app.automaticUpdates.ready.collectAsState()
-    fun openChatFromEntry(id: String) {
-        if (managed) nav.openManagedChat(id, managedTasks.orEmpty().keys, app.chat::openPersonalTask)
-        else {
-            app.chat.openConversation(id)
-            nav.reset()
-        }
+    fun openChatFromEntry(id: String) = nav.openConversationEntry(id) { target ->
+        if (medicalTasks.any { it.conversationId == target }) app.chat.openPersonalTask(target)
+        else app.chat.openConversation(target)
     }
     LaunchedEffect(requestedConversation) {
         if (requestedConversation != null) {
-            if (!managed && requestedConversation == "personal-main") nav.show(Route.Personal)
-            else openChatFromEntry(requestedConversation)
+            openChatFromEntry(requestedConversation)
             onConversationOpened()
         }
     }
@@ -507,12 +501,14 @@ private fun MikaRoot(
     LaunchedEffect(sharedDraft) {
         val draft = sharedDraft?.draft
         if (draft != null) {
-            val accepted = if (managed) {
-                nav.reset()
-                (draft.image == null && draft.text.isNotBlank()).also { if (it) sharedPersonalText = draft.text }
+            // Super-Line: Text shared with the patient chat remains a draft; native shares use Mika's importer.
+            val accepted = if (medical && draft.image == null && draft.text.isNotBlank()) {
+                openPersonalChat()
+                sharedPersonalText = draft.text
+                true
             } else {
-                app.chat.openSharedDraft(draft, inCurrentConversation = sharedDraft.inCurrentConversation)
-                    .also { if (it) nav.reset() }
+                app.chat.openSharedDraft(draft, inCurrentConversation = sharedDraft.inCurrentConversation && nav.current == Route.Chat)
+                    .also { if (it) openRegularChat() }
             }
             onSharedDraftOpened(accepted, draft)
         }
@@ -543,7 +539,7 @@ private fun MikaRoot(
             r.file != null -> openSelfFile(r.file)
             r.screen != null -> {
                 val route = r.screen.route()
-                if (managed && route == Route.Chat) nav.reset() else nav.push(route)
+                nav.push(route)
             }
         }
         app.selfUi.consumed(r.id)
@@ -565,7 +561,7 @@ private fun MikaRoot(
     fun onboardingInputs() = Onboarding.Inputs(
         hasMainModel = store.roles.value.main != null,
         modelSetupDone = onboardingState.modelSetupDone(),
-        phoneNeeded = status.builtinShell != BuiltinShellStatus.Running && status.sdkInt >= Prerequisites.MIN_SDK,
+        phoneNeeded = !check.phoneReady && status.sdkInt >= Prerequisites.MIN_SDK,
         phoneGuideSeen = phoneSetup.guideSeen(),
     )
     fun goOnboarding(step: OnboardingStep?) {
@@ -575,13 +571,14 @@ private fun MikaRoot(
             OnboardingStep.Welcome -> nav.show(Route.Welcome)
             OnboardingStep.Model -> nav.show(Route.ModelSetup)
             OnboardingStep.Phone -> { setupRepair = false; nav.show(Route.PhoneSetup) }
-            null -> nav.reset()
+            null -> if (medical || managed && personalStart) openPersonalChat() else nav.reset()
         }
     }
     LaunchedEffect(Unit) {
-        if (!ManagedInstallation.enabled && onboarding == null && requestedConversation == null && nav.current != Route.Personal) {
-            Onboarding.start(onboardingInputs())?.let(::goOnboarding)
-        }
+        // Super-Line: Provisioning has already completed the model step. Keep Mika's phone guide.
+        if (onboarding == null && requestedConversation == null && sharedDraft == null &&
+            (managed || nav.current != Route.Personal)
+        ) Onboarding.start(onboardingInputs())?.let(::goOnboarding)
     }
     val phoneSetupNeeded by phoneSetup.needed.collectAsState()
     // 页面有自己的返回处理时(设置页里的子页、侧栏)由它们先接;这里只管退回上一页
@@ -624,42 +621,52 @@ private fun MikaRoot(
                 search = ConversationStore.shared(context).search,
                 onSettings = { nav.pushFromDrawer(Route.Settings) },
                 // Super-Line: One click opens a dedicated, non-exported patient page.
-                onPatientPage = if (ManagedInstallation.enabled) {
+                onPatientPage = if (medical) {
                     { page -> PatientPageActivity.open(context, page) }
                 } else null,
+                patientPageTitle = installation::patientPageTitle,
+                onPhoneSetup = if (managed) ({ onFix(Fix.OpenPhoneSetup) }) else null,
+                onPersonalChat = if (nav.current == Route.Chat && managed) ::openPersonalChat else null,
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
                 reopen = nav.reopenDrawer,
                 onReopened = nav::drawerReopened,
-                onRegularChat = { if (managed) nav.show(Route.Chat) else nav.reset() },
+                onRegularChat = ::openRegularChat,
                 resetKey = nav.resetSerial,
-                managedTasks = managedTasks,
             ) { openDrawer ->
                 Box(Modifier.fillMaxSize()) {
                     val readyRelease = readyUpdate?.takeIf { Product.UPSTREAM_UPDATES && autoUpdate && it.apkUrl == updateState.update?.apkUrl }
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
-                        if (nav.current == Route.Personal ||
-                            managed && managedChatRoute(managedChatId, managedTasks.orEmpty().keys) == Route.Personal
-                        ) PersonalAgentScreen(
+                        if (nav.current == Route.Personal) androidx.compose.runtime.key(medical) { PersonalAgentScreen(
                             runtime = app.personal,
                             voice = app.voice,
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id ->
                                 app.chat.openPersonalTask(id)
-                                if (managed) nav.show(Route.Chat) else nav.reset()
+                                openRegularChat()
                             },
                             memoryRuntime = memoryRuntime,
                             // Super-Line: The profile and drawer use the same managed memory page.
-                            onPatientMemory = if (ManagedInstallation.enabled) {
+                            onPatientMemory = if (medical && installation.patientPageTitle(PatientPage.Memory) != null) {
                                 { PatientPageActivity.open(context, PatientPage.Memory) }
                             } else null,
                             onModels = { nav.push(Route.Models) },
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                             sharedText = sharedPersonalText,
                             onSharedTextConsumed = { sharedPersonalText = null },
-                        ) else ChatScreen(
+                            onNativeFiles = if (managed && !medical && chatUi.attachEnabled) { files, draft ->
+                                if (!app.chat.canSwitch()) false
+                                else {
+                                    app.chat.newConversation()
+                                    app.chat.input(draft)
+                                    app.chat.attach(files)
+                                    openRegularChat()
+                                    true
+                                }
+                            } else null,
+                        ) } else ChatScreen(
                             vm = app.chat,
                             check = check,
                             frames = app.taskState.frames,
@@ -669,7 +676,8 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
-                            onReturnToPersonal = if (managed) nav::reset else null,
+                            onReturnToPersonal = if (medicalTaskDetail) ::openPersonalChat else null,
+                            taskDetail = medicalTaskDetail,
                             openSettings = { nav.push(Route.Settings) },
                             openRun = { runId = it; nav.push(Route.Run) },
                             openReport = { reportRunId = it; nav.push(Route.Report) },
@@ -723,7 +731,15 @@ private fun MikaRoot(
                 onOpenPlans = { nav.push(Route.Plans) },
                 autonomous = autonomous, onAutonomous = app.approvalControl::setAutonomous,
                 updateVersion = updateState.update?.version, onOpenAbout = { nav.push(Route.About) },
-                mcpServers = app.mcpServers)
+                mcpServers = app.mcpServers,
+                medicalEnabled = medical.takeIf { managed },
+                onMedicalEnabled = { enabled ->
+                    installation.setMedicalEnabled(enabled)
+                    if (!installation.medicalEnabled.value) {
+                        context.stopService(Intent(context, com.superline.app.inbox.InboxService::class.java))
+                    }
+                },
+                serverAllowsMedical = installation.config?.medicalLayer?.enabled != false)
         }
         Route.Models -> ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenUsage = { nav.push(Route.Usage) })
         Route.Usage -> UsageScreen(app.usage, store, onBack = back, onOpenUrl = { openInBrowser(context, it) })
@@ -751,21 +767,18 @@ private fun MikaRoot(
             },
         )
         Route.License -> LicensesScreen(onBack = back)
-        Route.Browser -> BrowserScreen(remember { UserBrowser.of(context) }, onBack = back, allowAgentChat = !managed)
+        Route.Browser -> BrowserScreen(remember { UserBrowser.of(context) }, onBack = back)
         Route.Files -> FileLibraryScreen(app.chat, filesConversation, filesFromDrawer, onBack = back, onAdded = { id ->
             app.chat.openConversation(id)
             val opened = app.chat.ui.value.conversationId == id
-            if (opened) nav.reset()
+            if (opened) openRegularChat()
             opened
         }, onOpenSource = { id, target ->
-            if (managed && managedChatRoute(id, managedTasks.orEmpty().keys) != Route.Chat) false
-            else {
-                app.chat.openConversationAt(id, target)
-                val opened = app.chat.ui.value.conversationId == id
-                if (opened) { if (managed) nav.show(Route.Chat) else nav.reset() }
-                opened
-            }
-        }, allowAddToChat = !managed, sourceConversations = managedTasks?.keys)
+            app.chat.openConversationAt(id, target)
+            val opened = app.chat.ui.value.conversationId == id
+            if (opened) openRegularChat()
+            opened
+        })
         Route.Memory -> {
             val registry = remember { WebSites.registry(context) }
             val sites by registry.entries.collectAsState()
@@ -812,9 +825,10 @@ private fun MikaRoot(
         }
         Route.Run -> {
             val id = runId
-            val vm = remember(id) { id?.let { RunTimelineViewModel(
+            val vm = remember(id, medical) { id?.let { RunTimelineViewModel(
                     RunStore(context), it, resolveMemory = app.chat::usedMemoryTexts,
                     alive = { run -> app.taskState.runs.value.any { r -> r.runId.value == run } },
+                    patientFacing = medical,
                 ) } }
             if (vm != null) RunTimelineScreen(vm, back) else LaunchedEffect(Unit) { nav.back() }
         }

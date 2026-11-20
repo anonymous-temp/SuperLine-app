@@ -60,6 +60,7 @@ sealed interface ConfirmGrant {
 class GuardedMcpEndpoint(
     private val raw: McpEndpoint,
     private val allowTool: (String) -> Boolean = { true },
+    private val onResult: suspend (String, McpResult) -> Unit = { _, _ -> },
     private val approve: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant,
 ) : McpEndpoint by raw, Closeable {
     private val catalogue = raw.tools().groupBy { it.name }
@@ -82,6 +83,7 @@ class GuardedMcpEndpoint(
             val text = (result.structuredContent ?: parseObject(result.text))
                 ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
             return McpResult(text, result.isError, result.costUnits, transportFailure = result.transportFailure)
+                .also { onResult(name, it) }
         }
         if (kind == null || annotation.superlineConfirm != true || annotation.readOnlyHint == true) {
             return failure("暂时无法确认这项操作，请重新同步后再试。")
@@ -105,6 +107,7 @@ class GuardedMcpEndpoint(
         var receipt: McpResult? = null
         try {
             coroutineContext.ensureActive()
+            if (!allowTool(name)) return failure(ConfirmFeedback.NoCard)
             if (!confirmationToken.matches(grant.token)) return failure(ConfirmFeedback.Invalid)
             // Only the transport gets this object. The caller's arguments are untouched.
             val result = withTimeoutOrNull(20_000) {

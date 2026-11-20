@@ -43,7 +43,7 @@ fun PersonalTask.displayDetail(context: Context): String {
         context.getString(R.string.personal_system_task_amendment, detail.removePrefix("补充："))
     } else personalSystemText(context, detailSystemType, detail)
     // Super-Line: Old running records have no type marker and can contain raw model progress.
-    return if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+    return if (com.superline.app.bootstrap.MedicalLayer.isEnabled(context))
         com.superline.app.progress.PatientProgressText.storedDetail(this, shown) else shown
 }
 

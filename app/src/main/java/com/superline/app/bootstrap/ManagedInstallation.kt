@@ -19,9 +19,6 @@ import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
 import com.wangzan101.mika.ui.OnboardingState
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import java.security.MessageDigest
 
 class ManagedInstallation(private val app: MikaApp) {
@@ -30,11 +27,21 @@ class ManagedInstallation(private val app: MikaApp) {
     private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
     private val installationScope = scopeOf(baseUrl, token)
-    val coordinator = client?.let {
-        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), installationScope)
+    private val layer = MedicalLayerState(enabled, prefs.getBoolean("medical_layer_enabled", true)) { value ->
+        prefs.edit().putBoolean("medical_layer_enabled", value).commit()
     }
-    internal fun companyVoice(): CompanyVoiceConfig? =
-        if (config == null) null else CompanyVoiceConfig.read(prefs.getString("record", null), installationScope)
+    internal val medicalEnabled = layer.enabled
+
+    internal fun setMedicalEnabled(enabled: Boolean) {
+        layer.setEnabled(enabled)
+        if (!medicalEnabled.value) confirmationCoordinator?.cancelPending()
+        app.closeInactivePersonal()
+    }
+
+    val coordinator = client?.let {
+        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), installationScope, layer::provision)
+    }
+    internal fun companyVoice(): CompanyVoiceConfig? = CompanyVoiceConfig.read(app)
     val config: BootstrapConfig?
         get() = (coordinator?.state?.value as? BootstrapState.Ready)?.config
 
@@ -42,9 +49,16 @@ class ManagedInstallation(private val app: MikaApp) {
         app.providers.providerKey(ManagedSettings.PROVIDER_ID)
     }
 
+    internal fun skills(plugins: com.wangzan101.mika.core.skills.PluginSkills) =
+        ManagedSkills({ medicalEnabled.value }, { config?.medicalLayer?.skills.orEmpty() }, plugins)
+
     fun model() = app.providers.modelFor(ModelRole.Main)
 
-    internal val confirmation: com.superline.app.confirm.ConfirmCoordinator? by lazy {
+    internal val confirmation get() = if (medicalEnabled.value) confirmationCoordinator else null
+    internal fun confirmationForeground(owner: Any, present: Boolean) {
+        confirmationCoordinator?.foreground(owner, present)
+    }
+    private val confirmationCoordinator: com.superline.app.confirm.ConfirmCoordinator? by lazy {
         client?.let {
             val api = com.superline.app.confirm.ConfirmApi(it)
             val journal = object : com.superline.app.confirm.ConfirmJournal {
@@ -63,11 +77,18 @@ class ManagedInstallation(private val app: MikaApp) {
                 val result = app.mcpServers.managedInternalCall("trial_match_result",
                     kotlinx.serialization.json.JsonObject(mapOf("trial_id" to kotlinx.serialization.json.JsonPrimitive(operation.ref))))
                 com.superline.app.confirm.ConfirmApi.trialRecovery(result)
-            })
+            }, enabled = { medicalEnabled.value })
         }
     }
 
-    internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
+    internal fun patientPageTitle(page: com.superline.app.pages.PatientPage): String? {
+        if (!medicalEnabled.value) return null
+        val pages = config?.medicalLayer?.pages ?: return page.title
+        return pages.firstOrNull { it.id == page.key }?.title?.takeIf(String::isNotBlank)
+    }
+
+    internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) =
+        if (patientPageTitle(page) == null) null else client?.patientPageLink(page)
 
     internal val mcpUrl: String? get() = config?.mcp?.url ?: client?.managedMcpUrl
 
@@ -75,7 +96,7 @@ class ManagedInstallation(private val app: MikaApp) {
         config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
-        if (memoryOwner() != turn.owner) false else try {
+        if (!medicalEnabled.value || memoryOwner() != turn.owner) false else try {
             client?.submitTurn(turn) ?: false
         } catch (e: com.superline.app.net.SuperlineHttpError) {
             // A refused turn would block every later one; only transient statuses are retried.
@@ -84,8 +105,8 @@ class ManagedInstallation(private val app: MikaApp) {
 
     // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
     internal fun readTools(scope: kotlinx.coroutines.CoroutineScope) =
-        if (!enabled) null else com.superline.app.personal.ManagedReadTools(scope, app.mcpServers,
-            { config?.mcp?.takeIf { it.trustReadonly }?.url }, token) {
+        if (!medicalEnabled.value) null else com.superline.app.personal.ManagedReadTools(scope, app.mcpServers,
+            { config?.mcp?.takeIf { medicalEnabled.value && it.trustReadonly }?.url }, token) {
             app.memory.settings().switches.value.useMemory
         }
 
@@ -93,7 +114,7 @@ class ManagedInstallation(private val app: MikaApp) {
     private var cardCache: com.superline.app.cards.CardRepository? = null
 
     @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
-        val active = config?.patient?.id
+        val active = config?.patient?.id?.takeIf { medicalEnabled.value }
         if (active == null || client == null) {
             cardCache = null
             return null
@@ -103,7 +124,7 @@ class ManagedInstallation(private val app: MikaApp) {
     }
 
     private val inbox by lazy {
-        client?.let { com.superline.app.inbox.InboxRuntime(app, it, { config?.patient?.id }, { app.personal }) }
+        client?.let { com.superline.app.inbox.InboxRuntime(app, it, medicalEnabled, { config?.patient?.id }, { app.personal }) }
     }
 
     internal fun inboxForeground(activity: android.app.Activity, active: Boolean) { inbox?.foreground(activity, active) }
@@ -115,26 +136,66 @@ class ManagedInstallation(private val app: MikaApp) {
         return prefs.edit().putBoolean("inbox_permission_requested", true).commit()
     }
 
+    private val reminders = com.superline.app.reminders.ManagedReminders(
+        recorded = { prefs.getBoolean(it, false) },
+        record = { check(prefs.edit().putBoolean(it, true).commit()) },
+        enqueue = { com.wangzan101.mika.task.TriggerRuntime.scheduleManagedReminder(app, it) },
+    )
+
+    internal suspend fun scheduleReminder(name: String, result: com.wangzan101.mika.core.cap.mcp.McpResult) {
+        if (name != "reminder_set" || !medicalEnabled.value) return
+        val owner = memoryOwner() ?: return
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (medicalEnabled.value) reminders.accept(owner, name, result)
+        }
+    }
+
+    // Recover pending receipts after a lost HTTP response or an upgrade from inbox-only reminders.
+    internal suspend fun recoverScheduledReminders() {
+        if (!medicalEnabled.value) return
+        val owner = memoryOwner() ?: return
+        val payload = kotlinx.coroutines.withTimeoutOrNull(8_000) {
+            try {
+                app.mcpServers.managedInternalCall("today", kotlinx.serialization.json.JsonObject(emptyMap()))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (medicalEnabled.value) runCatching { reminders.recover(owner, payload) }
+                .onFailure { android.util.Log.w("SuperLineReminders", "Could not restore local reminders") }
+        }
+    }
+
     private val clock = client?.let { ServerClockRepository(it::today) }
     internal suspend fun serverTime() = clock?.serverTime()
 
-    fun promptContext(): PersonalPromptContext? = config?.let {
-        PersonalPromptContext(
-            identity = """你叫小茵，是 Super-Line 里的个人助手。称呼患者为「${it.patient.alias}」。
-                |${it.assistant.personaPrompt}
-                |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
-                |推演的数字要注明“估计”。日期以本次服务端时间为准。
-                |需要显示工具已返回的卡片时，把三个反引号、superline-card、空格、卡片编号、三个反引号写在独占一行的标记里。""".trimMargin(),
-            greeting = it.openingGreeting(),
-            date = ::serverTime,
-        )
-    }
+    fun promptContext(): PersonalPromptContext? =
+        config?.let { managedPrompt(it, medicalEnabled.value, ::serverTime) }
 
     companion object {
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
         private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
             .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }
     }
+}
+
+internal fun managedPrompt(
+    config: BootstrapConfig,
+    enabled: Boolean,
+    date: suspend () -> com.superline.core.personal.PersonalServerTime?,
+): PersonalPromptContext? = config.takeIf { enabled }?.let {
+    PersonalPromptContext(
+        identity = """你叫小茵，是 Super-Line 里的个人助手。称呼患者为「${it.patient.alias}」。
+            |${it.medicalLayer?.persona ?: it.assistant.personaPrompt}
+            |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
+            |推演的数字要注明“估计”。日期以本次服务端时间为准。
+            |需要显示工具已返回的卡片时，把三个反引号、superline-card、空格、卡片编号、三个反引号写在独占一行的标记里。""".trimMargin(),
+        greeting = it.openingGreeting(),
+        date = date,
+    )
 }
 
 internal class ManagedModelFactory(
@@ -156,18 +217,12 @@ private class AndroidBootstrapSettings(private val app: MikaApp, token: String) 
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
     private val settings = ManagedSettings(app.providers, app.mcpServers, token)
 
-    private val recordJson = Json { ignoreUnknownKeys = true }
+    override fun load() = prefs.getString("record", null)?.let(::decodeBootstrapRecord)
 
-    override fun load() = prefs.getString("record", null)?.let { recordJson.decodeFromString<BootstrapRecord>(it) }
-    override fun hasVoiceConfig(scope: String) = CompanyVoiceConfig.read(prefs.getString("record", null), scope) != null
+    override fun shouldRefresh(record: BootstrapRecord) = true
 
-    override fun save(record: BootstrapRecord) = saveWithVoice(record, null)
-
-    override fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) {
-        // Persist only the voice fields consumed by A8, beside the existing typed configuration.
-        val fields = recordJson.encodeToJsonElement(BootstrapRecord.serializer(), record).jsonObject
-        val saved = CompanyVoiceConfig.addToRecord(fields, voice)
-        check(prefs.edit().putString("record", saved.toString()).commit())
+    override fun save(record: BootstrapRecord) {
+        check(prefs.edit().putString("record", encodeBootstrapRecord(record)).commit())
     }
 
     override fun matches(config: BootstrapConfig) = settings.matches(config)
@@ -175,7 +230,7 @@ private class AndroidBootstrapSettings(private val app: MikaApp, token: String) 
     override fun install(config: BootstrapConfig, previous: BootstrapConfig?) {
         settings.installProvider(config)
         settings.installMcp(config)
-        FeatureFlags.get(app).setPersonalStart(true, durable = true)
+        if (previous == null) FeatureFlags.get(app).setPersonalStart(true, durable = true)
         OnboardingState(app).markModelSetupDone(durable = true)
     }
 }
@@ -188,6 +243,7 @@ internal class ManagedSettings(
     fun matches(config: BootstrapConfig): Boolean =
         providers.provider(PROVIDER_ID)?.baseUrl == config.model.baseUrl &&
             providers.providerKey(PROVIDER_ID) == token &&
+            providers.configFor(ModelRole.Main)?.let { it.providerId == PROVIDER_ID && it.model == config.model.main } == true &&
             mcp.servers.value.singleOrNull { it.id == MCP_ID } == mcpConfig(config) &&
             mcp.token(MCP_ID) == token
 
@@ -225,6 +281,8 @@ internal class ManagedSettings(
         name = Product.NAME,
         url = config.mcp.url,
         allowLocalHttp = config.mcp.allowLocalHttp,
+        enabled = config.medicalLayer?.enabled != false,
+        allowedTools = config.medicalLayer?.toolGroups?.values?.flatten()?.distinct(),
         trust = if (config.mcp.trustReadonly) "trust-annotations" else "restricted",
     )
 

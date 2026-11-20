@@ -98,6 +98,8 @@ class McpServerStore(
     // Super-Line: Verify the provisioned destination before loading its bearer.
     private val managedUrl: (() -> String?)? = null,
     // Super-Line: Only this factory can access the unwrapped managed transport.
+    private val managedLayerEnabled: () -> Boolean = { true },
+    private val managedReminder: suspend (String, com.wangzan101.mika.core.cap.mcp.McpResult) -> Unit = { _, _ -> },
     private val managedMemoryEnabled: () -> Boolean = { true },
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
         // Super-Line: Tell the model when the native confirmation surface is unavailable.
@@ -215,7 +217,7 @@ class McpServerStore(
 
     /** 刷新所有启用 server 的状态(并行)。 */
     suspend fun testAll() = coroutineScope {
-        _servers.value.filter { it.enabled }.map { config -> async { test(config) } }.awaitAll()
+        enabledServers().map { config -> async { test(config) } }.awaitAll()
     }
 
     /**
@@ -238,7 +240,8 @@ class McpServerStore(
         workspace: String = SETTINGS_WORKSPACE,
         budgetMs: Long = CONNECT_BUDGET_MS,
     ): McpConnections {
-        val enabled = _servers.value.filter { it.enabled }
+        // Super-Line: An inactive medical layer never opens the provisioned MCP route.
+        val enabled = enabledServers()
         val done = ConcurrentHashMap<String, Result<McpConnection>>()
         try {
             withTimeoutOrNull(budgetMs) {
@@ -306,7 +309,8 @@ class McpServerStore(
 
     // Super-Line: Internal memory and trial recovery share the protected transport.
     internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
-        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result"))
+        check(managedLayerEnabled())
+        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result", "today"))
         val config = _servers.value.single { it.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID && it.enabled }
         check(config.url == managedUrl?.invoke())
         val endpoint = open(config, authHeaders(config), SETTINGS_WORKSPACE, internalMemory = true).getOrThrow()
@@ -319,7 +323,7 @@ class McpServerStore(
         val id = com.superline.app.bootstrap.ManagedSettings.MCP_ID
         val config = servers.value.singleOrNull { it.id == id } ?: return null
         return config.takeIf {
-            url != null && url == managedUrl?.invoke() && it.url == url && it.enabled &&
+            managedLayerEnabled() && url != null && url == managedUrl?.invoke() && it.url == url && it.enabled &&
                 it.transport == "streamable-http" && it.auth == "token" && it.headers.isEmpty() &&
                 it.trust == "trust-annotations" && validate(it) == null &&
                 expectedToken.isNotBlank() && token(id) == expectedToken
@@ -330,6 +334,13 @@ class McpServerStore(
         if (managedReadConfig(config.url, expectedToken) != config) null
         else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE, patientRecordWrites = true).getOrNull()
 
+    private fun enabledServers(): List<McpServerConfig> =
+        _servers.value.filter { it.enabled && (!isManagedServer(it) || managedLayerEnabled()) }
+
+    private fun isManagedServer(config: McpServerConfig): Boolean =
+        managedUrl != null && (config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID ||
+            isManagedMcpRoute(config.url, managedUrl.invoke()))
+
     private suspend fun open(
         config: McpServerConfig,
         headers: Map<String, String>,
@@ -338,8 +349,8 @@ class McpServerStore(
         patientRecordWrites: Boolean = false,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
         // Super-Line: Match the authenticated destination even under a different settings ID.
-        val isManaged = isManagedMcpRoute(config.url, managedUrl?.invoke())
-        if (isManaged) {
+        if (isManagedServer(config)) {
+            check(managedLayerEnabled() && config.url == managedUrl?.invoke())
             check(config.transport == "streamable-http" && config.auth == "token")
             HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
@@ -349,10 +360,12 @@ class McpServerStore(
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
-                    (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
+                    managedLayerEnabled() &&
+                        (internalMemory || config.allowedTools == null || name in config.allowedTools) &&
+                        (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&
                             (internalMemory || name !in setOf("mem_remember", "mem_forget")))
-                }, approve = managedConfirm)
+                }, approve = managedConfirm, onResult = managedReminder)
             }
         } else when (config.transport) {
             "stdio" -> {
@@ -384,9 +397,8 @@ class McpServerStore(
     private suspend fun authHeaders(config: McpServerConfig): Map<String, String> {
         if (config.transport == "stdio") return emptyMap()
         // Super-Line: The managed bearer is scoped to the single provisioned URL.
-        if (managedUrl != null && (config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID ||
-                isManagedMcpRoute(config.url, managedUrl.invoke()))) {
-            check(config.url == managedUrl.invoke() && config.auth == "token" &&
+        if (isManagedServer(config)) {
+            check(managedLayerEnabled() && config.url == managedUrl?.invoke() && config.auth == "token" &&
                 config.transport == "streamable-http" && config.headers.isEmpty())
             return mapOf("Authorization" to "Bearer ${BuildConfig.SUPERLINE_DEVICE_TOKEN}")
         }

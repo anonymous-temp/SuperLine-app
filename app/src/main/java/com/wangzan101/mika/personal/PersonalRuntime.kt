@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.util.AtomicFile
 import com.wangzan101.mika.MikaApp
 import com.superline.app.bootstrap.BootstrapState
-import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.memory.ServerPersonalMemory
 import com.superline.core.personal.drainPersonalTurns
 import com.wangzan101.mika.capsule.previewFrames
@@ -68,9 +67,10 @@ class FilePersonalStore(file: File) : PersonalStore {
 internal data class PersonalPhonePreview(val conversationId: String, val frame: Bitmap)
 
 /** Process-owned chat coordinator; execution/approvals/recovery remain with TaskService. */
-class PersonalRuntime(private val app: MikaApp) {
+class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = false) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val store = FilePersonalStore(File(app.filesDir, "personal/main-v1.json"))
+    val store = app.personalStore(medical)
+    internal fun close() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
     private val replays by lazy { PersonalReplayStore(File(app.filesDir, "personal/replays")) }
     private val actions = object : PersonalActions {
         override fun start(conversationId: String, goal: String) {
@@ -101,7 +101,7 @@ class PersonalRuntime(private val app: MikaApp) {
         }
     }
     // Super-Line: Bind memory and the delivery queue to the same provisioned patient.
-    private val managed = app.managedInstallation.takeIf { ManagedInstallation.enabled }
+    private val managed = app.managedInstallation.takeIf { medical }
     private val memorySettings by lazy { app.memory.settings().switches }
     private val serverMemory = managed?.let {
         ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }) { name, arguments ->
@@ -110,9 +110,9 @@ class PersonalRuntime(private val app: MikaApp) {
     }
 
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
-    private val readTools = app.managedInstallation.readTools(scope)
+    private val readTools = managed?.readTools(scope)
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
-        promptContext = app.managedInstallation.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
+        promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
         turnOwner = {
             managed?.memoryOwner()?.takeIf {
                 memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
@@ -131,6 +131,19 @@ class PersonalRuntime(private val app: MikaApp) {
     internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
         shouldNotify: () -> Boolean,
     ) = submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message, shouldNotify) } }
+
+    // Super-Line: The server still sends its legacy reminder for older apps; advance the cursor silently.
+    internal suspend fun skipInboxReminder(patient: String, id: Long) = submit.withLock {
+        withContext(Dispatchers.IO) {
+            store.update {
+                val inbox = it.inbox
+                check(inbox.patient == null || inbox.patient == patient)
+                if (id <= inbox.cursor) it else it.copy(inbox = inbox.copy(
+                    patient = patient, cursor = id, pendingAcks = inbox.pendingAcks + id,
+                ))
+            }
+        }
+    }
 
     internal suspend fun notificationCompleted(id: Long) = submit.withLock {
         withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.notificationCompleted(id)) } }
@@ -169,7 +182,7 @@ class PersonalRuntime(private val app: MikaApp) {
             installation.coordinator?.let { bootstrap ->
                 scope.launch {
                     val activeOwner = combine(bootstrap.state, memorySettings) { state, switches ->
-                        if (switches.useMemory && switches.autoRemember)
+                        if (installation.medicalEnabled.value && switches.useMemory && switches.autoRemember)
                             installation.memoryOwner((state as? BootstrapState.Ready)?.config) else null
                     }
                     drainPersonalTurns(store, activeOwner, installation::submitTurn)
@@ -242,7 +255,7 @@ class PersonalRuntime(private val app: MikaApp) {
                 val current = run?.state?.value
                 val pair = when (current) {
                     // Super-Line: Give active task cards and historical task details the same status text.
-                    is TaskState.Running -> "running" to if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+                    is TaskState.Running -> "running" to if (medical)
                         com.superline.app.progress.PatientProgressText.running(current)
                     else (current.narration ?: current.reason ?: current.note)
                     is TaskState.WaitingInput -> "needs_you" to current.prompt
@@ -260,7 +273,7 @@ class PersonalRuntime(private val app: MikaApp) {
                     agent.updateTask(task.id, if (persisted.runSucceeded == true) "completed" else "failed",
                         result = persisted.reply, serverTime = managed?.serverTime())
                 } else agent.updateTask(task.id, pair.first, pair.second, detailSystemType = when (current) {
-                    is TaskState.Running -> if (com.superline.app.bootstrap.ManagedInstallation.enabled) "patient_progress" else null
+                    is TaskState.Running -> if (medical) "patient_progress" else null
                     is TaskState.WaitingConfirmation -> "wait_confirmation"
                     is TaskState.Terminal -> "saving"
                     null, TaskState.Idle -> "waiting"

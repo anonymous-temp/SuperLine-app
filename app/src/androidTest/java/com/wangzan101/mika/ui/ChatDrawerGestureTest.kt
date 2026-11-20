@@ -95,7 +95,7 @@ class ChatDrawerGestureTest {
     private fun show(
         rtl: Boolean = false, scrollable: Boolean = false, realChat: Boolean = false,
         readHistory: (() -> List<ConversationSummary>)? = null,
-        managed: Boolean = false,
+        medical: Boolean = false,
     ) {
         compose.runOnUiThread { compose.activity.systemBarsFor(dark = false) }
         store.append("sample", Turn("侧拉交互验收", "这是一条本地测试对话", "succeeded"))
@@ -113,7 +113,7 @@ class ChatDrawerGestureTest {
                             vm, Prerequisites.Check(emptyList()), reduceMotion = true,
                             conversations = readHistory ?: { store.list() }, conversationChanges = store.changes,
                             onSettings = {},
-                            managedTasks = if (managed) emptyMap() else null,
+                            onPatientPage = if (medical) ({ _ -> }) else null,
                         ) { open ->
                             Column(Modifier.fillMaxSize().onGloballyPositioned {
                                 chatX = it.positionInRoot().x
@@ -410,11 +410,11 @@ class ChatDrawerGestureTest {
         compose.onNodeWithTag("composer-field").assertIsDisplayed()
     }
 
-    @Test fun managedDrawerHidesNewConversationAndGeneralHistory() {
-        show(managed = true)
+    @Test fun medicalDrawerRetainsNewConversationAndGeneralHistory() {
+        show(medical = true)
         compose.onNodeWithTag("open-drawer").performClick()
-        compose.onNodeWithTag("drawer").assertIsDisplayed()
-        compose.onNodeWithContentDescription("新对话").assertDoesNotExist()
-        compose.onNodeWithText("侧拉交互验收").assertDoesNotExist()
+        compose.onNodeWithContentDescription("新对话").assertExists()
+        compose.onNodeWithText("侧拉交互验收", substring = true).assertExists()
+        compose.onNodeWithText("我的轨迹").assertExists()
     }
 }

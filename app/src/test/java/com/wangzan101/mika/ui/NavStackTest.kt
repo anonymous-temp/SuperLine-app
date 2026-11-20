@@ -6,36 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NavStackTest {
-    @Test fun managedNavigationOpensOnlyOwnedTasksAndReturnsToXiaoyin() {
-        val owned = setOf("owned-task")
+    @Test fun managedPersonalHomeOpensNormalChatAndNativeReminderLinks() {
         val nav = NavStack(root = Route.Personal)
-        assertEquals(Route.Personal, nav.current)
-        for (id in listOf(null, "personal-main", "old-general-chat", "unrecognized-task")) {
-            assertEquals(Route.Personal, managedChatRoute(id, owned))
+        val opened = mutableListOf<String>()
+        for (id in listOf("ordinary-chat", "delegated-task", "sl-reminder-patient-41")) {
+            nav.push(Route.Plans)
+            nav.openConversationEntry(id, opened::add)
+            assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
+            assertTrue(nav.back())
         }
-        nav.show(managedChatRoute("owned-task", owned))
-        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
-        assertTrue(nav.back())
-        assertEquals(Route.Personal, nav.current)
-        nav.push(Route.Settings)
-        nav.reset()
+        nav.openConversationEntry("personal-main", opened::add)
         assertEquals(listOf(Route.Personal), nav.stack)
-    }
-
-    @Test fun managedPlanAndScreenLinksOnlyOpenOwnedTaskDetails() {
-        val nav = NavStack(root = Route.Personal)
-        val openedTasks = mutableListOf<String>()
-        val owned = setOf("owned-task")
-
-        nav.push(Route.Plans)
-        nav.openManagedChat("old-plan-chat", owned) { openedTasks.add(it) }
-        assertEquals(listOf(Route.Personal), nav.stack)
-        assertTrue(openedTasks.isEmpty())
-
-        nav.pushFromDrawer(Route.Screens)
-        nav.openManagedChat("owned-task", owned) { openedTasks.add(it) }
-        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
-        assertEquals(listOf("owned-task"), openedTasks)
+        assertEquals(listOf("ordinary-chat", "delegated-task", "sl-reminder-patient-41"), opened)
     }
 
     @Test fun backReturnsToWhereYouCameFrom() {

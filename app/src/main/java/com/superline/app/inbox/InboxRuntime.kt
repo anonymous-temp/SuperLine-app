@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.*
 internal class InboxRuntime(
     app: Application,
     private val client: SuperlineClient,
+    private val medicalEnabled: StateFlow<Boolean>,
     private val patientId: () -> String?,
     private val personal: () -> PersonalRuntime,
 ) {
@@ -51,7 +52,9 @@ internal class InboxRuntime(
             val deliveryActive = combine(visible, startedService) { activities, active ->
                 activities.isNotEmpty() || active
             }.distinctUntilChanged()
-            combine(deliveryActive, defaultNetwork) { active, network -> active to network }
+            combine(deliveryActive, medicalEnabled, defaultNetwork) { active, enabled, network ->
+                (active && enabled) to network
+            }.distinctUntilChanged()
                 .collectLatest { (active, _) ->
                     if (!active) return@collectLatest
                     val patient = patientId() ?: return@collectLatest
@@ -75,6 +78,7 @@ internal class InboxRuntime(
 
     private fun createConsumer(runtime: PersonalRuntime, patient: String): InboxConsumer {
         suspend fun notifyPending() {
+            if (!medicalEnabled.value) return
             val inbox = runtime.state.value.inbox
             check(inbox.patient == null || inbox.patient == patient)
             InboxNotificationPolicy.drain(patient, inbox.pendingNotifications,
@@ -87,8 +91,15 @@ internal class InboxRuntime(
             cursor = {
                 runtime.state.value.inbox.also { check(it.patient == null || it.patient == patient) }
             },
-            fetch = client::inbox,
-            accept = { message -> runtime.receiveInbox(patient, message) { visible.value.isEmpty() } },
+            fetch = { since ->
+                if (!medicalEnabled.value) throw CancellationException("Medical layer disabled")
+                client.inbox(since)
+            },
+            accept = { message ->
+                if (!medicalEnabled.value) throw CancellationException("Medical layer disabled")
+                if (message.kind == "reminder") runtime.skipInboxReminder(patient, message.id)
+                else runtime.receiveInbox(patient, message) { visible.value.isEmpty() }
+            },
             ack = client::ackInbox,
             acked = runtime::ackInbox,
             unauthorized = { it is SuperlineHttpError && it.status in setOf(401, 403) },

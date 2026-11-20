@@ -127,15 +127,17 @@ class ChatViewModelTest {
         runCurrent()
     }
 
-    @Test fun managedTaskDetailOnlySendsAnswersToAnExistingTask() = runTest {
+    @Test fun taskDetailSteersAndAnswersExistingTasks() = runTest {
         val vm = vm()
-        assertFalse(vm.send("新任务", ok, answerOnly = true))
+        assertFalse(vm.send("新任务", ok, forceSteer = true))
         assertTrue(calls.isEmpty())
         assertTrue(vm.send("已有任务", ok))
-        runCurrent()
-        assertFalse(vm.send("另一个任务", ok, answerOnly = true))
+        emit(TaskState.Running(1, "", "phone_launch_app"))
+        vm.setFollowUpMode(FollowUpMode.Queue)
+        assertTrue(vm.send("补充要求", ok, forceSteer = true))
+        assertTrue(calls.any { it == "steer:补充要求" })
         emit(TaskState.WaitingInput("上午还是下午？", null))
-        assertTrue(vm.send("上午", ok, answerOnly = true))
+        assertTrue(vm.send("上午", ok, forceSteer = true))
         assertEquals(listOf("start:已有任务"), calls.filter { it.startsWith("start:") })
         assertTrue(calls.any { it.startsWith("answer") && it.endsWith(":上午") })
     }
