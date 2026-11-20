@@ -52,8 +52,16 @@ class PersonalTransportTest {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
             server.enqueue(MockResponse().setBody(server.bootstrap().replaceFirst("{",
-                """{"medical_layer":{"enabled":false,"persona":"医学人设"},""")))
-            val config = client.bootstrap()
+                """{"clock":{"today":"2026-11-20","server_time":"2026-11-20T10:00:00+08:00"},
+                    "voice":{"finish_timeout_s":30},"documents":{"upload_url":"${server.loopbackUrl("/app/v1/uploads")}"},
+                    "medical_layer":{"enabled":false,"persona":"医学人设","quick_actions":[]},""")))
+            val config = client.bootstrap(onVoice = { voice ->
+                assertEquals(JsonPrimitive(30), voice?.get("finish_timeout_s"))
+            }, onComposer = { bootstrap ->
+                assertEquals(JsonArray(emptyList()), bootstrap["medical_layer"]?.jsonObject?.get("quick_actions"))
+                assertEquals(JsonPrimitive(server.loopbackUrl("/app/v1/uploads").toString()), bootstrap["documents"]?.jsonObject?.get("upload_url"))
+            })
+            assertEquals("2026-11-20", config.clock.today)
             assertEquals(false, config.medicalLayer?.enabled)
             assertEquals("医学人设", config.personalPersona)
             assertEquals("好好听他说话", config.copy(medicalLayer = null).personalPersona)

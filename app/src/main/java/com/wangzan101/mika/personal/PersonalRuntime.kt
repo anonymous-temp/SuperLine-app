@@ -178,8 +178,8 @@ class PersonalRuntime(private val app: MikaApp) {
             }
         }
         // Super-Line: Warm the managed catalogue independently of the first question.
-        scope.launch { if (managed != null && com.superline.app.bootstrap.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
-        scope.launch { if (managed?.config != null && com.superline.app.bootstrap.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
+        scope.launch { if (managed != null && com.superline.app.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
+        scope.launch { if (managed?.config != null && com.superline.app.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }
@@ -217,6 +217,11 @@ class PersonalRuntime(private val app: MikaApp) {
     }
     private val submit = Mutex()
     suspend fun send(text: String) = submit.withLock { withContext(Dispatchers.IO) { agent.send(text) } }
+    // Super-Line: The lab receipt is context from the app, never a patient turn.
+    internal suspend fun recordLabOutcome(proposal: String, written: Int?) = submit.withLock {
+        withContext(Dispatchers.IO) { agent.recordLabOutcome(proposal, written) }
+    }
+
     fun stop(id: String) {
         scope.launch {
             runCatching {

@@ -25,7 +25,9 @@ import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -47,6 +49,7 @@ class SuperlineClient(
     // request reaches the server, so API calls never reuse an idle connection.
     private val apiHttp = direct.newBuilder().connectionPool(singleUseConnections())
         .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
+    private val uploadHttp = apiHttp.newBuilder().callTimeout(45, TimeUnit.SECONDS).build()
     private val inboxHttp = direct.newBuilder().connectionPool(ConnectionPool()).callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS)
@@ -63,9 +66,12 @@ class SuperlineClient(
             }
         }.build()
 
-    suspend fun bootstrap(): BootstrapConfig = bootstrap { }
+    suspend fun bootstrap(): BootstrapConfig = bootstrap({}, {})
 
-    internal suspend fun bootstrap(onVoice: (JsonObject?) -> Unit): BootstrapConfig {
+    internal suspend fun bootstrap(
+        onVoice: (JsonObject?) -> Unit,
+        onComposer: (JsonObject) -> Unit,
+    ): BootstrapConfig {
         val root = get("/app/v1/bootstrap")
         val patient = root.obj("patient")
         val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
@@ -106,7 +112,18 @@ class SuperlineClient(
                     persona = (layer?.get("persona") as? JsonPrimitive)?.stringOrNull(),
                 )
             },
-        ).also { onVoice(root["voice"] as? JsonObject) }
+        ).also {
+            onVoice(root["voice"] as? JsonObject)
+            onComposer(root)
+        }
+    }
+
+    internal suspend fun uploadDocument(url: String, name: String, file: RequestBody): JsonObject {
+        val path = "/app/v1/uploads"
+        val target = endpoint(url, path).toHttpUrl()
+        val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file", name, file).build()
+        return uploadHttp.newCall(request(path).url(target).post(multipart).build()).read(::jsonBody)
     }
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage): HttpUrl {

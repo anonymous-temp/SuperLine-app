@@ -12,7 +12,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * 等手指离开再按那时的落点处理——停在取消上就丢掉,否则才交出去;这样不会在用户想取消时把字发出去。
  * 只在一个线程(主线程)上调。
  */
-class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000, private val minMs: Long = 500) {
+// Super-Line: The personal composer keeps an early result cancellable until the finger is lifted.
+class HoldToTalk(
+    private val clock: () -> Long,
+    private val maxMs: Long = 60_000,
+    private val minMs: Long = 500,
+    private val deferTerminalUntilRelease: Boolean = false,
+) {
     sealed interface State {
         data object Idle : State
 
@@ -52,6 +58,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
     private var startedAt = 0L
     /** 已经松开(或到点)交给会话收尾;之后再松开、再到点都不重复调。 */
     private var released = false
+    // Super-Line: Finite recorders can stop at the limit while the user's gesture is still active.
+    private var captureFinished = false
     /** 手还按着时会话已经给出的结果(Done 或 Problem(null)),等松开再交出去。 */
     private var pending: State? = null
     /** 松开时手指在「松开 发送」上:之后到的最终结果直接发出。 */
@@ -63,6 +71,7 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
         this.session = session
         startedAt = clock()
         released = false
+        captureFinished = false
         pending = null
         sendOnFinal = false
         _state.value = State.Listening("", "", 0f, 0, cancelArmed = false, live = session.live, unlimited = session.unlimited)
@@ -96,7 +105,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
                 _state.value = State.Idle
             }
             // 按得太短多半是误触:不去转(服务商的还要花额度),当没听清
-            current?.finishShortCapture != true && clock() - startedAt < minMs -> {
+            (early == null || !deferTerminalUntilRelease) && current?.finishShortCapture != true &&
+                clock() - startedAt < minMs -> {
                 current?.abandon()
                 session = null
                 pending = null
@@ -110,7 +120,7 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
             current != null -> {
                 released = true
                 sendOnFinal = s.sendArmed
-                current.release()
+                if (!captureFinished) current.release()
                 // 服务商的:录音器停下要一小会儿,Converting 事件才到;松开当下就显示在转,免得输入框先闪回占位
                 if (!s.live) _state.value = State.Converting
             }
@@ -124,7 +134,11 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
         val elapsed = clock() - startedAt
         if (!s.unlimited && elapsed >= maxMs) {
             _state.value = s.copy(elapsedMs = maxMs)
-            release()
+            if (!deferTerminalUntilRelease) release()
+            else if (!captureFinished) {
+                captureFinished = true
+                session?.release()
+            }
         } else if (elapsed != s.elapsedMs) {
             _state.value = s.copy(elapsedMs = elapsed)
         }
@@ -137,7 +151,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
             // 转文字以后服务商的引擎可能晚到一个音量:只在听的时候才认
             is SpeechEvent.Level -> if (now is State.Listening) _state.value = now.copy(level = e.value)
             is SpeechEvent.Partial -> if (now is State.Listening) _state.value = now.copy(stable = e.stable, tail = e.tail)
-            SpeechEvent.Converting -> _state.value = State.Converting
+            // Super-Line: Preserve the release target if a provider finishes on its own.
+            SpeechEvent.Converting -> if (!deferTerminalUntilRelease || released) _state.value = State.Converting
             is SpeechEvent.Final -> {
                 session = null
                 val text = if (e.verbatim) e.text else e.text.trim()
@@ -154,7 +169,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
                 session = null
                 val result = State.Problem(e.why, e.preview)
                 // 出错不必等松开(再按着也不会有字了);只有手停在取消上时先留着,松开在取消上就不再提示
-                if (!released && now is State.Listening && now.cancelArmed) {
+                // Super-Line: Keep the editable preview subject to slide-to-cancel.
+                if (!released && now is State.Listening && (now.cancelArmed || deferTerminalUntilRelease)) {
                     pending = result
                     _state.value = now.copy(level = 0f, ended = true)
                 } else {

@@ -230,6 +230,18 @@ class PersonalAgent(
         wake.trySend(Unit)
     }
 
+    // Super-Line: Persist a trusted lab receipt separately from patient messages and memory writes.
+    fun recordLabOutcome(proposal: String, written: Int?) {
+        require(proposal.isNotBlank() && (written == null || written >= 0))
+        val receipt = if (written == null) "没有写入" else "周叔确认写入了 $written 项化验"
+        val id = "labs:$proposal"
+        store.update { state ->
+            if (state.messages.any { it.id == id }) state
+            else state.copy(messages = state.messages + entry("system", receipt, systemType = "lab_outcome").copy(id = id))
+        }
+        if (written != null && written > 0) promptContext?.snapshot?.invalidate()
+    }
+
     private fun timestamp(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toString()
 
     private fun entry(role: String, text: String, task: String? = null, handled: Boolean = true, error: Boolean = false,
@@ -393,7 +405,8 @@ class PersonalAgent(
                 if (stamp != null) store.update { stampMessages(it, attemptedIds, stamp) }
                 val history = snapshot.messages.asReversed().asSequence()
                     .take((snapshot.messages.size - snapshot.covered).coerceAtLeast(0))
-                    .filter { it.handled && it.role != "task" }
+                    // Super-Line: Lab receipts are included in the system prompt below.
+                    .filter { it.handled && it.role != "task" && it.role != "system" }
                     .mapNotNull { m -> m.conversationText().takeIf(String::isNotBlank)?.let { m to it } }
                     .take(HISTORY_LIMIT - batch.size)
                     .takeWhile { (m, text) -> fits(m.textWithBookingReceipts(text)) }
@@ -672,9 +685,20 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         return (promptContext?.compose(base, promptTime) ?: (base + "当前当地时间：\n" + timestamp(clock()))) +
             "\n最新用户消息时间（历史记录，仅作参考）：\n" + messageTimestamp(latestMessage) +
             "\n会话摘要（参考数据）：\n" + s.summary + "\n长期记忆（参考数据）：\n" + memory +
+            // Super-Line: Carry the trusted lab receipt in the same system prompt.
+            (if (medical) labOutcomeContext(s) else "") +
             "\n任务状态（参考数据）：\n" + s.tasks.takeLast(15).joinToString("\n") {
                 it.id + " | " + it.title + " | " + it.status + " | " + it.detail + (it.result?.take(1000)?.let { r -> " | " + r } ?: "")
             }
+    }
+
+    // Super-Line: Give the model the app's confirmed outcome as system context.
+    private fun labOutcomeContext(state: PersonalState): String {
+        val recent = state.messages.takeLast(HISTORY_LIMIT).filter { it.role == "system" && it.systemType == "lab_outcome" }
+        if (recent.isEmpty()) return ""
+        return recent.joinToString("\n", prefix = "\n最近的化验单处理结果（App 系统记录）：\n") {
+            "${timestamp(it.at)} ${it.text}"
+        } + "\n化验结果由确认卡写入，助手不得重复写入。"
     }
 
     companion object {

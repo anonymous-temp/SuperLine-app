@@ -27,6 +27,9 @@ interface BootstrapSettings {
     fun save(record: BootstrapRecord)
     fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) = save(record)
     fun hasVoiceConfig(scope: String): Boolean = true
+    fun hasComposerConfig(): Boolean = true
+    fun saveWithExtensions(record: BootstrapRecord, voice: JsonObject?, bootstrap: JsonObject?) =
+        saveWithVoice(record, voice)
 }
 
 class BootstrapCoordinator(
@@ -65,12 +68,15 @@ class BootstrapCoordinator(
     private suspend fun loadOrInstall(): BootstrapState {
         val saved = settings.load()
         val ready = saved?.takeIf { it.scope == scope && it.version == 1 && it.complete && settings.matches(it.config) }
-        if (ready != null && ready.config.medicalLayer != null && settings.hasVoiceConfig(scope)) return BootstrapState.Ready(ready.config)
+        if (ready != null && ready.config.medicalLayer != null && settings.hasVoiceConfig(scope) && settings.hasComposerConfig()) {
+            return BootstrapState.Ready(ready.config)
+        }
         var voice: JsonObject? = null
+        var bootstrap: JsonObject? = null
         val config = try {
-            client.bootstrap { voice = it }
+            client.bootstrap(onVoice = { voice = it }, onComposer = { bootstrap = it })
         } catch (e: IOException) {
-            // A legacy cache without voice can still open the app offline.
+            // A legacy cache can still open the app offline while the optional fields are unavailable.
             if (ready != null && (e !is SuperlineHttpError || e.status != 401 && e.status != 403)) {
                 return BootstrapState.Ready(ready.config)
             }
@@ -81,10 +87,10 @@ class BootstrapCoordinator(
             return BootstrapState.Failed(BootstrapFailure.PatientChanged)
         }
         val pending = BootstrapRecord(scope, config, complete = false)
-        settings.saveWithVoice(pending, voice)
+        settings.saveWithExtensions(pending, voice, bootstrap)
         settings.install(config, saved?.config)
         check(settings.matches(config))
-        settings.saveWithVoice(pending.copy(complete = true), voice)
+        settings.saveWithExtensions(pending.copy(complete = true), voice, bootstrap)
         return BootstrapState.Ready(config)
     }
 }

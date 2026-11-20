@@ -1,0 +1,485 @@
+package com.superline.app.composer
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.voice.VoiceDraft
+import com.wangzan101.mika.ui.HeardText
+import com.wangzan101.mika.ui.VoiceHold
+import com.wangzan101.mika.ui.VoiceSheetHost
+import com.wangzan101.mika.ui.VoiceWave
+import com.wangzan101.mika.ui.rememberVoiceHold
+import com.wangzan101.mika.ui.voiceState
+import com.wangzan101.mika.ui.theme.MikaIcons
+import com.wangzan101.mika.ui.theme.MikaSpace
+import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.theme.MikaType
+import com.wangzan101.mika.voice.HoldToTalk
+import com.wangzan101.mika.voice.VoiceSource
+
+internal enum class ComposerLayout {
+    Voice, Text;
+
+    fun forDraft(draft: String) = if (draft.isNotEmpty()) Text else this
+}
+
+internal fun composerShowsSend(draft: String) = draft.isNotBlank()
+internal fun composerCancelsVoice(up: Float, threshold: Float) = up >= threshold
+
+@Composable
+internal fun PersonalComposer(
+    text: String,
+    onText: (String) -> Unit,
+    onSend: (text: String, consumeDraft: Boolean) -> Unit,
+    voice: VoiceSource,
+    onPickSpeech: () -> Unit,
+    onVoiceHolding: (Boolean) -> Unit,
+    installation: ManagedInstallation?,
+    onNativeAttachment: (Uri, String) -> Boolean,
+    onLabOutcome: suspend (proposal: String, written: Int?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MikaTheme.colors
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val requester = remember { FocusRequester() }
+    var layout by rememberSaveable { mutableStateOf(ComposerLayout.Voice) }
+    var focusEditor by remember { mutableStateOf(false) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
+    var attachmentSheet by rememberSaveable { mutableStateOf(false) }
+    val attachments = rememberAttachmentFlow(installation, onNativeAttachment, onLabOutcome)
+    val quickActions = attachments.quickActions
+    val mode = layout.forDraft(text)
+    var insertion by remember { mutableStateOf<VoiceDraft?>(null) }
+    var handsFree by remember { mutableStateOf(false) }
+    fun edit() {
+        layout = ComposerLayout.Text
+        focusEditor = true
+    }
+    fun closeEditor() {
+        focusEditor = false
+        layout = ComposerLayout.Voice
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+    fun send(message: String, consumeDraft: Boolean) {
+        if (!composerShowsSend(message)) return
+        if (consumeDraft || text.isBlank()) closeEditor()
+        onSend(message, consumeDraft)
+    }
+    val onVoiceText: (String) -> Unit = { spoken ->
+        insertion?.let { snapshot ->
+            val merged = snapshot.withSpeech(spoken)
+            field = TextFieldValue(merged, TextRange(snapshot.cursorAfter(spoken)))
+            layout = ComposerLayout.Text
+            onText(merged)
+        }
+        insertion = null
+    }
+    val onVoiceSend: (String) -> Unit = { spoken ->
+        insertion?.let { send(it.withSpeech(spoken), true) }
+        insertion = null
+    }
+    val hold = rememberVoiceHold(
+        voice,
+        onText = onVoiceText,
+        onSend = onVoiceSend,
+        onBegin = { insertion = VoiceDraft(shown.text, shown.selection.end) },
+        deferTerminalUntilRelease = true,
+    )
+    val state = voiceState(hold)
+    val holding = hold?.holding == true
+    val voiceBusy = holding || state != HoldToTalk.State.Idle
+    val available = !voiceBusy && !attachments.busy
+    val voiceTap: () -> Unit = {
+        if (holding && handsFree) {
+            hold?.hold?.aim(cancel = false, send = mode == ComposerLayout.Voice)
+            hold?.end()
+        } else if (available) edit()
+    }
+    val dictate: () -> Unit = {
+        if (holding && handsFree) hold?.end()
+        else if (available) {
+            hold?.begin()
+            handsFree = hold?.holding == true
+        }
+    }
+    LaunchedEffect(holding) {
+        onVoiceHolding(holding)
+        if (!holding) handsFree = false
+    }
+    LaunchedEffect(mode, focusEditor) {
+        if (mode == ComposerLayout.Text && focusEditor) {
+            requester.requestFocus()
+            keyboard?.show()
+            focusEditor = false
+        }
+    }
+    BackHandler(enabled = mode == ComposerLayout.Text && text.isEmpty() && !voiceBusy && !attachmentSheet) {
+        closeEditor()
+    }
+
+    val pickers = rememberComposerPickers(attachments.medical, onPick = { uri, photo, captured ->
+        attachments.pick(uri, photo, captured, text)
+    }, onError = attachments.show)
+    fun openPicker(pick: () -> Unit) {
+        if (!available) return
+        attachmentSheet = false
+        keyboard?.hide()
+        focus.clearFocus()
+        pick()
+    }
+    val camera = { openPicker(pickers.camera) }
+    val more = {
+        keyboard?.hide()
+        focus.clearFocus()
+        attachmentSheet = true
+    }
+    val shape = RoundedCornerShape(24.dp)
+    val voiceGesture = if (hold != null && mode == ComposerLayout.Voice && !attachments.busy) {
+        Modifier.composerHold(hold, sendOnRelease = true)
+    } else Modifier
+
+    Column(
+        modifier.fillMaxWidth().background(colors.bg).navigationBarsPadding().imePadding()
+            .padding(start = MikaSpace.Page, end = MikaSpace.Page, top = 6.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (quickActions.isNotEmpty()) {
+            QuickActions(quickActions, available) { action ->
+                action.dispatch(
+                    camera = camera,
+                    fill = { fill ->
+                        val merged = if (text.isBlank()) fill else text + "\n" + fill
+                        field = TextFieldValue(merged, TextRange(merged.length))
+                        onText(merged)
+                        edit()
+                    },
+                    send = { send(it, false) },
+                )
+            }
+        }
+        attachments.message?.let {
+            Text(it, Modifier.padding(horizontal = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MikaType.Hint, color = colors.ink2)
+        }
+        Box(Modifier.fillMaxWidth()) {
+            if (hold != null) VoicePreview(hold, state, mode, handsFree)
+            Column(
+                Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.edge, shape)
+                    .then(voiceGesture).padding(horizontal = 4.dp),
+            ) {
+                if (mode == ComposerLayout.Text) {
+                    val preview = if (voiceBusy) hold?.preview.orEmpty() else ""
+                    val draft = insertion
+                    val value = if (preview.isNotEmpty() && draft != null) {
+                        TextFieldValue(draft.withSpeech(preview), TextRange(draft.cursorAfter(preview)))
+                    } else shown
+                    MessageField(
+                        value,
+                        onValue = { field = it; onText(it.text) },
+                        modifier = Modifier.focusRequester(requester),
+                        readOnly = voiceBusy,
+                        canSend = available && composerShowsSend(text),
+                        send = { send(text, true) },
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = if (mode == ComposerLayout.Voice) 56.dp else 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (mode == ComposerLayout.Voice) {
+                        val cancelRecording = holding && handsFree
+                        ComposerButton(
+                            if (cancelRecording) MikaIcons.Close else MikaIcons.Edit,
+                            if (cancelRecording) "取消录音" else "切换到文字输入",
+                            available || cancelRecording,
+                            onClick = { if (cancelRecording) hold?.abort() else edit() },
+                        )
+                        val prompt = when {
+                            holding && handsFree -> "结束录音并发送"
+                            hold == null -> "发消息…"
+                            else -> "发消息或按住说话…"
+                        }
+                        val canActivate = available || holding && handsFree
+                        val longClick = if (hold != null && available) Modifier.semantics {
+                            onLongClick(label = "开始语音输入") {
+                                dictate()
+                                true
+                            }
+                        } else Modifier
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = canActivate, role = Role.Button, onClick = voiceTap)
+                                .then(longClick),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(prompt, style = MikaType.Body, color = colors.ink2,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        val finish = holding && handsFree
+                        val canSwitch = text.isEmpty() && !finish
+                        val pressToDictate = if (hold != null && !attachments.busy) {
+                            Modifier.composerHold(hold, sendOnRelease = false).semantics {
+                                if (available && canSwitch) onLongClick(label = "开始听写") { dictate(); true }
+                            }
+                        } else Modifier
+                        ComposerButton(
+                            if (finish) MikaIcons.Stop else MikaIcons.Mic,
+                            when {
+                                finish -> "结束听写"
+                                canSwitch -> "切换到语音输入"
+                                else -> "语音听写"
+                            },
+                            available && (canSwitch || hold != null) || finish,
+                            onClick = { if (canSwitch) closeEditor() else dictate() },
+                            modifier = pressToDictate,
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
+                    ComposerActions(available, composerShowsSend(text), camera, more) { send(text, true) }
+                }
+            }
+        }
+    }
+    if (attachmentSheet) {
+        ComposerAttachmentSheet(
+            onClose = { attachmentSheet = false },
+            onAlbum = { openPicker(pickers.album) },
+            onFile = { openPicker(pickers.files) },
+        )
+    }
+    hold?.let { VoiceSheetHost(it, onPickSpeech) }
+}
+
+@Composable
+private fun MessageField(
+    value: TextFieldValue,
+    onValue: (TextFieldValue) -> Unit,
+    readOnly: Boolean,
+    canSend: Boolean,
+    send: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MikaTheme.colors
+    BasicTextField(
+        value = value,
+        onValueChange = onValue,
+        modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)
+            .semantics { contentDescription = "发消息" }.testTag("personal-message-field"),
+        textStyle = MikaType.Body.copy(color = colors.ink),
+        cursorBrush = SolidColor(colors.accent),
+        minLines = 3,
+        maxLines = 5,
+        readOnly = readOnly,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { if (canSend) send() }),
+        decorationBox = { input ->
+            Box {
+                if (value.text.isEmpty()) Text("发消息…", style = MikaType.Body, color = colors.ink2)
+                input()
+            }
+        },
+    )
+}
+
+@Composable
+private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction: (QuickAction.Action) -> Unit) {
+    val colors = MikaTheme.colors
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        actions.forEach { action ->
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(shape).border(1.dp, colors.edge, shape)
+                    .clickable(enabled = enabled, role = Role.Button) { onAction(action.action) }
+                    .semantics { contentDescription = action.label }.padding(horizontal = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action.label, color = if (enabled) colors.ink else colors.ink3, style = MikaType.Body, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ComposerActions(
+    enabled: Boolean,
+    sendVisible: Boolean,
+    camera: () -> Unit,
+    more: () -> Unit,
+    send: () -> Unit,
+) {
+    ComposerButton(MikaIcons.PhotoCamera, "拍照", enabled, camera)
+    if (sendVisible) ComposerButton(MikaIcons.Up, "发送", enabled, send, emphasized = true)
+    else ComposerButton(MikaIcons.Plus, "添加附件", enabled, more)
+}
+
+@Composable
+internal fun ComposerButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MikaTheme.colors
+    IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
+        Box(
+            if (emphasized && enabled) Modifier.size(34.dp).background(colors.accent, CircleShape) else Modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, label, Modifier.size(22.dp),
+                tint = when {
+                    !enabled -> colors.ink3
+                    emphasized -> colors.onAccent
+                    else -> colors.ink
+                })
+        }
+    }
+}
+
+/** Observe the full bar before its child buttons. Their ordinary taps still receive the gesture. */
+private fun Modifier.composerHold(hold: VoiceHold, sendOnRelease: Boolean) = pointerInput(hold, sendOnRelease) {
+    val threshold = 80.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (hold.holding || hold.hold.state.value != HoldToTalk.State.Idle) return@awaitEachGesture
+        val endedEarly = withTimeoutOrNull(300L) {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val finger = event.changes.firstOrNull { it.id == down.id }
+                if (finger == null || !finger.pressed || event.changes.count { it.pressed } > 1 ||
+                    (finger.position - down.position).getDistance() > viewConfiguration.touchSlop
+                ) break
+            }
+            true
+        }
+        if (endedEarly == true) return@awaitEachGesture
+
+        hold.begin()
+        var released = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                finger.consume()
+                if (event.changes.count { it.pressed } > 1) break
+                val cancel = composerCancelsVoice(down.position.y - finger.position.y, threshold)
+                hold.hold.aim(cancel, send = sendOnRelease && !finger.pressed)
+                if (!finger.pressed) {
+                    hold.end()
+                    released = true
+                    break
+                }
+            }
+        } finally {
+            if (!released) hold.abort()
+        }
+    }
+}
+
+@Composable
+private fun VoicePreview(voice: VoiceHold, state: HoldToTalk.State, mode: ComposerLayout, handsFree: Boolean) {
+    val listening = state as? HoldToTalk.State.Listening
+    val processing = state == HoldToTalk.State.Converting || listening != null && !voice.holding
+    val toast = voice.toast
+    if (listening == null && !processing && toast == null) return
+    val colors = MikaTheme.colors
+    val shape = RoundedCornerShape(18.dp)
+    val cancelled = listening?.cancelArmed == true
+    val caption = when {
+        processing -> "正在识别…"
+        cancelled -> "松开取消"
+        mode == ComposerLayout.Text -> "正在听写"
+        handsFree -> "正在录音"
+        else -> "松开发送 · 上滑取消"
+    }
+    Column(
+        Modifier.fillMaxWidth().layout { measurable, constraints ->
+            val preview = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+            layout(constraints.maxWidth, 0) { preview.placeRelative(0, -preview.height - 8.dp.roundToPx()) }
+        }.background(colors.surface, shape).border(1.dp, if (cancelled) colors.bad else colors.edge, shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val heard = listening?.let { it.stable + it.tail }?.takeIf(String::isNotEmpty) ?: voice.preview
+        if ((listening != null || processing) && heard.isNotEmpty()) {
+            HeardText("", heard, MikaType.Body, maxLines = 4)
+        }
+        Row(
+            Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(toast ?: caption, style = MikaType.Hint, color = if (cancelled) colors.bad else colors.ink2)
+            if (listening != null && !processing) {
+                VoiceWave(listening.level, cancelled, MikaTheme.reduceMotion, colors.accent)
+            }
+        }
+    }
+}

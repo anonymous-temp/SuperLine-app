@@ -46,7 +46,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -68,6 +67,11 @@ import com.wangzan101.mika.personal.PersonalRuntime
 import com.wangzan101.mika.ui.components.ActivitySizedDialog
 import com.wangzan101.mika.ui.components.BarIconButton
 import com.wangzan101.mika.ui.components.MikaButton
+// Super-Line: The personal screen delegates its composer and reply actions to A7.
+import com.superline.app.composer.PersonalComposer
+import com.superline.app.composer.ReplyActions
+import com.superline.app.composer.ReplyPlayback
+import com.superline.app.composer.rememberReplyPlayback
 import com.superline.app.personal.XiaoyinAvatar
 import com.superline.app.personal.XiaoyinHeader
 import com.superline.app.personal.XiaoyinStatus
@@ -119,6 +123,8 @@ fun PersonalAgentScreen(
     onPatientMemory: (() -> Unit)? = null,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
+    // Super-Line: Hand ordinary attachments to Mika's native conversation draft.
+    onNativeAttachment: (android.net.Uri, String) -> Boolean = { _, _ -> false },
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -130,7 +136,8 @@ fun PersonalAgentScreen(
     val c = MikaTheme.colors
     val reduceMotion = MikaTheme.reduceMotion
     val scope = rememberCoroutineScope()
-    val keyboard = LocalSoftwareKeyboardController.current
+    // Super-Line: One playback session for the entire reply timeline.
+    val playback = rememberReplyPlayback()
     var draft by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
@@ -206,18 +213,21 @@ fun PersonalAgentScreen(
         onStopOrDispose { runtime.setInboxDraft(false) }
     }
     val sendFailed = stringResource(R.string.personal_send_failed)
-    fun send() {
-        val text = draft.trim()
+    // Super-Line: Shortcut sends leave an unrelated draft available for editing.
+    fun send(message: String, consumeDraft: Boolean) {
+        val text = message.trim()
         if (text.isEmpty()) return
-        draft = ""
-        keyboard?.hide()
+        if (consumeDraft) draft = ""
         followLatest = true
         scope.launch {
-            runCatching { runtime.send(text) }
-                .onFailure {
-                    draft = text
-                    sendError = personalSystemText(context, (it as? PersonalSystemException)?.systemType, it.message ?: sendFailed)
-                }
+            try {
+                runtime.send(text)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (draft.isBlank()) draft = text
+                sendError = personalSystemText(context, (error as? PersonalSystemException)?.systemType, error.message ?: sendFailed)
+            }
         }
     }
     LaunchedEffect(list) {
@@ -282,11 +292,15 @@ fun PersonalAgentScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                         if (user) {
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
+                        } else if (message.role == "system") {
+                            // Super-Line: Show lab receipts as local system notices.
+                            Text(message.text, Modifier.align(Alignment.CenterHorizontally), style = MikaType.Hint, color = c.ink2)
                         } else {
                             // Super-Line: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                                 XiaoyinAvatar(28.dp)
-                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId, message.cardIds)
+                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
+                                    attachments = message.cardIds, messageId = message.id, playback = playback)
                             }
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
@@ -304,20 +318,20 @@ fun PersonalAgentScreen(
                 onClick = { followLatest = true; scope.launch { list.scrollToItem(messages.size) } },
                 modifier = Modifier.align(Alignment.BottomCenter).background(c.surface, CircleShape)) { Text(stringResource(R.string.personal_latest)) }
         }
-        Composer(
-            modifier = Modifier.onSizeChanged { composerHeight = it.height }.testTag("personal-composer"),
+        // Super-Line: Use the personal voice/text composer and native lab confirmation flow.
+        PersonalComposer(
             text = draft,
             onText = { draft = it },
-            mode = ComposerMode.Idle,
-            hasHistory = messages.isNotEmpty(),
             onSend = ::send,
-            onStop = {},
-            reduceMotion = reduceMotion,
             voice = voice,
-            // Super-Line: The composer applies voice updates through the same draft setter as typing.
             onPickSpeech = onPickSpeech,
             onVoiceHolding = { voiceHolding = it },
-            sendFromIme = true,
+            installation = installation,
+            onNativeAttachment = { uri, caption ->
+                onNativeAttachment(uri, caption).also { if (it) draft = "" }
+            },
+            onLabOutcome = runtime::recordLabOutcome,
+            modifier = Modifier.onSizeChanged { composerHeight = it.height }.testTag("personal-composer"),
         )
     }
     if (profile) {
@@ -358,9 +372,10 @@ fun PersonalAgentScreen(
 @Composable
 internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modifier,
     cards: CardRepository? = null, attachedCard: String? = null, attachments: List<String> = emptyList(), pending: Boolean = false,
+    // Super-Line: Share playback across visible replies.
+    messageId: String = text, playback: ReplyPlayback? = null,
 ) {
     val c = MikaTheme.colors
-    val context = LocalContext.current
     // Super-Line: Only runtime-owned IDs can cause card requests, including on old transcripts.
     val parts = remember(text, attachedCard, attachments) {
         CardRefParser.parse(text, listOfNotNull(attachedCard) + attachments)
@@ -374,10 +389,11 @@ internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modi
             if (hasCards && cards != null) CardReply(parts, cards, style, bubble, results)
             else if (visible.isNotBlank()) MarkdownText(visible, style, bubble)
         }
-        if (!pending && parts.isNotEmpty()) IconButton(onClick = {
-            copyMessage(context, if (hasCards) copyCardReply(parts, results) else MarkdownModel.toPlainText(visible).ifBlank { visible })
-        }) {
-            Icon(MikaIcons.Copy, stringResource(R.string.chat_copy), Modifier.size(18.dp), tint = c.ink2)
+        // Super-Line: Use the rendered reply and loaded card summaries for actions on completed replies.
+        if (!pending && parts.isNotEmpty()) {
+            val plainText = if (hasCards) copyCardReply(parts, results)
+                else remember(visible) { MarkdownModel.toPlainText(visible).ifBlank { visible } }
+            ReplyActions(messageId, plainText, playback ?: rememberReplyPlayback())
         }
     }
 }

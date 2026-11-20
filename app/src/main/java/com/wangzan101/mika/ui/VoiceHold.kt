@@ -281,9 +281,15 @@ private object MicPermission {
  * 开会话、转事件、收尾都交给 [hold]。
  */
 @Stable
-internal class VoiceHold(private val voice: VoiceSource, private val scope: CoroutineScope) {
+// Super-Line: The personal bar can defer terminal events until its release gesture.
+internal class VoiceHold(
+    private val voice: VoiceSource,
+    private val scope: CoroutineScope,
+    deferTerminalUntilRelease: Boolean = false,
+) {
     // 「太短」按手指按下算不到半秒:开始听时已经按了 HOLD_MS,状态机只再数剩下的
-    val hold = HoldToTalk(clock = SystemClock::elapsedRealtime, maxMs = MAX_MS, minMs = MIN_TOTAL_MS - HOLD_MS)
+    val hold = HoldToTalk(clock = SystemClock::elapsedRealtime, maxMs = MAX_MS, minMs = MIN_TOTAL_MS - HOLD_MS,
+        deferTerminalUntilRelease = deferTerminalUntilRelease)
 
     /** 长按开始以后手指还没离开。 */
     var holding by mutableStateOf(false)
@@ -386,13 +392,17 @@ internal fun rememberVoiceHold(
     onText: (String) -> Unit,
     onSend: ((String) -> Unit)? = null,
     onBegin: () -> Unit = {},
+    // Super-Line: Use the same recognizer and permission handling in both composers.
+    deferTerminalUntilRelease: Boolean = false,
 ): VoiceHold? {
     val off = remember(voice) {
         val spec = voice?.spec()
         voice == null || (spec is SpeechEngineSpec.Unavailable && spec.why == SpeechEngineSpec.Why.Off)
     }
     val scope = rememberCoroutineScope()
-    val vh = remember(voice, off) { if (off || voice == null) null else VoiceHold(voice, scope) } ?: return null
+    val vh = remember(voice, off, deferTerminalUntilRelease) {
+        if (off || voice == null) null else VoiceHold(voice, scope, deferTerminalUntilRelease)
+    } ?: return null
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

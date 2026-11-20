@@ -1,0 +1,183 @@
+package com.superline.app.composer
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.widget.Toast
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.wangzan101.mika.R
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.wangzan101.mika.ui.copyMessage
+import com.wangzan101.mika.ui.theme.MikaIcons
+import java.util.Locale
+
+internal class ReplyPlayback(
+    private val play: (token: String, text: String) -> Unit,
+    private val stopEngine: () -> Unit,
+) {
+    var activeId by mutableStateOf<String?>(null)
+        private set
+    private var generation = 0L
+    private var activeToken: String? = null
+
+    fun toggle(id: String, text: String) {
+        if (activeId == id) {
+            stop()
+            return
+        }
+        if (text.isBlank()) return
+        val token = (++generation).toString()
+        activeId = id
+        activeToken = token
+        play(token, text)
+    }
+
+    fun complete(token: String): Boolean {
+        if (token != activeToken) return false
+        activeId = null
+        activeToken = null
+        return true
+    }
+
+    fun stop() {
+        if (activeId == null) return
+        activeId = null
+        activeToken = null
+        stopEngine()
+    }
+}
+
+@Composable
+internal fun rememberReplyPlayback(): ReplyPlayback {
+    val context = LocalContext.current
+    val engine = remember(context) { SystemReplySpeech(context) }
+    LifecycleStartEffect(engine) { onStopOrDispose { engine.playback.stop() } }
+    DisposableEffect(engine) { onDispose { engine.close() } }
+    return engine.playback
+}
+
+@Composable
+internal fun ReplyActions(id: String, text: String, playback: ReplyPlayback) {
+    if (text.isBlank()) return
+    val context = LocalContext.current
+    val speaking = playback.activeId == id
+    Row {
+        ComposerButton(if (speaking) MikaIcons.Stop else MikaIcons.Sound, if (speaking) "停止朗读" else "朗读",
+            onClick = { playback.toggle(id, text) })
+        ComposerButton(MikaIcons.Copy, stringResource(R.string.chat_copy), onClick = { copyMessage(context, text) })
+        ComposerButton(MikaIcons.Share, "转发", onClick = {
+            try {
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                context.startActivity(Intent.createChooser(intent, "转发"))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "暂时无法转发。", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+}
+
+private class SystemReplySpeech(private val context: Context) {
+    private val main = Handler(Looper.getMainLooper())
+    private var engine: TextToSpeech? = null
+    private var pending: Pair<String, String>? = null
+    private var ready = false
+    private var closed = false
+    val playback = ReplyPlayback(::play, ::stop)
+
+    private fun play(token: String, text: String) {
+        if (closed) return
+        if (ready) {
+            speak(token, text)
+            return
+        }
+        pending = token to text
+        if (engine != null) return
+        engine = TextToSpeech(context.applicationContext) { status ->
+            main.post { initialized(status) }
+        }
+    }
+
+    private fun initialized(status: Int) {
+        val tts = engine ?: return
+        if (closed) return
+        ready = status == TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE
+        val request = pending
+        pending = null
+        if (!ready) {
+            tts.shutdown()
+            engine = null
+            request?.let { failed(it.first) }
+            return
+        }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String) = Unit
+            override fun onDone(utteranceId: String) {
+                if (utteranceId.endsWith(":last")) main.post { playback.complete(utteranceId.substringBefore(':')) }
+            }
+            @Deprecated("Called by older speech engines")
+            override fun onError(utteranceId: String) {
+                main.post { failed(utteranceId.substringBefore(':')) }
+            }
+        })
+        request?.let { speak(it.first, it.second) }
+    }
+
+    private fun speak(token: String, text: String) {
+        val tts = engine ?: return
+        val chunks = speechChunks(text, TextToSpeech.getMaxSpeechInputLength())
+        chunks.forEachIndexed { index, chunk ->
+            val suffix = if (index == chunks.lastIndex) "last" else index.toString()
+            val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (tts.speak(chunk, mode, null, "$token:$suffix") == TextToSpeech.ERROR) {
+                failed(token)
+                return
+            }
+        }
+    }
+
+    private fun failed(token: String) {
+        if (playback.complete(token)) {
+            stop()
+            Toast.makeText(context, "暂时无法朗读，请检查系统的中文朗读服务。", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stop() {
+        pending = null
+        engine?.stop()
+    }
+
+    fun close() {
+        closed = true
+        playback.stop()
+        engine?.shutdown()
+        engine = null
+    }
+}
+
+internal fun speechChunks(text: String, limit: Int): List<String> = buildList {
+    require(limit >= 2)
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + limit, text.length)
+        if (end < text.length) {
+            val sentence = text.lastIndexOfAny(charArrayOf('。', '！', '？', '\n', '!', '?'), end - 1)
+            if (sentence >= start + limit / 2) end = sentence + 1
+            if (text[end].isLowSurrogate() && text[end - 1].isHighSurrogate()) end--
+        }
+        add(text.substring(start, end))
+        start = end
+    }
+}

@@ -45,7 +45,7 @@ internal fun ConfirmCard(activity: ComponentActivity, coordinator: ConfirmCoordi
         confirmButton = {
             Button(
                 onClick = { decide(ConfirmChoice.Approve) },
-                enabled = !card.submitting,
+                enabled = !card.submitting && card.summary.canApprove,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(card.summary.approval) }
         },

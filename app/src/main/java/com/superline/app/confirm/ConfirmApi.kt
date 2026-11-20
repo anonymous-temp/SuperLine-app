@@ -22,6 +22,7 @@ internal data class ConfirmSummary(
     val lines: List<String>,
     val approval: String,
     val bookingItems: JsonArray? = null,
+    val canApprove: Boolean = true,
 ) : ConfirmSummaryResult
 internal enum class BookingStatus(val label: String) {
     Pending("待确认"), Submitted("已提交"), Cancelled("已取消"),
