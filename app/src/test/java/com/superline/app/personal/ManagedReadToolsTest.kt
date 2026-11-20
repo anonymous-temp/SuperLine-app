@@ -49,8 +49,9 @@ class ManagedReadToolsTest {
                     return MockResponse().setBody("""{"jsonrpc":"2.0","id":${body["id"]},"result":$result}""")
                 }
             }
+            var medical = true
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
-                managedUrl = { url })
+                managedUrl = { url }, managedLayerEnabled = { medical })
             val cfg = McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
                 trust = "trust-annotations")
             store.add(cfg, FAKE_TOKEN).getOrThrow()
@@ -67,6 +68,15 @@ class ManagedReadToolsTest {
                 assertEquals("sched_constraints", sent.getValue("name").jsonPrimitive.content)
                 assertEquals("""["lab","inject"]""", sent.getValue("arguments").jsonObject["services"].toString())
                 assertEquals(2, initializations)
+                // Disabling the layer rejects cached personal calls, task connections, and settings probes.
+                medical = false
+                val requests = server.requestCount
+                assertTrue(adapter.snapshot().specs.isEmpty())
+                assertTrue(store.connections().connections.isEmpty())
+                assertTrue(store.test(cfg).isFailure)
+                assertTrue(turn.call(Part.ToolCall("off", "sched_constraints", "{}")).isError)
+                assertEquals(requests, server.requestCount)
+                medical = true
                 store.update(cfg.copy(enabled = false)).getOrThrow()
                 assertTrue(adapter.snapshot().specs.isEmpty())
                 assertTrue(turn.call(Part.ToolCall("b", "sched_constraints", "{}")).isError)

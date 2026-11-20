@@ -11,9 +11,6 @@ import androidx.compose.runtime.setValue
 /** App 里的页面。对话是根页面,其余都从它(或从设置)进去,返回时回到进来的那一页。 */
 enum class Route { Chat, Personal, Settings, Memory, Plans, Browser, Files, Run, Source, PhoneSetup, Models, Usage, SpeechModel, Welcome, ModelSetup, About, License, Screens, Teach, Calls, Report, Playback }
 
-internal fun managedChatRoute(conversationId: String?, taskIds: Set<String>): Route =
-    if (conversationId != null && conversationId in taskIds) Route.Chat else Route.Personal
-
 /**
  * 页面栈:最底下永远是对话页。[push] 进一页,[back] 回上一页(已在对话页时返回 false,交给系统退出)。
  * 返回键和页面上的返回按钮走同一个 [back],所以两者总是一致。
@@ -69,10 +66,13 @@ class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, 
         stack = normalize(listOf(route))
     }
 
-    internal fun openManagedChat(conversationId: String, taskIds: Set<String>, openTask: (String) -> Unit) {
-        val route = managedChatRoute(conversationId, taskIds)
-        if (route == Route.Chat) openTask(conversationId)
-        show(route)
+    // Super-Line: All conversations, including ordinary chats and native reminders, can open from a link.
+    internal fun openConversationEntry(id: String, open: (String) -> Unit) {
+        if (id == "personal-main") show(Route.Personal)
+        else {
+            open(id)
+            show(Route.Chat)
+        }
     }
 
     /** 回到对话页(打开某个对话时)。 */

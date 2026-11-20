@@ -16,22 +16,24 @@ import java.io.File
 import java.io.InputStream
 import java.util.UUID
 
-/** 把系统分享的一张内容图片立即复制到私有草稿目录,不依赖之后仍有效的 URI 授权。 */
+/** Copies the incoming content while the system share still grants access. */
 class SharedDraftImporter(private val context: Context, private val store: SharedDraftStore) {
-    suspend fun image(text: String, uri: Uri, declaredType: String?): SharedDraft? {
+    // Super-Line: Documents can enter the same private native draft as shared images.
+    suspend fun attachment(text: String, uri: Uri, declaredType: String): SharedDraft? {
         var copied: File? = null
         return try {
             withContext(Dispatchers.IO) {
-                if (text.length > SharedDraftStore.MAX_TEXT_CHARS || declaredType?.startsWith("image/") != true) return@withContext null
+                if (text.length > SharedDraftStore.MAX_TEXT_CHARS || !allows(declaredType)) return@withContext null
                 if (uri.scheme != ContentResolver.SCHEME_CONTENT) return@withContext null
                 // 外部分享不应该借 Mika 自己的私有 provider 指定另一个内部文件;所有收到的内容都从外部 provider 新复制。
                 val authority = uri.authority.orEmpty()
                 if (authority == context.packageName || authority.startsWith("${context.packageName}.")) return@withContext null
                 val resolver = context.contentResolver
                 val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: declaredType
-                if (!mime.startsWith("image/")) return@withContext null
+                val photo = declaredType.startsWith("image/")
+                if (!allows(mime) || photo != mime.startsWith("image/")) return@withContext null
                 val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-                    ?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() } ?: "img"
+                    ?.filter { it.isLetterOrDigit() }?.takeIf { it.isNotEmpty() } ?: if (photo) "img" else "bin"
                 var display: String? = null
                 var declaredSize = -1L
                 runCatching {
@@ -43,7 +45,7 @@ class SharedDraftImporter(private val context: Context, private val store: Share
                     }
                 }
                 if (declaredSize > Attachments.MAX_BYTES) return@withContext null
-                val name = Attachments.safeName(display ?: "image.$extension")
+                val name = Attachments.safeName(display ?: "附件.$extension")
                 val fileName = "${UUID.randomUUID()}.$extension"
                 val final = store.imageFile(fileName) ?: return@withContext null
                 copied = final
@@ -62,17 +64,17 @@ class SharedDraftImporter(private val context: Context, private val store: Share
                     final.delete()
                     return@withContext null
                 }
-                // 类型声明可以被伪造;只收系统能识别出边界的位图,不在界面线程解全图。
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                val readable = try {
-                    final.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
-                    bounds.outWidth > 0 && bounds.outHeight > 0
-                } catch (e: Exception) {
-                    false
-                }
-                if (!readable) {
-                    final.delete()
-                    return@withContext null
+                // Validate image bounds without decoding the full image.
+                if (photo) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    val readable = runCatching {
+                        final.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+                        bounds.outWidth > 0 && bounds.outHeight > 0
+                    }.getOrDefault(false)
+                    if (!readable) {
+                        final.delete()
+                        return@withContext null
+                    }
                 }
                 SharedDraft("", text, SharedDraftImage(fileName, name, size))
             }
@@ -84,6 +86,14 @@ class SharedDraftImporter(private val context: Context, private val store: Share
             copied?.delete()
             null
         }
+    }
+
+    companion object {
+        private val documentTypes = setOf(
+            "application/pdf", "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain",
+        )
+        internal fun allows(type: String) = type.startsWith("image/") || type in documentTypes
     }
 }
 

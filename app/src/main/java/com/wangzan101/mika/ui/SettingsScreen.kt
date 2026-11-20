@@ -101,6 +101,10 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     /** 外部 MCP server 设置(outbound);为空时不显示入口。 */
     mcpServers: com.wangzan101.mika.settings.McpServerStore? = null,
+    // Super-Line: Managed installs expose the local medical layer preference.
+    medicalEnabled: Boolean? = null,
+    onMedicalEnabled: (Boolean) -> Unit = {},
+    serverAllowsMedical: Boolean = true,
 ) {
     val configs by store.configs.collectAsState()
     val roles by store.roles.collectAsState()
@@ -202,6 +206,10 @@ fun SettingsScreen(
             mainModel = roles.main?.let { id -> configs.firstOrNull { it.id == id } }?.let(ProviderConnection::displayName),
             onBack = onBack, onProblem = onProblem, onOpenModels = onOpenModels,
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
+            onOpenPhoneSetup = if (medicalEnabled != null) ({ onFix(Fix.OpenPhoneSetup) }) else null,
+            medicalEnabled = medicalEnabled,
+            onMedicalEnabled = onMedicalEnabled,
+            serverAllowsMedical = serverAllowsMedical,
             onOpenCalls = { page = SettingsPage.Calls },
             wechatState = wechatState, wechatBound = wechat.store.account() != null,
             onOpenWechat = { page = SettingsPage.Wechat },
@@ -389,6 +397,10 @@ fun SettingsContent(
     onProblem: (Problem) -> Unit,
     onOpenModels: () -> Unit,
     onOpenPhoneOps: () -> Unit = {},
+    onOpenPhoneSetup: (() -> Unit)? = null,
+    medicalEnabled: Boolean? = null,
+    onMedicalEnabled: (Boolean) -> Unit = {},
+    serverAllowsMedical: Boolean = true,
     onOpenCalls: () -> Unit = {},
     wechatState: WechatConnectionState = WechatConnectionState.NeedsBinding,
     wechatBound: Boolean = false,
@@ -439,6 +451,10 @@ fun SettingsContent(
                 PhoneOpsPill(status)
                 RowChevron()
             }
+            // Super-Line: Reopen the original onboarding guide even after it has been seen.
+            onOpenPhoneSetup?.let { open ->
+                ListRow(MikaIcons.Link, stringResource(R.string.superline_phone_setup), onClick = open) { RowChevron() }
+            }
             ListRow(MikaIcons.Clock, stringResource(R.string.drawer_plans), onClick = onOpenPlans) { RowChevron() }
             ListRow(MikaIcons.Globe, stringResource(R.string.drawer_browser), onClick = onOpenBrowser) { RowChevron() }
             ListRow(MikaIcons.Paperclip, stringResource(R.string.file_library_title), onClick = onOpenFiles) { RowChevron() }
@@ -468,6 +484,14 @@ fun SettingsContent(
             ListRow(MikaIcons.Bell, StatusCopy.NOTIFICATIONS, stringResource(R.string.settings_notif_sub), onClick = onOpenNotifications) {
                 RowValue(notifText, notifTone)
                 RowChevron()
+            }
+            medicalEnabled?.let { enabled ->
+                val label = stringResource(R.string.superline_medical_layer)
+                val detail = stringResource(if (serverAllowsMedical) R.string.superline_medical_layer_sub else R.string.superline_medical_layer_server_off)
+                ListRow(MikaIcons.Heart, label, detail) {
+                    MikaSwitch(enabled, onMedicalEnabled, Modifier.semantics { contentDescription = label },
+                        enabled = serverAllowsMedical)
+                }
             }
             onPersonalStart?.let { change ->
                 val label = stringResource(R.string.settings_personal_start)

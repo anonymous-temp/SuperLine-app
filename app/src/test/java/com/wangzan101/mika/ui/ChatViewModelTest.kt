@@ -127,17 +127,44 @@ class ChatViewModelTest {
         runCurrent()
     }
 
-    @Test fun managedTaskDetailOnlySendsAnswersToAnExistingTask() = runTest {
+    @Test fun taskDetailSteersAndAnswersExistingTasks() = runTest {
         val vm = vm()
-        assertFalse(vm.send("新任务", ok, answerOnly = true))
+        assertFalse(vm.send("新任务", ok, forceSteer = true))
         assertTrue(calls.isEmpty())
         assertTrue(vm.send("已有任务", ok))
-        runCurrent()
-        assertFalse(vm.send("另一个任务", ok, answerOnly = true))
+        emit(TaskState.Running(1, "", "phone_launch_app"))
+        vm.setFollowUpMode(FollowUpMode.Queue)
+        assertTrue(vm.send("补充要求", ok, forceSteer = true))
+        assertTrue(calls.any { it == "steer:补充要求" })
         emit(TaskState.WaitingInput("上午还是下午？", null))
-        assertTrue(vm.send("上午", ok, answerOnly = true))
+        assertTrue(vm.send("上午", ok, forceSteer = true))
         assertEquals(listOf("start:已有任务"), calls.filter { it.startsWith("start:") })
         assertTrue(calls.any { it.startsWith("answer") && it.endsWith(":上午") })
+    }
+
+    // Super-Line: Personal picks use the ordinary draft and never start a task on selection.
+    @Test fun personalAttachmentOpensAnUnsentNativeDraft() = runTest {
+        val vm = ChatViewModel(backgroundScope, state, stage, actions, ConversationStore(tmp.newFolder()),
+            sandboxReady = MutableStateFlow(true))
+        runCurrent()
+        vm.openConversation("previous")
+        vm.input("原草稿")
+
+        val uri = "content://files/report.pdf"
+        assertTrue(vm.openAttachmentDraft(uri, "请看文件"))
+        runCurrent()
+
+        val attachmentDraft = checkNotNull(vm.ui.value.conversationId)
+        assertFalse(attachmentDraft == "previous")
+        assertEquals("请看文件", vm.ui.value.input)
+        assertEquals(listOf(uri), vm.ui.value.attachments.map { it.uri })
+        assertTrue(calls.none { it.startsWith("start:") })
+
+        vm.openConversation("previous")
+        assertEquals("原草稿", vm.ui.value.input)
+        vm.openConversation(attachmentDraft)
+        assertEquals(listOf(uri), vm.ui.value.attachments.map { it.uri })
+        assertTrue(calls.none { it.startsWith("start:") })
     }
 
     /** 运行事件里又多了一件实际做过的事。 */

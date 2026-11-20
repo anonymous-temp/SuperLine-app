@@ -40,15 +40,20 @@ class PatientPageActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val key = savedInstanceState?.getString(EXTRA_PAGE) ?: intent.getStringExtra(EXTRA_PAGE)
         selectedPage = PatientPage.entries.firstOrNull { it.key == key } ?: return finish()
+        val installation = (application as MikaApp).managedInstallation
+        if (installation.patientPageTitle(selectedPage) == null) return finish()
         // The chat that shows the same records is not secure-flagged; debug builds keep pages capturable for acceptance.
         if (!com.wangzan101.mika.BuildConfig.DEBUG) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
+            val enabled by installation.medicalEnabled.collectAsState()
+            LaunchedEffect(enabled) { if (!enabled) finish() }
+            if (!enabled) return@setContent
             MaterialTheme {
                 Column(Modifier.fillMaxSize().systemBarsPadding()) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = ::finish) { Text("返回") }
-                        Text(selectedPage.title, style = MaterialTheme.typography.titleLarge)
+                        Text(installation.patientPageTitle(selectedPage).orEmpty(), style = MaterialTheme.typography.titleLarge)
                     }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         AndroidView(
@@ -122,7 +127,8 @@ class PatientPageActivity : ComponentActivity() {
                         val target = uri.toString().toHttpUrlOrNull() ?: return true
                         if (policy.isPage(target) || target == link) return false
                         val otherPage = policy.linkedPage(target)
-                        if (otherPage != null && request.hasGesture()) {
+                        if (otherPage != null && request.hasGesture() &&
+                            (application as MikaApp).managedInstallation.patientPageTitle(otherPage) != null) {
                             selectedPage = otherPage
                             expiry = PageExpiryRetry()
                             load(otherPage, view)

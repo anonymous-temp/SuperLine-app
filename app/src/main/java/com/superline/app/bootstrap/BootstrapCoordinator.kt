@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
 
 enum class BootstrapFailure { Connection, Unauthorized, PatientChanged }
 
@@ -25,17 +24,14 @@ interface BootstrapSettings {
     fun matches(config: BootstrapConfig): Boolean
     fun install(config: BootstrapConfig, previous: BootstrapConfig?)
     fun save(record: BootstrapRecord)
-    fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) = save(record)
-    fun hasVoiceConfig(scope: String): Boolean = true
-    fun hasComposerConfig(): Boolean = true
-    fun saveWithExtensions(record: BootstrapRecord, voice: JsonObject?, bootstrap: JsonObject?) =
-        saveWithVoice(record, voice)
+    fun shouldRefresh(record: BootstrapRecord): Boolean = false
 }
 
 class BootstrapCoordinator(
     private val client: SuperlineClient,
     private val settings: BootstrapSettings,
     private val scope: String,
+    private val onReady: (BootstrapConfig) -> Unit = {},
 ) {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<BootstrapState>(BootstrapState.Connecting)
@@ -60,6 +56,7 @@ class BootstrapCoordinator(
                     BootstrapState.Failed(BootstrapFailure.Connection)
                 }
             }
+            if (result is BootstrapState.Ready) onReady(result.config)
             mutableState.value = result
             result
         }
@@ -67,30 +64,33 @@ class BootstrapCoordinator(
 
     private suspend fun loadOrInstall(): BootstrapState {
         val saved = settings.load()
-        val ready = saved?.takeIf { it.scope == scope && it.version == 1 && it.complete && settings.matches(it.config) }
-        if (ready != null && ready.config.medicalLayer != null && settings.hasVoiceConfig(scope) && settings.hasComposerConfig()) {
-            return BootstrapState.Ready(ready.config)
-        }
-        var voice: JsonObject? = null
-        var bootstrap: JsonObject? = null
+        val scoped = saved?.takeIf { it.scope == scope && it.version in 1..RECORD_VERSION && it.complete &&
+            it.config.model.main == "deepseek-flash" }
+        val ready = scoped?.takeIf { settings.matches(it.config) }
+        if (ready != null && !settings.shouldRefresh(ready)) return BootstrapState.Ready(ready.config)
         val config = try {
-            client.bootstrap(onVoice = { voice = it }, onComposer = { bootstrap = it })
+            client.bootstrap()
         } catch (e: IOException) {
-            // A legacy cache can still open the app offline while the optional fields are unavailable.
-            if (ready != null && (e !is SuperlineHttpError || e.status != 401 && e.status != 403)) {
-                return BootstrapState.Ready(ready.config)
-            }
-            throw e
+            if (e is SuperlineHttpError && e.status in setOf(401, 403)) throw e
+            if (ready != null) return BootstrapState.Ready(ready.config)
+            // A scoped legacy installation may need its MCP settings updated to match the saved v2 switch.
+            scoped?.takeIf { it.version < RECORD_VERSION }?.config ?: throw e
         }
         // Keep existing local data inaccessible if authorization is reassigned.
         if (saved != null && saved.config.patient.id != config.patient.id) {
             return BootstrapState.Failed(BootstrapFailure.PatientChanged)
         }
-        val pending = BootstrapRecord(scope, config, complete = false)
-        settings.saveWithExtensions(pending, voice, bootstrap)
-        settings.install(config, saved?.config)
+        if (ready?.config == config && ready.version == RECORD_VERSION) return BootstrapState.Ready(config)
+        val pending = BootstrapRecord(scope, config, complete = false, version = RECORD_VERSION)
+        val needsInstall = ready == null || !settings.matches(config)
+        settings.save(pending)
+        if (needsInstall) settings.install(config, saved?.config)
         check(settings.matches(config))
-        settings.saveWithExtensions(pending.copy(complete = true), voice, bootstrap)
+        settings.save(pending.copy(complete = true))
         return BootstrapState.Ready(config)
+    }
+
+    private companion object {
+        const val RECORD_VERSION = 2
     }
 }

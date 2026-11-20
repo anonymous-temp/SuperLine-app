@@ -5,6 +5,9 @@ import com.superline.core.cards.CardReference
 import com.superline.core.inbox.InboxPage
 import com.superline.app.bootstrap.BootstrapConfig
 import com.superline.app.bootstrap.ServerDate
+import com.superline.app.bootstrap.ManagedDocuments
+import com.superline.app.bootstrap.ManagedVoice
+import com.superline.app.bootstrap.decodeMedicalLayer
 import com.wangzan101.mika.core.model.Capabilities
 import com.wangzan101.mika.core.model.ListedModel
 import com.wangzan101.mika.core.model.ModelCatalog
@@ -66,19 +69,14 @@ class SuperlineClient(
             }
         }.build()
 
-    suspend fun bootstrap(): BootstrapConfig = bootstrap({}, {})
-
-    internal suspend fun bootstrap(
-        onVoice: (JsonObject?) -> Unit,
-        onComposer: (JsonObject) -> Unit,
-    ): BootstrapConfig {
+    suspend fun bootstrap(): BootstrapConfig {
         val root = get("/app/v1/bootstrap")
         val patient = root.obj("patient")
         val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
         val assistant = root.obj("assistant")
         require(assistant.string("name") == Product.ASSISTANT)
         val model = root.obj("model")
-        val main = model.string("main").also { require(modelId(it)) }
+        val main = model.string("main").also { require(it == "deepseek-flash") }
         require(model.string("api_key") == token())
         val options = (model["options"] as? JsonArray ?: error("Missing model options")).mapNotNull { option ->
             when (option) {
@@ -92,6 +90,13 @@ class SuperlineClient(
         val lan = mcp.flag("allow_lan_http")
         require(origin.isHttps || lan)
         val pages = root.obj("pages")
+        val wireClock = root["clock"] as? JsonObject
+        val medical = (root["medical_layer"] as? JsonObject)?.let(::decodeMedicalLayer)?.let {
+            it.copy(snapshotUrl = it.snapshotUrl?.let { raw -> page(raw, "/app/v1/snapshot") })
+        }
+        val documents = root.optional<ManagedDocuments>("documents")?.let {
+            it.copy(uploadUrl = it.uploadUrl?.let { raw -> page(raw, "/app/v1/uploads") })
+        }
         return BootstrapConfig(
             patient = BootstrapConfig.Patient(id, patient.string("alias")),
             assistant = BootstrapConfig.Assistant(
@@ -105,17 +110,12 @@ class SuperlineClient(
                 page(pages.string("memory"), "/m/memory"),
                 page(pages.string("foryou"), "/m/foryou"),
             ),
-            clock = (root["clock"] as? JsonObject ?: root).date(),
-            medicalLayer = (root["medical_layer"] as? JsonObject).let { layer ->
-                BootstrapConfig.MedicalLayerConfig(
-                    enabled = (layer?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: true,
-                    persona = (layer?.get("persona") as? JsonPrimitive)?.stringOrNull(),
-                )
-            },
-        ).also {
-            onVoice(root["voice"] as? JsonObject)
-            onComposer(root)
-        }
+            clock = (wireClock ?: root).date(root),
+            version = (root["version"] as? JsonPrimitive)?.intOrNull ?: 1,
+            medicalLayer = medical,
+            voice = root.optional<ManagedVoice>("voice"),
+            documents = documents,
+        )
     }
 
     internal suspend fun uploadDocument(url: String, name: String, file: RequestBody): JsonObject {
@@ -149,7 +149,11 @@ class SuperlineClient(
         }
     }
 
-    internal suspend fun snapshotText(): String = get("/app/v1/snapshot").string("text").take(600)
+    internal suspend fun snapshotText(url: String): String {
+        val path = "/app/v1/snapshot"
+        val target = page(url, path).toHttpUrl()
+        return apiHttp.newCall(request(path).url(target).build()).read(::jsonBody).string("text").take(600)
+    }
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
@@ -271,11 +275,20 @@ class SuperlineClient(
         require(!it.isString)
         it.boolean
     }
-    private fun JsonObject.date() = ServerDate(string("today"), string("server_time"))
+    private fun JsonObject.date(legacy: JsonObject = this) = ServerDate(
+        (get("today") as? JsonPrimitive)?.stringOrNull() ?: legacy.string("today"),
+        (get("server_time") as? JsonPrimitive)?.stringOrNull() ?: legacy.string("server_time"),
+        (get("mode") as? JsonPrimitive)?.stringOrNull(),
+        (get("tz") as? JsonPrimitive)?.stringOrNull(),
+    )
+
+    private inline fun <reified T> JsonObject.optional(key: String): T? =
+        get(key)?.takeUnless { it == JsonNull }?.let { bootstrapJson.decodeFromJsonElement<T>(it) }
 
     companion object {
         internal val managedHttp = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
             .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS)).retryOnConnectionFailure(false).build()
+        private val bootstrapJson = Json { ignoreUnknownKeys = true }
         private const val MAX_GREETING_LENGTH = 200
 
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */

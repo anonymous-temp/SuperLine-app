@@ -1,5 +1,6 @@
 package com.superline.app.pages
 
+import com.superline.app.bootstrap.ManagedPage
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -52,4 +53,10 @@ internal class PageExpiryRetry {
         taken = true
         return true
     }
+}
+
+internal fun PatientPage.medicalTitle(enabled: Boolean, pages: List<ManagedPage>?): String? {
+    if (!enabled) return null
+    return if (pages == null) title
+    else pages.firstOrNull { it.id == key }?.title?.takeIf(String::isNotBlank)
 }

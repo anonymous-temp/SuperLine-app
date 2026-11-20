@@ -26,7 +26,7 @@ class InboxService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (installation.config == null || FeatureFlags.get(this).quitRequested()) stopDelivery()
+        if (!installation.medicalEnabled.value || FeatureFlags.get(this).quitRequested()) stopDelivery()
         else installation.inboxService(active = true)
         return START_NOT_STICKY
     }

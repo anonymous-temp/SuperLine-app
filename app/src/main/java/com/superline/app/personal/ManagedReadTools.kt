@@ -120,6 +120,11 @@ internal class ManagedReadTools(
         }
     }
 
+    suspend fun releaseWhenDisabled() = mutex.withLock {
+        if (current() == null) close()
+        retryAt = 0L
+    }
+
     private fun current(): McpServerConfig? = servers.managedReadConfig(managedUrl(), token)
 
     private suspend fun acquire(config: McpServerConfig): McpEndpoint? {

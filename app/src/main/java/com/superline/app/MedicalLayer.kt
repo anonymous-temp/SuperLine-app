@@ -1,28 +1,35 @@
 package com.superline.app
 
 import android.content.Context
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
+import com.wangzan101.mika.MikaApp
+import kotlinx.coroutines.flow.StateFlow
 
-internal object MedicalLayer {
-    fun isEnabled(context: Context): Boolean {
-        val record = context.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
-            .getString("record", null)
-        return isEnabled(readRecord(record))
+/** The device preference and server permission must both allow the layer. */
+object MedicalLayer {
+    fun isEnabled(context: Context): Boolean = observe(context).value
+
+    fun observe(context: Context): StateFlow<Boolean> =
+        (context.applicationContext as MikaApp).managedInstallation.medicalEnabled
+}
+
+/** Keep the original transcript per mode and cancel work belonging to the retired runtime. */
+internal class PersonalRuntimeSlot<T : AutoCloseable>(
+    private val enabled: () -> Boolean,
+    private val create: (Boolean) -> T,
+) {
+    private var active: Pair<Boolean, T>? = null
+
+    @Synchronized fun current(): T {
+        val medical = enabled()
+        active?.takeIf { it.first == medical }?.let { return it.second }
+        active?.second?.close()
+        return create(medical).also { active = medical to it }
     }
 
-    fun isEnabled(record: JsonObject?): Boolean {
-        val complete = record?.takeIf { it["complete"] == JsonPrimitive(true) }
-        val config = complete?.get("config") as? JsonObject
-        // Older A7 installs only stored the switch in the composer projection.
-        val layer = (config?.get("medical_layer") as? JsonObject)
-            ?: (complete?.get("medical_layer") as? JsonObject)
-        return (layer?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: true
-    }
-
-    fun readRecord(raw: String?): JsonObject? = raw?.let {
-        runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull()
+    @Synchronized fun retireInactive() {
+        if (active?.first != enabled()) {
+            active?.second?.close()
+            active = null
+        }
     }
 }

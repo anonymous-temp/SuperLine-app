@@ -210,8 +210,10 @@ fun ChatScreen(
     openReport: (String) -> Unit = {},
     openPlayback: (String) -> Unit = {},
     onReturnToPersonal: (() -> Unit)? = null,
+    // Super-Line: Delegated task detail accepts answers and live steering.
+    taskDetail: Boolean = false,
 ) {
-    val taskOnly = onReturnToPersonal != null
+    val taskOnly = taskDetail
     val recommendationStore = recommendations
         ?: (LocalContext.current.applicationContext as? MikaApp)?.recommendedTasks
     val recommendedTasksFlow = remember(recommendationStore) {
@@ -475,13 +477,9 @@ fun ChatScreen(
             }
         }
 
-        if (taskOnly && ui.composer != ComposerMode.Answer) {
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                .onSizeChanged { composerHeight = it.height }, horizontalArrangement = Arrangement.Center) {
-                if (ui.composer == ComposerMode.Busy) {
-                    TextButton(onClick = vm::cancel) { Text(stringResource(R.string.action_cancel_task)) }
-                }
-            }
+        if (taskOnly && ui.composer == ComposerMode.Idle) {
+            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
+                .onSizeChanged { composerHeight = it.height })
         } else Composer(
             Modifier.align(Alignment.BottomCenter).behindMenu(menuOpen) { lift.value }.onSizeChanged { composerHeight = it.height },
             backdrop = backdrop,
@@ -490,7 +488,7 @@ fun ChatScreen(
             onText = vm::input,
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
-            onSend = { vm.send(input, check, answerOnly = taskOnly) },
+            onSend = { vm.send(input, check, forceSteer = taskOnly) },
             onTeach = if (ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
             onStop = vm::cancel,
             queued = if (taskOnly) emptyList() else ui.queued,
@@ -525,7 +523,7 @@ fun ChatScreen(
             // Super-Line: The composer supplies the final draft with speech inserted at the starting cursor.
             onVoiceSend = { draft ->
                 vm.input(draft)
-                vm.send(draft, check, answerOnly = taskOnly)
+                vm.send(draft, check, forceSteer = taskOnly)
             },
             onPickSpeech = openSpeechModel,
             steerTarget = null,

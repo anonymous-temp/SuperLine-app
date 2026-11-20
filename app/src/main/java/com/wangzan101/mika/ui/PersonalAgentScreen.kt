@@ -196,14 +196,14 @@ fun PersonalAgentScreen(
         terminal = terminalStatus,
     )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
-    val managed = com.superline.app.bootstrap.ManagedInstallation.enabled
+    val managed = runtime.medical
     val zone = remember { ZoneId.systemDefault() }
     val dates = remember(messages, managed, zone) { messages.map { it.conversationDay(managed, zone) } }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
     // Super-Line: Patient cards use the managed installation, independently of phone control.
-    val installation = remember(context) {
-        if (com.superline.app.bootstrap.ManagedInstallation.enabled)
+    val installation = remember(context, managed) {
+        if (managed)
             (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation else null
     }
     // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.

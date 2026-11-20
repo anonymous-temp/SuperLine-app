@@ -135,6 +135,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
                 { managedInstallation.mcpUrl }
             } else null,
             // Super-Line: A device-scoped native decision supplies a one-use credential.
+            managedLayerEnabled = { managedInstallation.medicalEnabled.value },
+            managedReminder = { name, result -> managedInstallation.scheduleReminder(name, result) },
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
             // Super-Line: Background writes also invalidate the next personal snapshot.
             managedWrite = { managedInstallation.snapshot?.invalidate() },
@@ -322,7 +324,25 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     // Super-Line: One coordinator guards startup for the whole process.
     val managedInstallation by lazy { com.superline.app.bootstrap.ManagedInstallation(this) }
 
-    val personal by lazy { com.wangzan101.mika.personal.PersonalRuntime(this) }
+    // Super-Line: Keep medical transcripts and queued work out of the native personal conversation.
+    private val mainPersonalStore by lazy {
+        com.wangzan101.mika.personal.FilePersonalStore(java.io.File(filesDir, "personal/main-v1.json"))
+    }
+    private val nativePersonalStore by lazy {
+        com.wangzan101.mika.personal.FilePersonalStore(java.io.File(filesDir, "personal/native-v1.json"))
+    }
+
+    internal fun personalStore(medical: Boolean) =
+        if (medical || !com.superline.app.bootstrap.ManagedInstallation.enabled) mainPersonalStore else nativePersonalStore
+
+    // Super-Line: Switch live runtimes while keeping each transcript in its own store.
+    private val personalRuntimes = com.superline.app.PersonalRuntimeSlot(
+        enabled = { managedInstallation.medicalEnabled.value },
+        create = { medical -> com.wangzan101.mika.personal.PersonalRuntime(this, medical) },
+    )
+    val personal: com.wangzan101.mika.personal.PersonalRuntime get() = personalRuntimes.current()
+
+    internal fun closeInactivePersonal() = personalRuntimes.retireInactive()
 
     /** Mika 自己的界面此刻看不看得见。 */
     val foreground = AppForeground()
@@ -432,6 +452,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
                     androidx.core.content.FileProvider.getUriForFile(app, com.wangzan101.mika.chat.AttachFilesProvider.authority(app.packageName), file).toString()
                 }.orEmpty()
             },
+            patientFacing = { managedInstallation.medicalEnabled.value },
             teaching = { teach.blocksTasks() },
             onTeachingBlocked = {
                 android.widget.Toast.makeText(app, tr(R.string.teach_blocked_task), android.widget.Toast.LENGTH_LONG).show()

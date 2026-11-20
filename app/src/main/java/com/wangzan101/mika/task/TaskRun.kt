@@ -128,6 +128,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -322,6 +323,7 @@ class TaskRun(
     /** 发布与收尾互斥;[ended] 之后不再写状态,迟到的发布不能盖掉终态或重新拿锁。 */
     private val publishLock = Any()
     private var ended = false
+    private var medicalRun = false
 
     fun cancel() {
         stopPressed = true
@@ -623,8 +625,25 @@ class TaskRun(
         if (c.connection != null) phoneServices.sharedShell.release()
     }
 
-    suspend fun execute(priorTurns: List<Turn>): TaskState {
+    suspend fun execute(priorTurns: List<Turn>): TaskState = coroutineScope {
+        // Super-Line: Revoke a medical run during setup, tool dispatch or model generation.
+        val medical = com.superline.app.MedicalLayer.observe(service)
+        val medicalAtStart = medical.value
+        val run = coroutineContext[Job]
+        val layerWatcher = if (medicalAtStart) launch(start = CoroutineStart.UNDISPATCHED) {
+            medical.first { !it }
+            run?.cancel(CancellationException("Medical layer disabled"))
+        } else null
+        try {
+            execute(priorTurns, medicalAtStart)
+        } finally {
+            layerWatcher?.cancel()
+        }
+    }
+
+    private suspend fun execute(priorTurns: List<Turn>, medicalAtStart: Boolean): TaskState {
         noticeTainted = NoticeTurn.tainted(priorTurns)
+        medicalRun = medicalAtStart
         // 手机一侧(内置助手、无障碍、虚拟屏)第一次 launch_app 时才接上:只用网页、沙箱的任务不需要它们
         var connection: com.wangzan101.mika.cap.phone.shell.ShellBinding? = null
         var smsLogin: com.wangzan101.mika.cap.phone.sms.AndroidSmsLogin? = null
@@ -710,10 +729,6 @@ class TaskRun(
             suspend fun connectPhone(): AndroidScreen {
                 // 版本要求只属于手机操作;旧系统仍可聊天、使用网页和沙箱,也不应被引导去配对不支持的助手。
                 if (Build.VERSION.SDK_INT < Prerequisites.MIN_SDK) throw PhoneUnavailable(TaskService.TOO_OLD)
-                // Super-Line: Prompt for accessibility only when a tool actually needs phone control.
-                if (com.superline.app.bootstrap.ManagedInstallation.enabled &&
-                    !phoneServices.recovery.accessibility.value.enabled
-                ) throw PhoneUnavailable(StatusCopy.accessibilityUnavailable(enabled = false))
                 val conn = connection ?: phoneServices.sharedShell.acquire().also { connection = it }
                 val shell = withTimeoutOrNull(SHELL_WAIT_MS) { conn.shell.filterNotNull().first() }
                     ?: run {
@@ -877,7 +892,7 @@ class TaskRun(
             val switches = memoryRuntime.settings().switches.value.let { sw ->
                 // Super-Line: Managed conversations use server memory, including delegated work.
                 sw.copy(
-                    useMemory = sw.useMemory && !com.superline.app.bootstrap.ManagedInstallation.enabled,
+                    useMemory = sw.useMemory && !medicalAtStart,
                     learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills,
                     autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember,
                 )
@@ -893,7 +908,10 @@ class TaskRun(
             // 插件技能取任务开始时的快照:任务中途启停插件,下一次任务才生效
             val catalog = GuideCatalog.withPersonal(
                 skills, memoryRuntime.skills(), legacyNames()::rewrite,
-                plugins = (service.application as MikaApp).plugins.skillsSnapshot(),
+                plugins = (service.application as MikaApp).let { app ->
+                    val plugins = app.plugins.skillsSnapshot()
+                    if (medicalAtStart) app.managedInstallation.skills(plugins) else plugins
+                },
             )
             // 内置浏览器:每个任务自己的后台网页显示、标签池和脚本引擎,第一次打开网址时才建(只用手机的任务不建);
             // 系统里没有 WebView 时不提供网页工具
@@ -960,6 +978,7 @@ class TaskRun(
                     resources,
                     com.wangzan101.mika.mcp.ConversationMcpResultStore(SandboxDirs(service), conversationId),
                     conversationId,
+                    includeManaged = medicalAtStart,
                 )
                 // 连接失败、超过总时限没连上的只在任务卡片上提示一句,不打断任务;详情在设置页的健康状态里
                 mcpConnections?.failures?.takeIf { it.isNotEmpty() }?.let { failures ->
@@ -973,7 +992,7 @@ class TaskRun(
             // 对话里有通知提醒(第三方文字)时和电脑交来的任务一样:不管「自主模式」开没开,付款照样先问
             val runApproval = approvalControl.start(alwaysAsk = provenance.origin == RunOrigin.Mcp || noticeTainted).also { approval = it }
             // Super-Line: Use the same patient identity and prompt clock in task and child task steps.
-            val promptContext = (service.application as MikaApp).managedInstallation.promptContext()
+            val promptContext = (service.application as MikaApp).managedInstallation.promptContext().takeIf { medicalAtStart }
             val promptIdentity = promptContext?.identity?.takeIf(String::isNotBlank)?.plus(
                 "\n以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。")
             val childRunner = if (provenance.origin == RunOrigin.Ui && web != null) ChildAgentRunner(
@@ -1512,7 +1531,7 @@ class TaskRun(
      */
     private suspend fun rememberTask() {
         // Super-Line: Do not write delegated task summaries into upstream local memory.
-        if (com.superline.app.bootstrap.ManagedInstallation.enabled) return
+        if (medicalRun) return
         val runId = _runId.value ?: return
         val settings = memoryRuntime.settings()
         if (!settings.switches.value.taskMemoryEnabled) return

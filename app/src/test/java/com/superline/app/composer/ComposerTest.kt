@@ -1,6 +1,7 @@
 package com.superline.app.composer
 
 import com.superline.app.voice.VoiceDraft
+import com.superline.app.bootstrap.*
 import com.wangzan101.mika.voice.HoldToTalk
 import com.wangzan101.mika.voice.SpeechEvent
 import com.wangzan101.mika.voice.SpeechFailure
@@ -117,55 +118,46 @@ class ComposerTest {
     }
 
     @Test fun quickActionsDispatchCameraFillAndSendWithTheConfiguredText() {
-        val record = """{"complete":true}"""
-        val bootstrap = """{"medical_layer":{"quick_actions":[
-            {"id":"photo","label":"拍照","action":"camera"},
-            {"id":"draft","label":"草稿","action":"fill","text":"填入"},
-            {"id":"go","label":"提交","action":"send","text":"直发"}
-        ],"persona":"unused"},"documents":{"upload_url":"https://example.test/app/v1/uploads"},"model":{"api_key":"ignored"}}"""
-        val saved = ComposerBootstrap.addToRecord(Json.parseToJsonElement(record).jsonObject,
-            Json.parseToJsonElement(bootstrap).jsonObject)
-        assertTrue(ComposerBootstrap.hasProjection(saved.toString()))
-        assertFalse(saved.toString().contains("unused"))
-        assertFalse(saved.toString().contains("ignored"))
-        val settings = ComposerBootstrap.decode(saved.toString())
-        assertEquals("https://example.test/app/v1/uploads", settings.uploadUrl)
+        val wire = """{"quick_actions":[{"id":"photo","label":"拍照","action":"camera"},
+            {"id":"fill","label":"记录","action":"fill","text":"填入"},
+            {"id":"send","label":"开始","action":"send","text":"直发"},
+            {"id":"invalid","label":"无效","action":"unknown"}]}"""
+        val layer = decodeMedicalLayer(Json.parseToJsonElement(wire).jsonObject)
         val dispatched = mutableListOf<String>()
-        settings.quickActions.forEach {
-            it.action.dispatch({ dispatched += "camera" }, { dispatched += "fill:$it" }, { dispatched += "send:$it" })
+        layer.quickActions.forEach {
+            it.dispatch({ dispatched += "camera" }, { dispatched += "fill:$it" }, { dispatched += "send:$it" })
         }
         assertEquals(listOf("camera", "fill:填入", "send:直发"), dispatched)
     }
 
     @Test fun missingOrMalformedActionsUseContractDefaultsAndDisabledLayerShowsNone() {
-        val empty = ComposerBootstrap.decode(null)
-        assertTrue(empty.medicalEnabled)
-        assertEquals(
-            listOf(
-                QuickAction("lab_photo", "拍化验单", QuickAction.Action.Camera),
-                QuickAction("checkin", "今天打卡", QuickAction.Action.Fill("今天打卡：")),
-                QuickAction("booking", "约检查", QuickAction.Action.Fill("帮我约")),
-                QuickAction("news", "新进展", QuickAction.Action.Send("最近有什么和我有关的新进展？")),
-                QuickAction("trials", "找试验", QuickAction.Action.Send("有没有适合我的临床试验？")),
-            ),
-            empty.quickActions,
-        )
-        assertEquals(empty.quickActions, ComposerBootstrap.decode("""{"complete":true,"medical_layer":{"quick_actions":[{}]}}""").quickActions)
-        assertTrue(ComposerBootstrap.decode("""{"complete":true,"medical_layer":{"quick_actions":[]}}""").quickActions.isEmpty())
-        val disabled = ComposerBootstrap.decode("""{"complete":true,"medical_layer":{"enabled":false}}""")
-        assertFalse(disabled.medicalEnabled)
-        assertTrue(disabled.quickActions.isEmpty())
+        val defaults = ManagedConfig.quickActions(null, true)
+        assertEquals(listOf("lab_photo", "checkin", "booking", "news", "trials"), defaults.map { it.id })
+        assertEquals(defaults, decodeMedicalLayer(Json.parseToJsonElement("""{"quick_actions":[{}]}""").jsonObject).quickActions)
+        assertTrue(decodeMedicalLayer(Json.parseToJsonElement("""{"quick_actions":[]}""").jsonObject).quickActions.isEmpty())
+        assertTrue(ManagedConfig.quickActions(null, false).isEmpty())
     }
 
     @Test fun composerUsesTypedMedicalSwitchAndStillReadsLegacyRecords() {
-        val record = """{"complete":true,"config":{"medical_layer":{"enabled":false}}}"""
-        val bootstrap = """{"medical_layer":{"enabled":true,"quick_actions":[]}}"""
-        val saved = ComposerBootstrap.addToRecord(Json.parseToJsonElement(record).jsonObject,
-            Json.parseToJsonElement(bootstrap).jsonObject)
-        assertEquals("""{"quick_actions":[]}""", saved["medical_layer"].toString())
-        assertFalse(ComposerBootstrap.decode(saved.toString()).medicalEnabled)
-        assertTrue(ComposerBootstrap.decode("""{"complete":true,"config":{"medical_layer":{}},
-            "medical_layer":{"enabled":false}}""").medicalEnabled)
+        val legacy = """{"scope":"scope","complete":true,"config":{
+            "patient":{"id":"P000043","alias":"周叔"},"assistant":{"personaPrompt":"问候"},
+            "model":{"baseUrl":"https://example.test/v1","main":"deepseek-flash","options":[]},
+            "mcp":{"url":"https://example.test/mcp","allowLocalHttp":false,"trustReadonly":true},
+            "pages":{"trajectory":"","memory":"","foryou":""},
+            "clock":{"today":"2026-11-20","serverTime":"2026-11-20T10:00:00+08:00"},
+            "medical_layer":{"enabled":false}},
+            "medical_layer":{"enabled":true,"quick_actions":[]},
+            "documents":{"upload_url":"https://example.test/app/v1/uploads"}}"""
+        val record = decodeBootstrapRecord(legacy)
+        val layer = checkNotNull(record.config.medicalLayer)
+        assertFalse(layer.enabled)
+        assertEquals("/app/v1/snapshot", layer.snapshotUrl)
+        assertTrue(layer.quickActions.isEmpty())
+        assertEquals("https://example.test/app/v1/uploads", record.config.documents?.uploadUrl)
+        val migrated = Json.parseToJsonElement(encodeBootstrapRecord(record)).jsonObject
+        assertFalse(migrated.containsKey("medical_layer"))
+        assertFalse(migrated.containsKey("documents"))
+        assertEquals(record, decodeBootstrapRecord(migrated.toString()))
     }
 
     @Test fun readAloudTogglesAndStaleCompletionDoesNotStopTheNextReply() {

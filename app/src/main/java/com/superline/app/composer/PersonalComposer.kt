@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -61,7 +62,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.superline.app.MedicalLayer
 import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.bootstrap.QuickAction
 import com.superline.app.voice.VoiceDraft
 import com.wangzan101.mika.ui.HeardText
 import com.wangzan101.mika.ui.VoiceHold
@@ -98,6 +101,7 @@ internal fun PersonalComposer(
     onLabOutcome: suspend (proposal: String, written: Int?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val colors = MikaTheme.colors
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -207,6 +211,7 @@ internal fun PersonalComposer(
     ) {
         if (quickActions.isNotEmpty()) {
             QuickActions(quickActions, available) { action ->
+                if (!MedicalLayer.isEnabled(context)) return@QuickActions
                 action.dispatch(
                     camera = camera,
                     fill = { fill ->
@@ -345,7 +350,7 @@ private fun MessageField(
 }
 
 @Composable
-private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction: (QuickAction.Action) -> Unit) {
+private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction: (QuickAction) -> Unit) {
     val colors = MikaTheme.colors
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -355,7 +360,7 @@ private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction:
         actions.forEach { action ->
             Box(
                 Modifier.heightIn(min = 48.dp).clip(shape).border(1.dp, colors.edge, shape)
-                    .clickable(enabled = enabled, role = Role.Button) { onAction(action.action) }
+                    .clickable(enabled = enabled, role = Role.Button) { onAction(action) }
                     .semantics { contentDescription = action.label }.padding(horizontal = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {

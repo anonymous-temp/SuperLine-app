@@ -1,6 +1,5 @@
 package com.wangzan101.mika.ui
 
-import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.progress.PatientProgressText
 import com.superline.app.progress.PatientToolTitles
 import com.wangzan101.mika.R
@@ -433,6 +432,8 @@ class ChatViewModel(
     /** 任务结束后补上的记忆与技能提示,按运行编号。 */
     private val runNotes: StateFlow<Map<String, RunNotes>> = MutableStateFlow(emptyMap()),
     private val learning: LearningActions? = null,
+    // Super-Line: Use Mika narration whenever the medical layer is off.
+    private val patientFacing: () -> Boolean = { false },
     /** 此刻的记忆条目(从加密存储读出);提示的文字和「用到」的内容从这里现取,对话文件里不存内容。 */
     private val memoryItems: StateFlow<List<MemoryItem>> = MutableStateFlow(emptyList()),
     /** 沙箱是否就绪。 */
@@ -631,7 +632,7 @@ class ChatViewModel(
                     if (s != TaskState.Idle) { parked.remove(id); parkedJobs.remove(id)?.cancel() }
                     return@collect
                 }
-                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label, ManagedInstallation.enabled), p.screenSeen, p.pipClosed) }
+                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label, patientFacing()), p.screenSeen, p.pipClosed) }
             }
         }
     }
@@ -719,7 +720,7 @@ class ChatViewModel(
     private fun sharedAttachments(draft: SharedDraft) = listOfNotNull(draft.image?.let { image ->
         runCatching { sharedDraftUri(image.fileName) }.getOrNull()
             ?.takeIf { it.isNotEmpty() }
-            ?.let { PendingAttachment(it, image.name, image.size, photo = true) }
+            ?.let { PendingAttachment(it, image.name, image.size, photo = AttachmentMessage.isPhoto(image.fileName)) }
     })
 
     /** 停止的那一轮:交代还在写时标上「正在整理」;写好了、写不成就去掉。 */
@@ -1090,7 +1091,7 @@ class ChatViewModel(
     fun clearQuote() = _ui.update { it.copy(quote = null) }
 
     /** 发送输入框里的话;有引用时引用写在话的前面(见 [QuoteMessage]),发出去后清掉。返回 false 表示没发出去(条件不满足,或任务在跑)。 */
-    fun send(text: String, check: Prerequisites.Check, answerOnly: Boolean = false): Boolean {
+    fun send(text: String, check: Prerequisites.Check, forceSteer: Boolean = false): Boolean {
         if (teaching()) {
             onTeachingBlocked()
             return false
@@ -1098,10 +1099,11 @@ class ChatViewModel(
         refreshParallel()
         val ui = _ui.value
         if (ui.importing) return false
-        if (answerOnly && ui.composer != ComposerMode.Answer) return false
+        // Super-Line: A draft typed into an active task detail must not turn into a new task when it ends.
+        if (forceSteer && ui.composer == ComposerMode.Idle) return false
         val queuedAttachments = ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Queue
-        val sendingAttachments = ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
-        val sent = sendQuoted(text.trim(), if (answerOnly)
+        val sendingAttachments = !forceSteer && ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
+        val sent = sendQuoted(text.trim(), if (forceSteer)
             ui.copy(attachments = emptyList(), followUpMode = FollowUpMode.Steer) else ui, check)
         if (sent && !sendingAttachments) {
             val shared = ui.sharedDraft
@@ -1135,7 +1137,7 @@ class ChatViewModel(
                 act({ actions.answer(goal) }) { actions.answerIn(it, goal) }
                 return true
             }
-            ComposerMode.Busy -> return if (_ui.value.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
+            ComposerMode.Busy -> return if (ui.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
             ComposerMode.Idle -> Unit
         }
         if (!check.canStartTask) {
@@ -2084,7 +2086,7 @@ class ChatViewModel(
         }
         _ui.update { ui ->
             val old = ui.exchanges[liveIndex]
-            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label, ManagedInstallation.enabled).let {
+            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label, patientFacing()).let {
                 if (it.status.active() || !old.status.active()) {
                     // 跑的时候就挂上这个对话的任务的编号,「运行过程」当场可用;结束那一下仍走下面那一支
                     val live = if (it.status.active() && it.runId == null) ui.conversationId?.let(liveRunId) else null
@@ -2376,7 +2378,7 @@ private val EVIDENCE = Regex("""(^|\n|[。.!！?？]\s*)[\s*#>\-]*\**(?:依据|�
 class ToolLabels(
     private val tools: ToolIndex,
     private val legacy: LegacyNames = legacyNames(),
-    private val patientFacing: Boolean = ManagedInstallation.enabled,
+    private val patientFacing: Boolean = false,
     private val patientTitles: PatientToolTitles = PatientToolTitles.managed,
 ) {
     fun label(tool: String): String {

@@ -2,6 +2,7 @@ package com.superline.app.composer
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,6 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.superline.app.MedicalLayer
 import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.bootstrap.ManagedDocuments
+import com.superline.app.bootstrap.ManagedConfig
+import com.superline.app.bootstrap.QuickAction
 import com.superline.app.confirm.LabOutcome
 import com.wangzan101.mika.ui.AttachFiles
 import kotlinx.coroutines.CancellationException
@@ -33,8 +37,8 @@ internal fun rememberAttachmentFlow(
     onLabOutcome: suspend (String, Int?) -> Unit,
 ): AttachmentFlow {
     val context = LocalContext.current
-    val settings = ComposerBootstrap.observe()
-    val medical = installation != null && settings.medicalEnabled
+    val enabled by MedicalLayer.observe(context).collectAsState()
+    val medical = installation != null && enabled
     val scope = rememberCoroutineScope()
     val status = remember { AttachmentStatus() }
 
@@ -44,14 +48,15 @@ internal fun rememberAttachmentFlow(
             return
         }
         status.message = null
-        if (installation == null || !MedicalLayer.isEnabled(context)) {
+        val target = attachmentTarget(installation != null && MedicalLayer.isEnabled(context), ManagedConfig.documents(context))
+        if (target == AttachmentTarget.Native) {
             if (!onNativeAttachment(uri, draft)) {
                 if (captured) AttachFiles.discardCamera(context, uri)
                 status.message = "暂时无法添加附件，请检查手机设置后重试。"
             }
             return
         }
-        val uploadUrl = settings.uploadUrl
+        val uploadUrl = (target as? AttachmentTarget.Upload)?.url
         val api = installation?.labDocuments
         val coordinator = installation?.confirmation
         if (uploadUrl == null || api == null || coordinator == null) {
@@ -95,7 +100,7 @@ internal fun rememberAttachmentFlow(
             }
         }
     }
-    return AttachmentFlow(medical, if (medical) settings.quickActions else emptyList(), status.busy, status.message,
+    return AttachmentFlow(medical, if (medical) ManagedConfig.quickActions(context) else emptyList(), status.busy, status.message,
         ::pick, { status.message = it })
 }
 
@@ -103,3 +108,13 @@ private class AttachmentStatus {
     var busy by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
 }
+
+internal sealed interface AttachmentTarget {
+    data object Native : AttachmentTarget
+    data object Unavailable : AttachmentTarget
+    data class Upload(val url: String) : AttachmentTarget
+}
+
+internal fun attachmentTarget(medical: Boolean, documents: ManagedDocuments?): AttachmentTarget =
+    if (!medical) AttachmentTarget.Native
+    else documents?.uploadUrl?.let { AttachmentTarget.Upload(it) } ?: AttachmentTarget.Unavailable

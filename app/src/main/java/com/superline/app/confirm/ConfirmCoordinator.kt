@@ -37,6 +37,7 @@ internal class ConfirmCoordinator(
     private val journal: ConfirmJournal,
     private val waitMs: Long = 120_000,
     private val recoverTrial: suspend (ConfirmOperation) -> TrialRecovery = { TrialRecovery.None },
+    private val enabled: () -> Boolean = { true },
 ) {
     private val queue = Mutex()
     private val lock = Any()
@@ -69,9 +70,11 @@ internal class ConfirmCoordinator(
         else if (foreground === owner) foreground = null
     }
 
+    internal fun cancelPending() = synchronized(lock) { active?.job?.cancel() }
+
     fun decide(owner: Any, challenge: String, choice: ConfirmChoice): Boolean = synchronized(lock) {
         val request = active ?: return false
-        if (foreground !== owner || request.challenge != challenge || !request.job.isActive ||
+        if (!enabled() || foreground !== owner || request.challenge != challenge || !request.job.isActive ||
             request.response.isCompleted) return false
         val card = _pending.value ?: return false
         if (choice == ConfirmChoice.Approve && !card.summary.canApprove) return false
@@ -92,6 +95,7 @@ internal class ConfirmCoordinator(
     }
 
     private suspend fun request(run: ConfirmRun, operation: ConfirmOperation): ConfirmGrant {
+        if (!enabled()) return blocked(ConfirmFeedback.NoCard)
         val key = "${operation.kind.wireName}:${operation.ref}"
         synchronized(lock) {
             if (operation.kind == ConfirmKind.Proposal) {
@@ -185,13 +189,14 @@ internal class ConfirmCoordinator(
         val response = CompletableDeferred<ConfirmChoice>()
         val request = Active(UUID.randomUUID().toString(), parent, response)
         synchronized(lock) {
-            if (foreground == null) return null
+            if (!enabled() || foreground == null) return null
             ConfirmInputGuard.showing = true
             active = request
             _pending.value = PendingConfirm(request.challenge, summary, previousAttempt)
         }
         return try {
-            resolve(withTimeoutOrNull(waitMs) { response.await() })
+            val choice = withTimeoutOrNull(waitMs) { response.await() }
+            if (!enabled()) null else resolve(choice)
         } finally {
             synchronized(lock) {
                 active = null
@@ -202,6 +207,7 @@ internal class ConfirmCoordinator(
     }
 
     suspend fun refreshBookingStatus(ref: String) {
+        if (!enabled()) return
         try {
             if (journal.declined("proposal:$ref")) setBookingState(ref, BookingStatus.Cancelled)
             if (_bookingStates.value[ref] !in setOf(BookingStatus.Submitted, BookingStatus.Cancelled)) {
