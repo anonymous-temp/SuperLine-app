@@ -169,6 +169,8 @@ interface CardActions {
     /** 点了底部的输入框:这时浮层才改成能接收键盘。 */
     fun openInput()
     fun draft(text: String)
+    // Super-Line: Keep the last active caret for voice insertion.
+    fun draft(text: String, cursor: Int) = draft(text)
     /** 发出输入框里的话(交给谁见 [CapsuleCards.input])。 */
     fun send()
     /** 空闲卡片:[fresh] 为 true 开新对话,false 接着最近的对话。 */
@@ -204,15 +206,20 @@ data class PendingScreen(val shot: CapturedScreen, val thumb: ImageBitmap?)
  */
 data class CardInputUi(val open: Boolean = false, val draft: String = "", val screen: PendingScreen? = null,
     /** 任务进行中这句话交给谁;卡片收起或发送后回到引导。 */
-    val followUpMode: FollowUpMode = FollowUpMode.Steer) {
+    val followUpMode: FollowUpMode = FollowUpMode.Steer,
+    val cursor: Int = draft.length,
+) {
     /** 写了字或挂着一屏:可以发。 */
     val canSend: Boolean get() = draft.isNotBlank() || screen != null
 
     /** 卡片收起、胶囊藏起时:输入框收起,截下的那一屏不留,没发出的字留着,下次展开接着改。 */
-    fun collapsed(): CardInputUi = CardInputUi(draft = draft)
+    fun collapsed(): CardInputUi = CardInputUi(draft = draft, cursor = cursor)
 
     /** 说的话接在没发出的字后面(和对话页输入框同一个接法)。 */
-    fun withSpoken(text: String): CardInputUi = copy(draft = HoldToTalk.join(draft, text))
+    fun withSpoken(text: String): CardInputUi {
+        val result = HoldToTalk.join(draft, text)
+        return copy(draft = result, cursor = result.length)
+    }
 }
 
 /**
@@ -459,9 +466,9 @@ private fun InputField(field: CardInput, ui: CardInputUi, actions: CardActions, 
         focus.requestFocus()
         keyboard?.show()
     }
-    // 和对话页一样:打开时、外面的字一变(说完接上来),光标放到末尾,接着打都在后面
-    var fieldValue by remember { mutableStateOf(TextFieldValue(ui.draft, TextRange(ui.draft.length))) }
-    val shownValue = if (fieldValue.text == ui.draft) fieldValue else TextFieldValue(ui.draft, TextRange(ui.draft.length))
+    val cursor = ui.cursor.coerceIn(0, ui.draft.length)
+    var fieldValue by remember { mutableStateOf(TextFieldValue(ui.draft, TextRange(cursor))) }
+    val shownValue = if (fieldValue.text == ui.draft) fieldValue else TextFieldValue(ui.draft, TextRange(cursor))
     Row(
         Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(shape).background(c.ink.copy(alpha = 0.05f))
             .border(1.dp, c.accent.copy(alpha = 0.5f), shape).padding(start = 12.dp, end = 4.dp),
@@ -470,7 +477,12 @@ private fun InputField(field: CardInput, ui: CardInputUi, actions: CardActions, 
         Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
             if (ui.draft.isEmpty()) Text(field.hint, style = Body, color = c.ink3, maxLines = 1)
             BasicTextField(
-                shownValue, { v -> fieldValue = v; if (v.text != ui.draft) actions.draft(v.text) },
+                shownValue, { value ->
+                    fieldValue = value
+                    if (value.text != ui.draft || value.selection.end != cursor) {
+                        actions.draft(value.text, value.selection.end)
+                    }
+                },
                 Modifier.testTag("capsule-field").fillMaxWidth().focusRequester(focus).semantics { contentDescription = field.hint },
                 textStyle = Body.copy(color = c.ink, textDirection = TextDirection.Content), maxLines = 4, cursorBrush = SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

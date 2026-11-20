@@ -4,6 +4,7 @@ import android.content.Context
 import com.superline.app.Product
 import com.superline.core.personal.PersonalPromptContext
 import com.superline.app.net.SuperlineClient
+import com.superline.app.voice.CompanyVoiceConfig
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.core.model.ListedModel
@@ -19,6 +20,8 @@ import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
 import com.wangzan101.mika.ui.OnboardingState
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.security.MessageDigest
 
 class ManagedInstallation(private val app: MikaApp) {
@@ -26,9 +29,12 @@ class ManagedInstallation(private val app: MikaApp) {
     private val baseUrl = BuildConfig.SUPERLINE_BASE_URL
     private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
+    private val installationScope = scopeOf(baseUrl, token)
     val coordinator = client?.let {
-        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), scopeOf(baseUrl, token))
+        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), installationScope)
     }
+    internal fun companyVoice(): CompanyVoiceConfig? =
+        if (config == null) null else CompanyVoiceConfig.read(prefs.getString("record", null), installationScope)
     val config: BootstrapConfig?
         get() = (coordinator?.state?.value as? BootstrapState.Ready)?.config
 
@@ -150,9 +156,18 @@ private class AndroidBootstrapSettings(private val app: MikaApp, token: String) 
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
     private val settings = ManagedSettings(app.providers, app.mcpServers, token)
 
-    override fun load() = prefs.getString("record", null)?.let { Json.decodeFromString<BootstrapRecord>(it) }
-    override fun save(record: BootstrapRecord) {
-        check(prefs.edit().putString("record", Json.encodeToString(BootstrapRecord.serializer(), record)).commit())
+    private val recordJson = Json { ignoreUnknownKeys = true }
+
+    override fun load() = prefs.getString("record", null)?.let { recordJson.decodeFromString<BootstrapRecord>(it) }
+    override fun hasVoiceConfig(scope: String) = CompanyVoiceConfig.read(prefs.getString("record", null), scope) != null
+
+    override fun save(record: BootstrapRecord) = saveWithVoice(record, null)
+
+    override fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) {
+        // Persist only the voice fields consumed by A8, beside the existing typed configuration.
+        val fields = recordJson.encodeToJsonElement(BootstrapRecord.serializer(), record).jsonObject
+        val saved = CompanyVoiceConfig.addToRecord(fields, voice)
+        check(prefs.edit().putString("record", saved.toString()).commit())
     }
 
     override fun matches(config: BootstrapConfig) = settings.matches(config)

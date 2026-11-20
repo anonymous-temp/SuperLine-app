@@ -2,6 +2,7 @@ package com.wangzan101.mika.voice
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.settings.FeatureFlags
 import com.wangzan101.mika.settings.KeyCipher
 import com.wangzan101.mika.settings.KeystoreKeyCipher
@@ -27,6 +28,9 @@ sealed interface SpeechChoice {
 
     /** 不用语音输入。 */
     data object Off : SpeechChoice
+
+    // Super-Line: The endpoint is stored with bootstrap, never in the engine selection.
+    data object Company : SpeechChoice
 
     /** 用某个服务商的某个模型转写,[method] 决定请求怎么发。 */
     data class Provider(val providerId: String, val model: String, val method: TranscribeMethod) : SpeechChoice
@@ -64,9 +68,18 @@ enum class TranscribeMethod { AudioTranscriptions, ChatInputAudio, GeminiInline,
  * (一次卡住多半是识别服务冷启动慢,不该从此关掉这条路);中间任何一次回了话就重新数。
  * 用户在设置里选「自动」或「手机自带」时记号和次数都清掉,好让换了识别服务、更新过系统的手机能再试。
  */
-class SpeechSettings(private val prefs: SharedPreferences, private val cipher: KeyCipher = KeystoreKeyCipher("mika-speech-keys")) {
+class SpeechSettings(
+    private val prefs: SharedPreferences,
+    private val cipher: KeyCipher = KeystoreKeyCipher("mika-speech-keys"),
+    private val defaultChoice: SpeechChoice = SpeechChoice.Auto,
+) {
     private val _choice = MutableStateFlow(read())
     val choice: StateFlow<SpeechChoice> = _choice.asStateFlow()
+
+    // Super-Line: Opt-in connection diagnostics for the company service.
+    var companyVoiceDebug: Boolean
+        get() = prefs.getBoolean(COMPANY_DEBUG, false)
+        set(value) { prefs.edit().putBoolean(COMPANY_DEBUG, value).apply() }
 
     val hasDoubaoCredentials: Boolean get() = prefs.contains(DOUBAO_KEY)
 
@@ -179,7 +192,7 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
         val edit = prefs.edit().putString(KEY, encode(choice).toString())
         if (retry) edit.remove(SILENT).remove(STRIKES)
         edit.apply()
-        _choice.value = choice
+        _choice.value = if (choice == SpeechChoice.Auto) defaultChoice else choice
         if (retry) _systemSilent.value = false
     }
 
@@ -211,8 +224,8 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
     }
 
     private fun read(): SpeechChoice {
-        val raw = prefs.getString(KEY, null) ?: return SpeechChoice.Auto
-        return runCatching { decode(Json.parseToJsonElement(raw).jsonObject) }.getOrNull() ?: SpeechChoice.Auto
+        val raw = prefs.getString(KEY, null) ?: return defaultChoice
+        return runCatching { decode(Json.parseToJsonElement(raw).jsonObject) }.getOrNull() ?: defaultChoice
     }
 
     private fun encode(choice: SpeechChoice): JsonObject = buildJsonObject {
@@ -220,6 +233,7 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
             SpeechChoice.Auto -> put(TYPE, JsonPrimitive("auto"))
             SpeechChoice.System -> put(TYPE, JsonPrimitive("system"))
             SpeechChoice.Off -> put(TYPE, JsonPrimitive("off"))
+            SpeechChoice.Company -> put(TYPE, JsonPrimitive("company"))
             is SpeechChoice.Doubao -> {
                 put(TYPE, JsonPrimitive("doubao"))
                 put("resourceId", JsonPrimitive(choice.resourceId))
@@ -247,9 +261,10 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
 
     /** 字段缺了、类型不认识、方法名不存在都返回 null,由调用处退回自动。 */
     private fun decode(obj: JsonObject): SpeechChoice? = when (obj[TYPE]?.jsonPrimitive?.contentOrNull) {
-        "auto" -> SpeechChoice.Auto
+        "auto" -> defaultChoice
         "system" -> SpeechChoice.System
         "off" -> SpeechChoice.Off
+        "company" -> SpeechChoice.Company
         "doubao" -> obj["resourceId"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it in DoubaoProtocol.resources }?.let { SpeechChoice.Doubao(it) }
         "funasr" -> obj["url"]?.jsonPrimitive?.contentOrNull?.let(FunAsrProtocol::normalize)
@@ -271,6 +286,7 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
     }
 
     companion object {
+        private const val COMPANY_DEBUG = "speech_company_debug"
         private const val KEY = "speech_choice"
         private const val DOUBAO_KEY = "speech_doubao_credentials_encrypted"
         private const val FUNASR_URL = "speech_funasr_url"
@@ -291,6 +307,7 @@ class SpeechSettings(private val prefs: SharedPreferences, private val cipher: K
 
         fun get(context: Context) = SpeechSettings(
             context.applicationContext.getSharedPreferences(FeatureFlags.PREFS, Context.MODE_PRIVATE),
+            defaultChoice = if (ManagedInstallation.enabled) SpeechChoice.Company else SpeechChoice.Auto,
         )
     }
 }

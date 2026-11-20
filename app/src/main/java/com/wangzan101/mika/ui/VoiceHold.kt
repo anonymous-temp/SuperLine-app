@@ -103,6 +103,7 @@ import com.wangzan101.mika.ui.theme.MikaType
 import com.wangzan101.mika.voice.HoldToTalk
 import com.wangzan101.mika.voice.SpeechEngineSpec
 import com.wangzan101.mika.voice.SpeechFailure
+import com.wangzan101.mika.voice.SpeechEvent
 import com.wangzan101.mika.voice.VoiceSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -218,6 +219,8 @@ internal object VoiceCopy {
 
     /** 卡片顶上的小标签:用的是哪个转文字。 */
     fun engine(spec: SpeechEngineSpec): String = when (spec) {
+        // Super-Line: Show the managed engine and its localized failures.
+        is SpeechEngineSpec.Company -> tr(R.string.voice_company_engine)
         is SpeechEngineSpec.Doubao -> tr(R.string.speech_doubao_model)
         is SpeechEngineSpec.FunAsr -> tr(R.string.speech_funasr_model)
         is SpeechEngineSpec.Bailian -> spec.model
@@ -229,6 +232,8 @@ internal object VoiceCopy {
     /** 失败时输入栏上方那一句;权限、引擎用不了平时走说明弹层,这里只给一句标题兜底。 */
     fun failure(why: SpeechFailure): String = when (why) {
         SpeechFailure.Busy -> tr(R.string.voice_busy)
+        SpeechFailure.Incomplete -> tr(R.string.voice_company_incomplete)
+        SpeechFailure.ServiceError -> tr(R.string.voice_company_error)
         SpeechFailure.Network -> tr(R.string.voice_network)
         SpeechFailure.MicUnavailable, SpeechFailure.AudioError -> tr(R.string.voice_mic_unavailable)
         // 服务商的错沿用模型出错时的说法(额度、Key、找不到模型……)
@@ -241,6 +246,7 @@ internal object VoiceCopy {
     val NO_MATCH get() = tr(R.string.voice_no_match)
 
     fun unavailable(why: SpeechEngineSpec.Why): String = when (why) {
+        SpeechEngineSpec.Why.CompanyNotConfigured -> tr(R.string.voice_company_unavailable)
         SpeechEngineSpec.Why.DoubaoNotConfigured -> tr(R.string.speech_doubao_missing)
         SpeechEngineSpec.Why.BailianNotConfigured -> tr(R.string.speech_bailian_missing)
         SpeechEngineSpec.Why.NoSystemNoModel -> tr(R.string.voice_unavailable_no_engine)
@@ -291,6 +297,12 @@ internal class VoiceHold(private val voice: VoiceSource, private val scope: Coro
     internal var ensureMic: () -> Boolean = { true }
     internal var haptic: () -> Unit = {}
     private var collector: Job? = null
+    // Super-Line: Capture the composer selection at microphone start and display whole-text updates.
+    internal var onBegin: () -> Unit = {}
+    var companySession by mutableStateOf(false)
+        private set
+    var preview by mutableStateOf("")
+        private set
 
     /**
      * 「在听」卡片在根布局里的位置,卡片排好版后报上来。松开后卡片还在(在等字)时照样留着:
@@ -310,17 +322,33 @@ internal class VoiceHold(private val voice: VoiceSource, private val scope: Coro
         hold.reset()
         val spec = voice.spec()
         if (spec is SpeechEngineSpec.Unavailable) {
-            sheet = VoiceSheet.Unavailable(spec.why)
+            if (spec.why == SpeechEngineSpec.Why.CompanyNotConfigured) toast = VoiceCopy.unavailable(spec.why)
+            else sheet = VoiceSheet.Unavailable(spec.why)
             return
         }
         if (!ensureMic()) return
         haptic()
         val session = voice.start()
+        collector?.cancel()
+        onBegin()
+        companySession = spec is SpeechEngineSpec.Company
+        preview = ""
         engine = VoiceCopy.engine(spec)
         hold.press(session)
         holding = true
-        collector?.cancel()
-        collector = scope.launch { session.events.collect { hold.onEvent(it) } }
+        collector = scope.launch {
+            session.events.collect {
+                if (it is SpeechEvent.Partial) preview = it.stable + it.tail
+                hold.onEvent(it)
+            }
+        }
+    }
+
+    fun tapMic(hint: String) {
+        val spec = voice.spec()
+        toast = if (spec is SpeechEngineSpec.Unavailable && spec.why == SpeechEngineSpec.Why.CompanyNotConfigured) {
+            VoiceCopy.unavailable(spec.why)
+        } else hint
     }
 
     /** 手指移到了根布局里的 [finger],比按下处往上 [upPx]:算出落点告诉状态机。 */
@@ -353,7 +381,12 @@ private val IdleState = MutableStateFlow<HoldToTalk.State>(HoldToTalk.State.Idle
  * 说完的字交给 [onText];松开在「松开 发送」上时交给 [onSend],直接发出。没有 [onSend] 时没有「松开 发送」。
  */
 @Composable
-internal fun rememberVoiceHold(voice: VoiceSource?, onText: (String) -> Unit, onSend: ((String) -> Unit)? = null): VoiceHold? {
+internal fun rememberVoiceHold(
+    voice: VoiceSource?,
+    onText: (String) -> Unit,
+    onSend: ((String) -> Unit)? = null,
+    onBegin: () -> Unit = {},
+): VoiceHold? {
     val off = remember(voice) {
         val spec = voice?.spec()
         voice == null || (spec is SpeechEngineSpec.Unavailable && spec.why == SpeechEngineSpec.Why.Off)
@@ -367,6 +400,7 @@ internal fun rememberVoiceHold(voice: VoiceSource?, onText: (String) -> Unit, on
     }
     vh.haptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     vh.canSend = onSend != null
+    vh.onBegin = onBegin
     vh.ensureMic = {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) true
         else {
@@ -386,9 +420,12 @@ internal fun rememberVoiceHold(voice: VoiceSource?, onText: (String) -> Unit, on
                 vh.hold.reset()
             }
             is HoldToTalk.State.Problem -> {
+                if (s.preview.isNotEmpty()) onText(s.preview)
                 when (val why = s.why) {
                     null -> vh.toast = VoiceCopy.NO_MATCH
-                    is SpeechFailure.Unavailable -> vh.sheet = VoiceSheet.Unavailable(why.why)
+                    is SpeechFailure.Unavailable -> if (why.why == SpeechEngineSpec.Why.CompanyNotConfigured) {
+                        vh.toast = VoiceCopy.unavailable(why.why)
+                    } else vh.sheet = VoiceSheet.Unavailable(why.why)
                     // 录音权限还没给:照旧弹系统框或「去设置」。已经给了仍报没有权限,或识别服务报录音出错:
                     // 另弹说明(系统的麦克风总开关、权限管理)。麦克风起不来的其他情况照旧提示可能被占用
                     // 查得出来是识别服务自己没有录音权限:说明是它,带用户去它的设置页(去 Mika 的权限页是指错了地方)
@@ -551,6 +588,9 @@ internal fun VoiceFloat(vh: VoiceHold, state: HoldToTalk.State, title: String, b
                 exit = fadeOut(tween(if (reduceMotion) 0 else 150)),
             ) {
                 last[0]?.let { ListenCard(it, title, vh.engine, backdrop) { at -> vh.cardAt = at } }
+            }
+            if (vh.companySession && state == HoldToTalk.State.Converting) {
+                VoiceToast(stringResource(R.string.voice_company_processing))
             }
             val toast = vh.toast
             if (toast != null && listening == null) VoiceToast(toast)

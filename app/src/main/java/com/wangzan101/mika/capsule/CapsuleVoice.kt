@@ -61,7 +61,9 @@ import com.wangzan101.mika.ui.VoiceCopy
 import com.wangzan101.mika.ui.VoiceWave
 import com.wangzan101.mika.ui.theme.MikaIcons
 import com.wangzan101.mika.ui.theme.MikaTheme
+import com.superline.app.voice.VoiceDraft
 import com.wangzan101.mika.voice.HoldToTalk
+import com.wangzan101.mika.voice.SpeechEvent
 import com.wangzan101.mika.voice.SpeechEngineSpec
 import com.wangzan101.mika.voice.VoiceSource
 import kotlinx.coroutines.CoroutineScope
@@ -179,6 +181,11 @@ internal class CapsuleTalk(
     var title by mutableStateOf("")
     var engine by mutableStateOf("")
         private set
+    // Super-Line: Keep the company preview visible until the final frame arrives.
+    var insertion: VoiceDraft? by mutableStateOf(null)
+        private set
+    var preview by mutableStateOf("")
+        private set
 
     /** 两个落点在屏幕上的位置,面板排好版后报上来。 */
     var cancelAt = Rect.Zero
@@ -195,11 +202,11 @@ internal class CapsuleTalk(
         abort()
         onResult(at, HoldToTalk.State.Problem(null))
     }
-    private var waitMs = WAIT_PROVIDER_MS
+    private var waitMs: Long? = WAIT_PROVIDER_MS
     private var startedAt = 0L
 
     /** 能不能用、有没有录音权限:都行才开始听。胶囊不是 Activity,弹不了系统的权限框。 */
-    fun begin(title: String, byTouch: Boolean): Begin {
+    fun begin(title: String, byTouch: Boolean, draft: VoiceDraft): Begin {
         if (active && !released) return Begin.Started
         val source = voice()
         val spec = source.spec()
@@ -212,7 +219,11 @@ internal class CapsuleTalk(
         this.title = title
         this.byTouch = byTouch
         engine = VoiceCopy.engine(spec)
+        insertion = draft.takeIf { spec is SpeechEngineSpec.Company }
+        preview = ""
         waitMs = when (spec) {
+            // Super-Line: Company recognition already has a bootstrap-configured finish timeout.
+            is SpeechEngineSpec.Company -> null
             is SpeechEngineSpec.System -> WAIT_SYSTEM_MS
             is SpeechEngineSpec.Provider -> WAIT_PROVIDER_MS
             else -> WAIT_STREAM_MS
@@ -225,7 +236,12 @@ internal class CapsuleTalk(
         startedAt = SystemClock.elapsedRealtime()
         hold.press(session)
         active = true
-        collector = scope.launch { session.events.collect { hold.onEvent(it) } }
+        collector = scope.launch {
+            session.events.collect {
+                if (it is SpeechEvent.Partial) preview = it.stable + it.tail
+                hold.onEvent(it)
+            }
+        }
         watcher = scope.launch {
             hold.state.collect { s ->
                 // 读屏没有手指可等:会话自己结束了就当按了「发出」
@@ -235,6 +251,8 @@ internal class CapsuleTalk(
                     stop()
                     hold.reset()
                     onResult(d, s)
+                    insertion = null
+                    preview = ""
                 }
             }
         }
@@ -261,6 +279,8 @@ internal class CapsuleTalk(
     fun finish(at: CapsuleVoice.Drop) {
         if (!active || released) return
         if (at == CapsuleVoice.Drop.Cancel) {
+            hold.armCancel(true)
+            hold.release()
             abort()
             return
         }
@@ -278,13 +298,15 @@ internal class CapsuleTalk(
      */
     private fun armWatchdog() {
         if (!active || !released) return
-        watchdog.arm(waitMs)
+        waitMs?.let(watchdog::arm)
     }
 
     /** 这一段不要了(拖到取消、胶囊被拆、触摸被系统收走)。可以重复调。 */
     fun abort() {
         stop()
         hold.dispose()
+        insertion = null
+        preview = ""
     }
 
     private fun stop() {
@@ -462,7 +484,9 @@ private fun Panel(talk: CapsuleTalk, state: HoldToTalk.State, below: Boolean) {
             Spacer(Modifier.weight(1f))
             listening?.let { Text(ChatCopy.clock(it.elapsedMs), style = TimeText, color = c.ink3) }
         }
-        val heard = listening?.let { it.stable + it.tail }.orEmpty()
+        val companyDraft = talk.insertion?.withSpeech(talk.preview)?.takeIf { it.isNotEmpty() }
+        val heard = companyDraft ?: listening?.let { it.stable + it.tail }.orEmpty()
+        val convertingLabel = if (talk.insertion != null) R.string.voice_company_processing else R.string.voice_converting
         val ghost = when {
             converting -> ""
             listening?.live == true -> stringResource(R.string.voice_say_now)
@@ -474,12 +498,13 @@ private fun Panel(talk: CapsuleTalk, state: HoldToTalk.State, below: Boolean) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             ) {
                 Spinner(Modifier.size(15.dp), spinning = !MikaTheme.reduceMotion, track = c.accentSoft, head = c.accent)
-                Text(stringResource(R.string.voice_converting), style = SaidText, color = c.ink2, maxLines = 1)
+                Text(stringResource(convertingLabel), style = SaidText, color = c.ink2, maxLines = 1)
             }
         } else {
             val style = if (cancel) SaidText.copy(textDecoration = TextDecoration.LineThrough) else SaidText
             val modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 52.dp).alpha(if (cancel) 0.4f else 1f)
-            if (heard.isEmpty()) Text(ghost, modifier, style = style, color = c.ink3, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            if (companyDraft != null) Text(companyDraft, modifier, style = style, color = c.ink, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            else if (heard.isEmpty()) Text(ghost, modifier, style = style, color = c.ink3, maxLines = 5, overflow = TextOverflow.Ellipsis)
             // 字太多时去掉前面说完的整句,最新的字一直看得见(和输入框同一套)
             else com.wangzan101.mika.ui.HeardText(listening?.stable.orEmpty(), listening?.tail.orEmpty(), style, maxLines = 5, modifier)
         }
@@ -489,7 +514,10 @@ private fun Panel(talk: CapsuleTalk, state: HoldToTalk.State, below: Boolean) {
             }
         }
         // 在转时中间已经写着「转文字…」,底下不再重复
-        if (converting) return@Column
+        if (converting) {
+            if (companyDraft != null) Text(stringResource(convertingLabel), Modifier.fillMaxWidth(), style = FootText, color = c.ink3)
+            return@Column
+        }
         val foot = when {
             !talk.byTouch -> stringResource(R.string.capsule_voice_foot_a11y)
             cancel -> stringResource(R.string.capsule_voice_foot_cancel)

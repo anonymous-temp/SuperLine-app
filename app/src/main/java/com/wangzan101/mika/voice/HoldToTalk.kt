@@ -41,7 +41,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
         data class Done(val text: String, val send: Boolean = false) : State
 
         /** null = 没听清(什么都没认出来,或按得太短)。 */
-        data class Problem(val why: SpeechFailure?) : State
+        // Super-Line: Failed recognition can return an editable preview.
+        data class Problem(val why: SpeechFailure?, val preview: String = "") : State
     }
 
     private val _state = MutableStateFlow<State>(State.Idle)
@@ -58,7 +59,7 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
 
     fun press(session: SpeechSession) {
         // 还有上一段没收完(很少见,例如上一段还在转):用户这次重新按,上一段不要了
-        this.session?.cancel()
+        this.session?.abandon()
         this.session = session
         startedAt = clock()
         released = false
@@ -95,8 +96,8 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
                 _state.value = State.Idle
             }
             // 按得太短多半是误触:不去转(服务商的还要花额度),当没听清
-            clock() - startedAt < minMs -> {
-                current?.cancel()
+            current?.finishShortCapture != true && clock() - startedAt < minMs -> {
+                current?.abandon()
                 session = null
                 pending = null
                 _state.value = State.Problem(null)
@@ -139,7 +140,7 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
             SpeechEvent.Converting -> _state.value = State.Converting
             is SpeechEvent.Final -> {
                 session = null
-                val text = e.text.trim()
+                val text = if (e.verbatim) e.text else e.text.trim()
                 val result = if (text.isEmpty()) State.Problem(null) else State.Done(text, send = released && sendOnFinal)
                 if (released || now !is State.Listening) {
                     _state.value = result
@@ -151,7 +152,7 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
             }
             is SpeechEvent.Failed -> {
                 session = null
-                val result = State.Problem(e.why)
+                val result = State.Problem(e.why, e.preview)
                 // 出错不必等松开(再按着也不会有字了);只有手停在取消上时先留着,松开在取消上就不再提示
                 if (!released && now is State.Listening && now.cancelArmed) {
                     pending = result
@@ -165,7 +166,9 @@ class HoldToTalk(private val clock: () -> Long, private val maxMs: Long = 60_000
 
     /** 离开页面、转屏、App 到后台:丢掉这一段,回到平时。可以重复调。 */
     fun dispose() {
-        session?.cancel()
+        // Super-Line: Once released, the company session owns socket cleanup through done or timeout.
+        val current = session
+        if (!released || current?.finishShortCapture != true) current?.abandon()
         session = null
         released = false
         pending = null

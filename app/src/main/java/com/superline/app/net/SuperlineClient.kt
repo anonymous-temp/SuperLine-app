@@ -63,7 +63,9 @@ class SuperlineClient(
             }
         }.build()
 
-    suspend fun bootstrap(): BootstrapConfig {
+    suspend fun bootstrap(): BootstrapConfig = bootstrap { }
+
+    internal suspend fun bootstrap(onVoice: (JsonObject?) -> Unit): BootstrapConfig {
         val root = get("/app/v1/bootstrap")
         val patient = root.obj("patient")
         val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
@@ -98,7 +100,7 @@ class SuperlineClient(
                 page(pages.string("foryou"), "/m/foryou"),
             ),
             clock = root.date(),
-        )
+        ).also { onVoice(root["voice"] as? JsonObject) }
     }
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage): HttpUrl {

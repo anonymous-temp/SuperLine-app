@@ -169,6 +169,8 @@ object DiagnosticsCollector {
             SpeechChoice.Auto -> "auto"
             SpeechChoice.System -> "system"
             SpeechChoice.Off -> "off"
+            // Super-Line: Report the engine without including its endpoint.
+            SpeechChoice.Company -> "company"
             is SpeechChoice.Doubao -> "doubao-asr-2.0 / ${c.resourceId}"
             is SpeechChoice.FunAsr -> "funasr-ws @ ${Diagnostics.host(c.url)}"
             is SpeechChoice.Bailian -> "bailian-asr / ${c.model} / ${c.region.name}" + if (c.workspace.isNotEmpty()) " / workspace" else ""

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -44,7 +46,7 @@ class VoiceHoldTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     /** 假会话:事件由测试喂;记下松开、取消的次数。 */
-    private class FakeSession : SpeechSession {
+    private class FakeSession(override val finishShortCapture: Boolean) : SpeechSession {
         val out = Channel<SpeechEvent>(Channel.UNLIMITED)
         override val events: Flow<SpeechEvent> = out.receiveAsFlow()
         override val live = true
@@ -56,8 +58,10 @@ class VoiceHoldTest {
 
     private class FakeVoice : VoiceSource {
         val sessions = mutableListOf<FakeSession>()
-        override fun spec(): SpeechEngineSpec = SpeechEngineSpec.System(onDevice = true)
-        override fun start(language: String?): SpeechSession = FakeSession().also { sessions += it }
+        var company = false
+        override fun spec(): SpeechEngineSpec = if (company) SpeechEngineSpec.Company("ws://localhost", 30_000)
+            else SpeechEngineSpec.System(onDevice = true)
+        override fun start(language: String?): SpeechSession = FakeSession(company).also { sessions += it }
     }
 
     private val voice = FakeVoice()
@@ -77,8 +81,8 @@ class VoiceHoldTest {
                 Composer(
                     Modifier, t, { t = it }, ComposerMode.Idle, hasHistory = false, onSend = {}, onStop = {},
                     voice = voice,
-                    onVoiceText = { t = com.wangzan101.mika.voice.HoldToTalk.join(t, it) },
-                    onVoiceSend = if (sendVoice) ({ voiceSent += com.wangzan101.mika.voice.HoldToTalk.join(t, it); t = "" }) else null,
+                    // Super-Line: Voice callbacks receive the already merged draft.
+                    onVoiceSend = if (sendVoice) ({ voiceSent += it; t = "" }) else null,
                 )
             }
         }
@@ -141,6 +145,29 @@ class VoiceHoldTest {
         session.out.close()
         waitNoTag("voice-listen")
         compose.onNodeWithTag("composer-field").assertTextEquals("帮我订明天的票")
+    }
+
+    @Test fun companyDictationReplacesAtCursorAndKeepsIncompleteDraftEditable() {
+        voice.company = true
+        composer("前缀后缀", sendVoice = true)
+        val field = compose.onNodeWithTag("composer-field")
+        field.performClick()
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(2, 2, false) }
+        val mic = compose.onNodeWithTag("composer-mic")
+        mic.performTouchInput { down(center) }
+        waitTag("voice-listen")
+        val session = voice.sessions.single()
+        session.out.trySend(SpeechEvent.Partial("", "初稿"))
+        field.assertTextEquals("前缀初稿后缀")
+        session.out.trySend(SpeechEvent.Partial("", "修正"))
+        field.assertTextEquals("前缀修正后缀")
+        mic.performTouchInput { up() }
+        compose.waitUntil(5_000) { session.released == 1 }
+        session.out.trySend(SpeechEvent.Converting)
+        session.out.trySend(SpeechEvent.Failed(SpeechFailure.Incomplete, "修正"))
+        compose.onNodeWithText("识别未完成").assertExists()
+        field.assertTextEquals("前缀修正后缀")
+        assertEquals(emptyList<String>(), voiceSent)
     }
 
     /** 已允许录音,识别服务仍报录音出错:弹说明(麦克风总开关、权限管理);别的麦克风起不来照旧只提示一句。 */

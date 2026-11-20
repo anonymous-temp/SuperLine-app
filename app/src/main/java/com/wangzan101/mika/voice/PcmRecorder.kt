@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 
@@ -28,6 +29,8 @@ class PcmRecorder(
     private val streaming: Boolean = false,
     /** 流式时不留整段录音、录多久都行(不预留 [maxMs] 的缓冲,也不到点自停);[stop] 返回空。用于不封顶的会话。 */
     private val unbounded: Boolean = false,
+    // Super-Line: Publish the current read and any remaining samples before closing the stream.
+    private val finishInFlightRead: Boolean = false,
 ) : StreamingRecorder {
     // At most five seconds while a connection is opening. Never silently drop a sample.
     private val audio = Channel<ShortArray>(100)
@@ -41,6 +44,7 @@ class PcmRecorder(
     private var job: Job? = null
     private var pcm = ShortArray(0)
     private var size = 0
+    private var stopRequested = false
 
     @SuppressLint("MissingPermission") // 权限由调用方在 start 之前检查
     override fun start(): Boolean {
@@ -60,7 +64,9 @@ class PcmRecorder(
             } catch (_: IllegalArgumentException) {
                 return false
             }
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            if (rec.state != AudioRecord.STATE_INITIALIZED || finishInFlightRead &&
+                (rec.sampleRate != Wav.RATE || rec.channelCount != 1 || rec.audioFormat != AudioFormat.ENCODING_PCM_16BIT)
+            ) {
                 rec.release()
                 return false
             }
@@ -76,6 +82,7 @@ class PcmRecorder(
             }
             pcm = ShortArray(if (unbounded && streaming) 0 else Wav.RATE * maxMs / 1000)
             size = 0
+            stopRequested = false
             _level.value = 0f
             record = rec
             job = scope.launch { readLoop(rec, chunk) }
@@ -86,10 +93,11 @@ class PcmRecorder(
     private fun readLoop(rec: AudioRecord, chunk: Int) {
         val buf = ShortArray(chunk)
         while (scope.isActive) {
-            val n = rec.read(buf, 0, chunk)
+            val draining = finishInFlightRead && synchronized(lock) { stopRequested }
+            val n = if (draining) rec.read(buf, 0, chunk, AudioRecord.READ_NON_BLOCKING) else rec.read(buf, 0, chunk)
             if (n <= 0) {
                 synchronized(lock) {
-                    if (streaming && record === rec) audio.close(IOException("Audio capture failed"))
+                    if (streaming && record === rec && !stopRequested) audio.close(IOException("Audio capture failed"))
                 }
                 break // 读失败或已被停掉
             }
@@ -126,6 +134,14 @@ class PcmRecorder(
 
     /** 停止并返回到目前为止录到的全部 PCM;没在录(含已自动停止)也安全。 */
     override fun stop(): ShortArray {
+        if (finishInFlightRead) {
+            val reader = synchronized(lock) {
+                stopRequested = true
+                job
+            }
+            // A blocking read normally completes within 50 ms. Fall back to stopping the device if it stalls.
+            runBlocking { withTimeoutOrNull(200) { reader?.join() } }
+        }
         val (rec, j) = synchronized(lock) {
             val r = record
             record = null

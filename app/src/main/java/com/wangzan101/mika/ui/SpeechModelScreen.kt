@@ -42,6 +42,8 @@ import com.wangzan101.mika.ui.components.RadioRow
 import com.wangzan101.mika.ui.components.StatusPill
 import com.wangzan101.mika.ui.components.InputRow
 import com.wangzan101.mika.ui.components.MikaButton
+import com.wangzan101.mika.ui.components.MikaSwitch
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.voice.SpeechChoice
 import com.wangzan101.mika.voice.SpeechOptions
@@ -85,7 +87,11 @@ class SpeechPickActions(
 fun SpeechModelScreen(store: ProviderStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val settings = (context.applicationContext as? MikaApp)?.speech
+    val app = context.applicationContext as? MikaApp
+    val settings = app?.speech
+    // Super-Line: This engine has no editable URL or credentials.
+    val companyAvailable = ManagedInstallation.enabled && app?.managedInstallation?.companyVoice() != null
+    var companyDebug by remember { mutableStateOf(settings?.companyVoiceDebug == true) }
     var doubaoConfigured by remember { mutableStateOf(settings?.hasDoubaoCredentials == true) }
     // 豆包的设置页叠在这一页上面;返回键先关它
     var doubaoOpen by remember { mutableStateOf(false) }
@@ -186,7 +192,15 @@ fun SpeechModelScreen(store: ProviderStore, onBack: () -> Unit) {
                 onClearBailian = { region -> settings?.clearBailian(region); funAsrDone() },
             ) { funAsrOpen = false }
         }
-        else -> SpeechModelContent(ui, probe, actions, onBack, doubaoConfigured, funAsrLast != null)
+        else -> SpeechModelContent(
+            ui, probe, actions, onBack, doubaoConfigured, funAsrLast != null,
+            companyAvailable = companyAvailable,
+            companyDebug = companyDebug,
+            onCompanyDebugChange = if (ManagedInstallation.enabled && settings != null) { checked ->
+                settings.companyVoiceDebug = checked
+                companyDebug = checked
+            } else null,
+        )
     }
 }
 
@@ -196,6 +210,9 @@ fun SpeechModelScreen(store: ProviderStore, onBack: () -> Unit) {
 fun SpeechModelContent(
     ui: ModelSetupUi, probe: Map<String, String>, actions: SpeechPickActions, onBack: () -> Unit, doubaoConfigured: Boolean = false,
     funAsrConfigured: Boolean = false,
+    companyAvailable: Boolean = false,
+    companyDebug: Boolean = false,
+    onCompanyDebugChange: ((Boolean) -> Unit)? = null,
 ) {
     val c = MikaTheme.colors
     val system = ui.systemSpeech
@@ -231,6 +248,24 @@ fun SpeechModelContent(
                 tr(R.string.models_off), selected = choice == SpeechChoice.Off, onClick = { actions.pick(SpeechChoice.Off) },
                 subtitle = tr(R.string.speech_off_note),
             )
+        }
+        if (onCompanyDebugChange != null || choice == SpeechChoice.Company) {
+            GroupCard {
+                RadioRow(
+                    tr(R.string.voice_company_engine), selected = choice == SpeechChoice.Company,
+                    onClick = { actions.pick(SpeechChoice.Company) }, enabled = companyAvailable, first = true,
+                    subtitle = if (companyAvailable) null else tr(R.string.voice_company_unavailable),
+                )
+                if (onCompanyDebugChange != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(tr(R.string.voice_company_debug), Modifier.weight(1f), style = MikaType.Body, color = c.ink)
+                        MikaSwitch(companyDebug, onCompanyDebugChange)
+                    }
+                }
+            }
         }
         LiveRows(choice, doubaoConfigured, funAsrConfigured, actions)
         SpeechOptions.groups(ui.providers).forEach { g ->

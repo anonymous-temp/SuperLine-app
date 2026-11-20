@@ -1,6 +1,7 @@
 package com.wangzan101.mika.ui
 
 import androidx.compose.foundation.gestures.scrollBy
+import com.superline.app.voice.VoiceDraft
 import com.wangzan101.mika.cap.sandbox.AttachmentFailure
 import com.wangzan101.mika.cap.sandbox.AttachmentFailureReason
 import com.wangzan101.mika.core.agent.QuoteMessage
@@ -521,13 +522,10 @@ fun ChatScreen(
             quote = ui.quote,
             onRemoveQuote = vm::clearQuote,
             voice = voice,
-            // 说的话接在已有的字后面;任务在跑时先作为补充消息排队
-            onVoiceText = { vm.input(HoldToTalk.join(vm.ui.value.input, it)) },
-            // 松开在「在听」卡片里:接上已有的字直接发出;发不出去(比如还在导入附件)就留在输入框里
-            onVoiceSend = {
-                val text = HoldToTalk.join(vm.ui.value.input, it)
-                vm.input(text)
-                vm.send(text, check, answerOnly = taskOnly)
+            // Super-Line: The composer supplies the final draft with speech inserted at the starting cursor.
+            onVoiceSend = { draft ->
+                vm.input(draft)
+                vm.send(draft, check, answerOnly = taskOnly)
             },
             onPickSpeech = openSpeechModel,
             steerTarget = null,
@@ -1456,9 +1454,9 @@ internal fun Composer(
     reduceMotion: Boolean = false,
     /** 按住说话从这里开会话;null 时输入框只能打字。 */
     voice: VoiceSource? = null,
-    /** 说完的字;调用方把它接在已有的字后面,不自动发送。 */
-    onVoiceText: (String) -> Unit = {},
-    /** 松开在「在听」卡片里(「松开 发送」)说完的字:调用方接上已有的字直接发出。没给时没有「松开 发送」。 */
+    /** The entire draft with speech inserted at the original cursor, including a recoverable preview on failure. */
+    onVoiceText: (String) -> Unit = onText,
+    /** The entire draft after successful recognition when the user selected send. */
     onVoiceSend: ((String) -> Unit)? = null,
     /** 「还不能语音输入」里的「去选」:到设置里选转文字。 */
     onPickSpeech: () -> Unit = {},
@@ -1484,9 +1482,35 @@ internal fun Composer(
     val ime = WindowInsets.ime
     val nav = WindowInsets.navigationBars
     var panel by rememberSaveable { mutableStateOf(Panel.Closed) }
-    // 「松开 发送」和发送键一样先收起附件面板
-    val vh = androidx.compose.runtime.key(draftKey) { rememberVoiceHold(voice, onVoiceText, onVoiceSend?.let { send -> { text -> panel = Panel.Closed; send(text) } }) }
+    // Super-Line: Both hold gestures use the same cursor snapshot and replaceable preview.
+    var fieldValue by remember(draftKey) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    val shownValue = if (fieldValue.text == text) fieldValue else TextFieldValue(text, TextRange(text.length))
+    var voiceDraft by remember(draftKey) { mutableStateOf<VoiceDraft?>(null) }
+    fun applySpeech(spoken: String, apply: (String) -> Unit) {
+        val insertion = voiceDraft ?: return
+        val merged = insertion.withSpeech(spoken)
+        fieldValue = TextFieldValue(merged, TextRange(insertion.cursorAfter(spoken)))
+        voiceDraft = null
+        apply(merged)
+    }
+    val vh = androidx.compose.runtime.key(draftKey) {
+        rememberVoiceHold(
+            voice,
+            onText = { applySpeech(it, onVoiceText) },
+            onSend = onVoiceSend?.let { send -> { spoken ->
+                panel = Panel.Closed
+                applySpeech(spoken, send)
+            } },
+            onBegin = { voiceDraft = VoiceDraft(shownValue.text, shownValue.selection.end) },
+        )
+    }
     val vState = voiceState(vh)
+    val voiceEditing = voiceDraft != null && vState != HoldToTalk.State.Idle
+    val preview = vh?.preview.orEmpty()
+    val showPreview = voiceEditing && vh?.companySession == true && (preview.isNotEmpty() || text.isNotEmpty())
+    val previewValue = voiceDraft?.takeIf { showPreview }?.let {
+        TextFieldValue(it.withSpeech(preview), TextRange(it.cursorAfter(preview)))
+    }
     val voiceHolding = vh?.holding == true
     LaunchedEffect(voiceHolding) { onVoiceHolding(voiceHolding) }
     LaunchedEffect(editRequest) {
@@ -1508,13 +1532,10 @@ internal fun Composer(
         if (vh == null) return@LaunchedEffect
         var wasUp = false
         snapshotFlow { ime.getBottom(density) > 0 }.collect { up ->
-            if (wasUp && !up && fieldFocused) focus.clearFocus()
+            if (wasUp && !up && fieldFocused && !vh.holding) focus.clearFocus()
             wasUp = up
         }
     }
-    // 输入框外面的字一变(说完填进来、点了示例),光标放到末尾,接着说或接着打都在后面
-    var fieldValue by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
-    val shownValue = if (fieldValue.text == text) fieldValue else TextFieldValue(text, TextRange(text.length))
     val panelPx = with(density) {
         if (keyboardPx > 0) keyboardPx.coerceIn(PanelMin.roundToPx(), PanelMax.roundToPx()) else PanelDefault.roundToPx()
     }
@@ -1599,14 +1620,14 @@ internal fun Composer(
                     }
                 }
                 Box(Modifier.weight(1f).padding(start = if (showAttach) 2.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
-                    val converting = vState is HoldToTalk.State.Converting
-                    if (text.isEmpty() && !converting) {
+                    val converting = vState == HoldToTalk.State.Converting && vh?.companySession != true
+                    if ((previewValue ?: shownValue).text.isEmpty() && !converting) {
                         if (vh != null) VoicePlaceholder(mode)
                         else Text(ChatCopy.placeholder(mode, hasHistory), style = MikaType.Body, color = c.ink3, maxLines = 1)
                     }
                     BasicTextField(
-                        shownValue,
-                        { v -> fieldValue = v; if (v.text != text) onText(v.text) },
+                        previewValue ?: shownValue,
+                        { v -> if (!voiceEditing) { fieldValue = v; if (v.text != text) onText(v.text) } },
                         Modifier.fillMaxWidth().testTag("composer-field").focusRequester(field)
                             .alpha(if (converting) 0f else 1f)
                             // 面板开着时点输入框:面板让给键盘
@@ -1616,10 +1637,11 @@ internal fun Composer(
                             },
                         textStyle = MikaType.Body.copy(color = c.ink, textDirection = TextDirection.Content),
                         cursorBrush = SolidColor(c.accent),
+                        readOnly = voiceEditing,
                         maxLines = 5,
                         keyboardOptions = if (sendFromIme) KeyboardOptions(imeAction = ImeAction.Send) else KeyboardOptions.Default,
                         keyboardActions = if (sendFromIme) KeyboardActions(onSend = {
-                            if (AttachTray.canSend(text, attachments, importing)) onSend()
+                            if (!voiceEditing && AttachTray.canSend(text, attachments, importing)) onSend()
                         }) else KeyboardActions.Default,
                     )
                     // 服务商松开后在转:输入框里转圈,转好的字填进来
@@ -1628,12 +1650,13 @@ internal fun Composer(
                         Box(Modifier.matchParentSize().holdToTalk(vh) { field.requestFocus(); keyboard?.show() })
                     }
                 }
-                val canSend = AttachTray.canSend(text, attachments, importing)
+                val hasPayload = AttachTray.canSend(text, attachments, importing)
+                val canSend = hasPayload && !voiceEditing
                 // 键盘出来以后长按输入框留给系统选字;话筒按住才听,点一下只提示按住
                 if (fieldFocused && vh != null) {
                     val hint = stringResource(R.string.voice_hold_to_talk)
                     Box(
-                        Modifier.size(MikaSize.IconButton).testTag("composer-mic").holdToTalk(vh) { vh.toast = hint },
+                        Modifier.size(MikaSize.IconButton).testTag("composer-mic").holdToTalk(vh) { vh.tapMic(hint) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(MikaIcons.Mic, hint, Modifier.size(MikaSize.Icon), tint = c.ink)
@@ -1649,7 +1672,7 @@ internal fun Composer(
                         Icon(MikaIcons.Stop, stringResource(R.string.chat_stop), Modifier.size(26.dp), tint = c.bg)
                     }
                 }
-                if (!busy || canSend) {
+                if (!busy || hasPayload) {
                     Box(
                         Modifier.size(MikaSize.IconButton)
                             .background(if (canSend) c.accent else c.greySoft, CircleShape)
@@ -1661,7 +1684,7 @@ internal fun Composer(
                     }
                 }
             }
-            if (vh != null) VoiceBarCover(vh, vState, reduceMotion, Modifier.matchParentSize())
+            if (vh != null && !showPreview) VoiceBarCover(vh, vState, reduceMotion, Modifier.matchParentSize())
             }
             if (vh != null) VoiceSheetHost(vh, onPickSpeech)
             if (panel != Panel.Closed && attachPanel != null) {

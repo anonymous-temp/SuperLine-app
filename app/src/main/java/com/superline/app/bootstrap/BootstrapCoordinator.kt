@@ -2,6 +2,7 @@ package com.superline.app.bootstrap
 
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 enum class BootstrapFailure { Connection, Unauthorized, PatientChanged }
 
@@ -23,6 +25,8 @@ interface BootstrapSettings {
     fun matches(config: BootstrapConfig): Boolean
     fun install(config: BootstrapConfig, previous: BootstrapConfig?)
     fun save(record: BootstrapRecord)
+    fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) = save(record)
+    fun hasVoiceConfig(scope: String): Boolean = true
 }
 
 class BootstrapCoordinator(
@@ -60,19 +64,27 @@ class BootstrapCoordinator(
 
     private suspend fun loadOrInstall(): BootstrapState {
         val saved = settings.load()
-        if (saved != null && saved.scope == scope && saved.version == 1 && saved.complete && settings.matches(saved.config)) {
-            return BootstrapState.Ready(saved.config)
+        val ready = saved?.takeIf { it.scope == scope && it.version == 1 && it.complete && settings.matches(it.config) }
+        if (ready != null && settings.hasVoiceConfig(scope)) return BootstrapState.Ready(ready.config)
+        var voice: JsonObject? = null
+        val config = try {
+            client.bootstrap { voice = it }
+        } catch (e: IOException) {
+            // A legacy cache without voice can still open the app offline.
+            if (ready != null && (e !is SuperlineHttpError || e.status != 401 && e.status != 403)) {
+                return BootstrapState.Ready(ready.config)
+            }
+            throw e
         }
-        val config = client.bootstrap()
         // Keep existing local data inaccessible if authorization is reassigned.
         if (saved != null && saved.config.patient.id != config.patient.id) {
             return BootstrapState.Failed(BootstrapFailure.PatientChanged)
         }
         val pending = BootstrapRecord(scope, config, complete = false)
-        settings.save(pending)
+        settings.saveWithVoice(pending, voice)
         settings.install(config, saved?.config)
         check(settings.matches(config))
-        settings.save(pending.copy(complete = true))
+        settings.saveWithVoice(pending.copy(complete = true), voice)
         return BootstrapState.Ready(config)
     }
 }

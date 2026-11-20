@@ -78,7 +78,6 @@ import com.wangzan101.mika.ui.theme.MikaShapes
 import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.MikaType
-import com.wangzan101.mika.voice.HoldToTalk
 import com.wangzan101.mika.voice.VoiceSource
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -304,7 +303,7 @@ fun PersonalAgentScreen(
             onStop = {},
             reduceMotion = reduceMotion,
             voice = voice,
-            onVoiceText = { draft = HoldToTalk.join(draft, it) },
+            // Super-Line: The composer applies voice updates through the same draft setter as typing.
             onPickSpeech = onPickSpeech,
             onVoiceHolding = { voiceHolding = it },
             sendFromIme = true,

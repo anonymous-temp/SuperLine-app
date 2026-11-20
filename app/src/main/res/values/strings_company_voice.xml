@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Super-Line: The managed voice interface uses fixed Chinese copy. -->
+    <string name="voice_company_engine" translatable="false">公司语音服务</string>
+    <string name="voice_company_unavailable" translatable="false">语音暂时不可用</string>
+    <string name="voice_company_debug" translatable="false">语音调试日志</string>
+    <string name="voice_company_incomplete" translatable="false">识别未完成</string>
+    <string name="voice_company_error" translatable="false">语音识别出错，请重试</string>
+    <string name="voice_company_processing" translatable="false">识别中</string>
+</resources>

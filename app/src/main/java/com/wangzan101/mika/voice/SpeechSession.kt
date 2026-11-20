@@ -21,15 +21,18 @@ sealed interface SpeechEvent {
     data object Converting : SpeechEvent
 
     /** 最终文字;空串 = 没听清。 */
-    data class Final(val text: String) : SpeechEvent
+    // Super-Line: Preserve the company service’s final text and retain editable previews on failure.
+    data class Final(val text: String, val verbatim: Boolean = false) : SpeechEvent
 
-    data class Failed(val why: SpeechFailure) : SpeechEvent
+    data class Failed(val why: SpeechFailure, val preview: String = "") : SpeechEvent
 }
 
 sealed interface SpeechFailure {
     data object NoPermission : SpeechFailure
     data object Busy : SpeechFailure
     data object Network : SpeechFailure
+    data object Incomplete : SpeechFailure
+    data object ServiceError : SpeechFailure
     /** 本机录音器起不来(服务商转写用的录音):可能被别的应用占着;识别服务初始化失败另行说明。 */
     data object MicUnavailable : SpeechFailure
     /**
@@ -59,11 +62,17 @@ interface SpeechSession {
      */
     val unlimited: Boolean get() = false
 
+    // Super-Line: Even a quick release after capture begins must send the tail and stop.
+    val finishShortCapture: Boolean get() = false
+
     /** 松开:收尾并给 Final。 */
     fun release()
 
     /** 丢掉;幂等。 */
     fun cancel()
+
+    /** Dispose after an interruption or replacement without sending a user cancellation. */
+    fun abandon() = cancel()
 }
 
 /**

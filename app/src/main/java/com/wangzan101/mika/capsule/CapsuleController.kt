@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import android.graphics.Rect
 import com.wangzan101.mika.record.RunStore
 import com.wangzan101.mika.R
+import com.superline.app.voice.VoiceDraft
 import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.cap.web.KeptPage
 import com.wangzan101.mika.core.cap.web.KeptPageClose
@@ -1171,7 +1172,8 @@ class CapsuleController(
         wake()
         clearNote()
         val loading = if (v.kind == CapsuleKind.Idle || v.kind == CapsuleKind.Notice) scope.async { loadIdle() } else null
-        when (val b = talk.begin(CapsuleVoice.title(CapsuleCards.of(model.cardRuns(), follow, idle)), byTouch)) {
+        val draft = VoiceDraft(inputUi.draft, inputUi.cursor)
+        when (val b = talk.begin(CapsuleVoice.title(CapsuleCards.of(model.cardRuns(), follow, idle)), byTouch, draft)) {
             CapsuleTalk.Begin.Started -> {
                 talkIdle?.cancel()
                 talkIdle = loading
@@ -1188,7 +1190,10 @@ class CapsuleController(
             }
             is CapsuleTalk.Begin.Unavailable -> {
                 loading?.cancel()
-                showNote(tr(R.string.capsule_voice_not_ready), CapsuleKind.Failed, opensMika = true, NOTE_LONG_MS)
+                val hint = if (b.why == com.wangzan101.mika.voice.SpeechEngineSpec.Why.CompanyNotConfigured) {
+                    VoiceCopy.unavailable(b.why)
+                } else tr(R.string.capsule_voice_not_ready)
+                showNote(hint, CapsuleKind.Failed, opensMika = true, NOTE_LONG_MS)
             }
         }
     }
@@ -1196,11 +1201,12 @@ class CapsuleController(
     /** 说完了:按松开时的落点发出或打开卡片;没听清、出错时胶囊上说一句(说法和输入栏一样)。 */
     private fun spoken(drop: CapsuleVoice.Drop, state: HoldToTalk.State) {
         val idleJob = talkIdle
+        val insertion = talk.insertion
         talkIdle = null
         when (state) {
             is HoldToTalk.State.Done -> scope.launch {
                 idleJob?.let { idle = it.await() }
-                if (drop == CapsuleVoice.Drop.Edit) editSpoken(state.text) else sendSpoken(state.text)
+                if (drop == CapsuleVoice.Drop.Edit) editSpoken(state.text, insertion) else sendSpoken(state.text, insertion)
             }
             is HoldToTalk.State.Problem -> {
                 idleJob?.cancel()
@@ -1211,7 +1217,11 @@ class CapsuleController(
                     is SpeechFailure.ServiceNoPermission ->
                         showNote(tr(R.string.capsule_voice_service_need_mic), CapsuleKind.Failed, opensMika = true, NOTE_LONG_MS)
                     is SpeechFailure.Unavailable -> showNote(tr(R.string.capsule_voice_not_ready), CapsuleKind.Failed, opensMika = true, NOTE_LONG_MS)
-                    else -> showNote(VoiceCopy.failure(why), CapsuleKind.Failed, opensMika = false, NOTE_LONG_MS)
+                    else -> {
+                        // Super-Line: Leave any incomplete company transcript open for editing.
+                        if (state.preview.isNotEmpty()) editSpoken(state.preview, insertion)
+                        showNote(VoiceCopy.failure(why), CapsuleKind.Failed, opensMika = false, NOTE_LONG_MS)
+                    }
                 }
             }
             else -> idleJob?.cancel()
@@ -1222,27 +1232,30 @@ class CapsuleController(
      * 松开直接发出:发给单击会展开的那张卡片里的对话(和双击发屏幕同一套),胶囊上闪「已插话 / 已回答 / 已发出:…」。
      * 那张卡片没有输入框(要你接管、同意)时不发,展开卡片,字先放进输入框。
      */
-    private fun sendSpoken(text: String) {
+    private fun sendSpoken(text: String, insertion: VoiceDraft?) {
         val target = CapsuleCards.of(model.cardRuns(), follow, idle)
         val kind = target?.let(CapsuleCards::input)?.kind
         if (target == null || kind == null) {
-            open()
-            inputUi = inputUi.withSpoken(text)
-            refresh()
+            putSpeechInDraft(text, insertion)
             return
         }
-        if (openPersonalDraft(kind, text)) return
+        if (openPersonalDraft(kind, insertion?.withSpeech(text) ?: text)) return
         submit(target, kind, text, CapsuleCards.conversationOf(target), inputUi.followUpMode)
         showNote(CapsuleVoice.sent(kind, text), CapsuleKind.Done, opensMika = false, NOTE_SENT_MS)
         refresh()
     }
 
     /** 拖到「改一改」松开:展开卡片,字在输入框里、键盘弹出,改完自己发。 */
-    private fun editSpoken(text: String) {
-        open()
-        inputUi = inputUi.withSpoken(text)
-        refresh()
+    private fun editSpoken(text: String, insertion: VoiceDraft?) {
+        putSpeechInDraft(text, insertion)
         if (card?.let(CapsuleCards::input) != null) openInput()
+    }
+
+    private fun putSpeechInDraft(text: String, insertion: VoiceDraft?) {
+        open()
+        inputUi = if (insertion == null) inputUi.withSpoken(text) else
+            inputUi.copy(draft = insertion.withSpeech(text), cursor = insertion.cursorAfter(text))
+        refresh()
     }
 
     private fun showNote(text: String, kind: CapsuleKind, opensMika: Boolean, ms: Long) {
@@ -1399,8 +1412,9 @@ class CapsuleController(
         }
         override fun zoom(on: Boolean) = this@CapsuleController.zoom(on)
         override fun openInput() = this@CapsuleController.openInput()
-        override fun draft(text: String) {
-            inputUi = inputUi.copy(draft = text)
+        override fun draft(text: String) = draft(text, text.length)
+        override fun draft(text: String, cursor: Int) {
+            inputUi = inputUi.copy(draft = text, cursor = cursor)
         }
         override fun send() = this@CapsuleController.send()
         override fun freshChat(fresh: Boolean) = this@CapsuleController.freshChat(fresh)

@@ -3,6 +3,9 @@ package com.wangzan101.mika.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
+import com.superline.app.voice.CompanyVoiceConfig
+import com.superline.app.voice.CompanyVoiceProtocol
 import com.wangzan101.mika.i18n.AppLanguage
 import com.wangzan101.mika.settings.Provider
 import com.wangzan101.mika.settings.ProviderStore
@@ -18,17 +21,23 @@ interface VoiceSource {
  * 先按用户的选择、手机能力和现有服务商定下引擎([spec]),再开一次会话([start])。
  * [transcriber] 按服务商给出转写器:每家的请求头(客户端标识、它要的会话头)不同。
  */
-class VoiceInput(
+class VoiceInput internal constructor(
     context: Context,
     private val settings: SpeechSettings,
     private val providers: ProviderStore,
     private val transcriber: (Provider) -> Transcriber = { p -> Transcriber(ProviderStore.modelHttp, providers.clientHeaders(p)) },
+    private val companyConfig: () -> CompanyVoiceConfig? = { null },
 ) : VoiceSource {
     private val context = context.applicationContext
 
     /** 界面先问一下能不能用、用的是哪个(卡片顶上那个小标签)。 */
-    override fun spec(): SpeechEngineSpec =
-        SpeechResolver.resolve(settings.choice.value, SystemSpeech.capability(context, settings.systemSilent.value), providers.providers.value)
+    override fun spec(): SpeechEngineSpec {
+        val choice = settings.choice.value
+        val company = if (choice == SpeechChoice.Company) {
+            companyConfig()?.let { SpeechEngineSpec.Company(it.url, it.finishTimeoutMs) }
+        } else null
+        return SpeechResolver.resolve(choice, SystemSpeech.capability(context, settings.systemSilent.value), providers.providers.value, company)
+    }
 
     /**
      * 开一次会话,按下时调(要在主线程)。[language] 是识别语言(BCP-47);null 跟 App 界面语言。
@@ -42,6 +51,17 @@ class VoiceInput(
         }
         val tag = language ?: SystemSpeech.speechTag(AppLanguage.current(context))
         return when (spec) {
+            // Super-Line: The company service connects directly and takes no app credentials.
+            is SpeechEngineSpec.Company -> {
+                val debug: ((String) -> Unit)? = if (settings.companyVoiceDebug) {
+                    { message -> Log.d("SuperlineVoice", message) }
+                } else null
+                LiveSpeech(
+                    PcmRecorder(streaming = true, unbounded = true, finishInFlightRead = true),
+                    CompanyVoiceProtocol(spec.finishTimeoutMs, debug),
+                    { LiveAsrTransport().connect(spec.url, debug = debug) },
+                )
+            }
             is SpeechEngineSpec.Doubao -> {
                 val credentials = settings.doubaoCredentials()
                     ?: return FailedSession(SpeechFailure.Unavailable(SpeechEngineSpec.Why.DoubaoNotConfigured))
