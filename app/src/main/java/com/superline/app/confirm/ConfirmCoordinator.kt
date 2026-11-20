@@ -18,7 +18,6 @@ internal enum class ConfirmChoice { Approve, Decline, Dismiss }
 
 internal data class PendingConfirm(
     val challenge: String,
-    val run: ConfirmRun,
     val summary: ConfirmSummary,
     val previousAttempt: Boolean,
     val submitting: Boolean = false,
@@ -53,6 +52,18 @@ internal class ConfirmCoordinator(
 
     private class Active(val challenge: String, val job: Job, val response: CompletableDeferred<ConfirmChoice>)
 
+    /** Lab confirmation commits directly on the server, without an MCP grant. */
+    suspend fun labs(summary: ConfirmSummary, commit: suspend () -> Int): LabOutcome =
+        queue.withLock {
+            present(summary, previousAttempt = false) { choice ->
+                when (choice) {
+                    ConfirmChoice.Approve -> LabOutcome.Written(commit())
+                    ConfirmChoice.Decline, ConfirmChoice.Dismiss -> LabOutcome.Declined
+                    null -> LabOutcome.TimedOut
+                }
+            } ?: LabOutcome.Unavailable
+        }
+
     fun foreground(owner: Any, present: Boolean) = synchronized(lock) {
         if (present) foreground = owner
         else if (foreground === owner) foreground = null
@@ -62,7 +73,9 @@ internal class ConfirmCoordinator(
         val request = active ?: return false
         if (foreground !== owner || request.challenge != challenge || !request.job.isActive ||
             request.response.isCompleted) return false
-        _pending.value = _pending.value?.copy(submitting = true)
+        val card = _pending.value ?: return false
+        if (choice == ConfirmChoice.Approve && !card.summary.canApprove) return false
+        _pending.value = card.copy(submitting = true)
         request.response.complete(choice)
     }
 
@@ -111,19 +124,10 @@ internal class ConfirmCoordinator(
                 TrialRecovery.None -> Unit
             }
         }
-        val parent = checkNotNull(currentCoroutineContext()[Job])
-        val response = CompletableDeferred<ConfirmChoice>()
-        val request = Active(UUID.randomUUID().toString(), parent, response)
-        synchronized(lock) {
-            if (foreground == null) return blocked(ConfirmFeedback.NoCard)
-            ConfirmInputGuard.showing = true
-            active = request
-            _pending.value = PendingConfirm(request.challenge, run, summary, previous != null)
-        }
-        try {
-            when (withTimeoutOrNull(waitMs) { response.await() }) {
-                null -> return blocked(ConfirmFeedback.TimedOut).also { settle(run, key, it) }
-                ConfirmChoice.Dismiss -> return blocked(ConfirmFeedback.Dismissed).also { settle(run, key, it) }
+        return present(summary, previousAttempt = previous != null) { choice ->
+            when (choice) {
+                null -> blocked(ConfirmFeedback.TimedOut).also { settle(run, key, it) }
+                ConfirmChoice.Dismiss -> blocked(ConfirmFeedback.Dismissed).also { settle(run, key, it) }
                 ConfirmChoice.Decline -> {
                     settle(run, key, ConfirmGrant.Declined)
                     if (operation.kind == ConfirmKind.Proposal) {
@@ -133,17 +137,17 @@ internal class ConfirmCoordinator(
                     try { decideOnServer(operation, false) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { /* The local refusal is binding even offline. */ }
-                    return ConfirmGrant.Declined
+                    ConfirmGrant.Declined
                 }
                 ConfirmChoice.Approve -> {
-                    if (loadSummary(operation) != summary) return blocked(ConfirmFeedback.Changed)
+                    if (loadSummary(operation) != summary) return@present blocked(ConfirmFeedback.Changed)
                     currentCoroutineContext().ensureActive()
                     val requestId = previous ?: operation.suggestedRequestId
                     journal.save(key, requestId)
                     val token = decideOnServer(operation, true)?.takeIf(confirmationToken::matches)
-                        ?: return blocked(ConfirmFeedback.Invalid)
+                        ?: return@present blocked(ConfirmFeedback.Invalid)
                     synchronized(lock) { inFlight.add(key) }
-                    return ConfirmGrant.Approved(token, requestId,
+                    ConfirmGrant.Approved(token, requestId,
                         checkSubmitted = { recoverTrial(operation) == TrialRecovery.Submitted },
                         recoverBooking = {
                             when (val recovered = load(operation)) {
@@ -169,6 +173,25 @@ internal class ConfirmCoordinator(
                     }
                 }
             }
+        } ?: blocked(ConfirmFeedback.NoCard)
+    }
+
+    private suspend inline fun <T> present(
+        summary: ConfirmSummary,
+        previousAttempt: Boolean,
+        resolve: (ConfirmChoice?) -> T,
+    ): T? {
+        val parent = checkNotNull(currentCoroutineContext()[Job])
+        val response = CompletableDeferred<ConfirmChoice>()
+        val request = Active(UUID.randomUUID().toString(), parent, response)
+        synchronized(lock) {
+            if (foreground == null) return null
+            ConfirmInputGuard.showing = true
+            active = request
+            _pending.value = PendingConfirm(request.challenge, summary, previousAttempt)
+        }
+        return try {
+            resolve(withTimeoutOrNull(waitMs) { response.await() })
         } finally {
             synchronized(lock) {
                 active = null

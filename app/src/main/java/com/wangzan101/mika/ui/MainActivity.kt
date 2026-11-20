@@ -443,7 +443,9 @@ private fun MikaRoot(
         if (managed || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
         root = if (managed) Route.Personal else Route.Chat,
     )
-    val managedState = if (managed) app.personal.state.collectAsState().value else null
+    // Super-Line: A5 can replace this temporary switch reader when it owns native managed routes.
+    val medicalChat = managed && com.superline.app.composer.ComposerBootstrap.observe().medicalEnabled
+    val managedState = if (medicalChat) app.personal.state.collectAsState().value else null
     val managedTasks = remember(managedState?.tasks, managedState?.messages) {
         managedState?.let { state ->
             val messages = state.messages.associateBy { it.id }
@@ -483,11 +485,12 @@ private fun MikaRoot(
     val updateState by app.updates.state.collectAsState()
     val autoUpdate by app.automaticUpdates.enabled.collectAsState()
     val readyUpdate by app.automaticUpdates.ready.collectAsState()
+    // Super-Line: Reopen native attachment conversations when the medical layer is off.
     fun openChatFromEntry(id: String) {
-        if (managed) nav.openManagedChat(id, managedTasks.orEmpty().keys, app.chat::openPersonalTask)
+        if (medicalChat) nav.openManagedChat(id, managedTasks.orEmpty().keys, app.chat::openPersonalTask)
         else {
             app.chat.openConversation(id)
-            nav.reset()
+            if (managed) nav.show(Route.Chat) else nav.reset()
         }
     }
     LaunchedEffect(requestedConversation) {
@@ -641,7 +644,7 @@ private fun MikaRoot(
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (nav.current == Route.Personal ||
-                            managed && managedChatRoute(managedChatId, managedTasks.orEmpty().keys) == Route.Personal
+                            medicalChat && managedChatRoute(managedChatId, managedTasks.orEmpty().keys) == Route.Personal
                         ) PersonalAgentScreen(
                             runtime = app.personal,
                             voice = app.voice,
@@ -659,6 +662,14 @@ private fun MikaRoot(
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                             sharedText = sharedPersonalText,
                             onSharedTextConsumed = { sharedPersonalText = null },
+                            // Super-Line: Keep ordinary picks in the native attachment work area.
+                            onNativeAttachment = { uri, caption ->
+                                app.chat.openAttachmentDraft(uri.toString(), caption).also { opened ->
+                                    if (opened) {
+                                        if (managed) nav.show(Route.Chat) else nav.reset()
+                                    }
+                                }
+                            },
                         ) else ChatScreen(
                             vm = app.chat,
                             check = check,
@@ -669,7 +680,7 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
-                            onReturnToPersonal = if (managed) nav::reset else null,
+                            onReturnToPersonal = if (medicalChat) nav::reset else null,
                             openSettings = { nav.push(Route.Settings) },
                             openRun = { runId = it; nav.push(Route.Run) },
                             openReport = { reportRunId = it; nav.push(Route.Report) },

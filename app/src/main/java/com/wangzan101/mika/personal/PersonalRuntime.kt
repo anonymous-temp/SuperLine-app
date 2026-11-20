@@ -215,6 +215,11 @@ class PersonalRuntime(private val app: MikaApp) {
     }
     private val submit = Mutex()
     suspend fun send(text: String) = submit.withLock { withContext(Dispatchers.IO) { agent.send(text) } }
+    // Super-Line: The lab receipt is context from the app, never a patient turn.
+    internal suspend fun recordLabOutcome(proposal: String, written: Int?) = submit.withLock {
+        withContext(Dispatchers.IO) { agent.recordLabOutcome(proposal, written) }
+    }
+
     fun stop(id: String) {
         scope.launch {
             runCatching {

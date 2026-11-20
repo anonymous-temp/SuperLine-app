@@ -104,6 +104,33 @@ class PersonalAgentTest {
         assertTrue(store.state.value.messages.none { it.systemType != null })
     }
 
+    // Super-Line: A local lab receipt travels in the system prompt on the next patient turn.
+    @Test fun labOutcomesAreDeduplicatedAndReachTheModelAsSystemContext() = runTest {
+        val store = Store()
+        var systemPrompt = ""
+        var history = emptyList<Message>()
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(true, false, 128_000, false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                systemPrompt = system
+                history = messages.toList()
+                return text("已经核对。")
+            }
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, Actions())
+        agent.recordLabOutcome("approved", 2)
+        agent.recordLabOutcome("approved", 2)
+        agent.recordLabOutcome("declined", null)
+        runCurrent()
+        assertTrue(systemPrompt.isEmpty())
+        assertEquals(2, store.state.value.messages.count { it.role == "system" })
+        agent.send("刚才的单子处理了吗？")
+        runCurrent()
+        assertTrue(systemPrompt.contains("周叔确认写入了 2 项化验"))
+        assertTrue(systemPrompt.contains("没有写入"))
+        assertEquals("刚才的单子处理了吗？", flatten(history))
+    }
+
     @Test fun replyMetadataIsKeptOutOfConversationText() = runTest {
         val prefix = "[发送时间：2026-11-05T05:30:00+08:00[Asia/Shanghai]]\n任务已受理 [task-id]：\n"
         val previous = PersonalMessage("previous", "assistant", prefix + "上次找到两篇。", 1L)

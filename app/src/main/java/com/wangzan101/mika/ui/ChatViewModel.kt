@@ -864,6 +864,16 @@ class ChatViewModel(
         }
     }
 
+    // Super-Line: Stage a personal-composer pick through the ordinary Mika attachment draft.
+    internal fun openAttachmentDraft(uri: String, text: String): Boolean {
+        refreshParallel()
+        if (!sandboxReady.value || !parallel() && busy()) return false
+        newConversation()
+        input(text)
+        attach(listOf(uri))
+        return true
+    }
+
     /** Copy selected device files into the conversation that opened the browser. */
     internal fun importDeviceAttachments(conversationId: String, paths: List<String>,
         copy: suspend (String, String) -> com.wangzan101.mika.core.cap.devicefiles.DeviceFileImport) {

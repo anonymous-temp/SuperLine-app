@@ -19,6 +19,8 @@ import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
 import com.wangzan101.mika.ui.OnboardingState
+import com.superline.app.composer.ComposerBootstrap
+import com.superline.app.confirm.LabDocuments
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -66,6 +68,8 @@ class ManagedInstallation(private val app: MikaApp) {
             })
         }
     }
+
+    internal val labDocuments by lazy { client?.let(::LabDocuments) }
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) = client?.patientPageLink(page)
 
@@ -161,12 +165,14 @@ private class AndroidBootstrapSettings(private val app: MikaApp, token: String) 
     override fun load() = prefs.getString("record", null)?.let { recordJson.decodeFromString<BootstrapRecord>(it) }
     override fun hasVoiceConfig(scope: String) = CompanyVoiceConfig.read(prefs.getString("record", null), scope) != null
 
-    override fun save(record: BootstrapRecord) = saveWithVoice(record, null)
+    override fun hasComposerConfig() = ComposerBootstrap.hasProjection(prefs.getString("record", null))
 
-    override fun saveWithVoice(record: BootstrapRecord, voice: JsonObject?) {
-        // Persist only the voice fields consumed by A8, beside the existing typed configuration.
+    override fun save(record: BootstrapRecord) = saveWithExtensions(record, null, null)
+
+    override fun saveWithExtensions(record: BootstrapRecord, voice: JsonObject?, bootstrap: JsonObject?) {
+        // Keep the temporary A7 projection beside the typed configuration and scoped voice fields.
         val fields = recordJson.encodeToJsonElement(BootstrapRecord.serializer(), record).jsonObject
-        val saved = CompanyVoiceConfig.addToRecord(fields, voice)
+        val saved = ComposerBootstrap.addToRecord(CompanyVoiceConfig.addToRecord(fields, voice), bootstrap)
         check(prefs.edit().putString("record", saved.toString()).commit())
     }
 
