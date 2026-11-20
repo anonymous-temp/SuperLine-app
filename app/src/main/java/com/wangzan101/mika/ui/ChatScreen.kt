@@ -584,7 +584,13 @@ fun ChatScreen(
             val retryTurn = if (taskOnly) null else vm.retryTurn(m.key)
             MessageMenu(
                 m, progress = { lift.value },
-                onCopy = { closeMenu { copyMessage(context, m.text) } },
+                // Super-Line: Clipboard exports of assistant replies redact managed credentials.
+                onCopy = { closeMenu {
+                    val text = if (m.from == QuoteMessage.From.Mika) {
+                        com.superline.app.composer.redactReply(m.text, com.wangzan101.mika.BuildConfig.SUPERLINE_DEVICE_TOKEN)
+                    } else m.text
+                    copyMessage(context, text)
+                } },
                 onQuote = if (taskOnly) null else ({ closeMenu { vm.quote(m.from, m.text) } }),
                 onSelect = {
                     closeMenu {

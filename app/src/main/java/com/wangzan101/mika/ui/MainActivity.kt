@@ -153,6 +153,13 @@ class MainActivity : ComponentActivity() {
                         }
                         val state by coordinator.state.collectAsState()
                         LaunchedEffect(coordinator) { coordinator.ensureReady() }
+                        // Super-Line: Show when the current configuration came from the local cache.
+                        val offline = (state as? BootstrapState.Ready)?.offline == true
+                        LaunchedEffect(offline) {
+                            if (offline) android.widget.Toast.makeText(
+                                this@MainActivity, "暂时无法复验配置，正在使用上次保存的配置。", android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
                         if (state !is BootstrapState.Ready) {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
                             return@KeyboardDismissArea
@@ -160,7 +167,6 @@ class MainActivity : ComponentActivity() {
                     }
                     // Super-Line: The medical delivery owner exists only while the layer is enabled.
                     if (medical) {
-                        LaunchedEffect(installation) { installation.recoverScheduledReminders() }
                         LifecycleStartEffect(installation) {
                             installation.inboxForeground(this@MainActivity, true)
                             com.superline.app.inbox.InboxService.startFrom(this@MainActivity)
@@ -731,12 +737,7 @@ private fun MikaRoot(
                 updateVersion = updateState.update?.version, onOpenAbout = { nav.push(Route.About) },
                 mcpServers = app.mcpServers,
                 medicalEnabled = medical.takeIf { managed },
-                onMedicalEnabled = { enabled ->
-                    installation.setMedicalEnabled(enabled)
-                    if (!installation.medicalEnabled.value) {
-                        context.stopService(Intent(context, com.superline.app.inbox.InboxService::class.java))
-                    }
-                },
+                onMedicalEnabled = installation::setMedicalEnabled,
                 serverAllowsMedical = installation.config?.medicalLayer?.enabled != false)
         }
         Route.Models -> ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenUsage = { nav.push(Route.Usage) })

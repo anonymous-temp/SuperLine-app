@@ -10,14 +10,34 @@ internal class ManagedReminders(
     private val recorded: (String) -> Boolean,
     private val record: (String) -> Unit,
     private val enqueue: (TriggerDefinition) -> Unit,
+    private val ownsNative: (String) -> Boolean = { false },
 ) {
     @Synchronized fun accept(owner: String, name: String, result: McpResult) {
         if (name == "reminder_set") data(result)?.let { schedule(owner, it) }
     }
 
-    @Synchronized fun recover(owner: String, result: McpResult) {
-        val pending = data(result)?.get("reminders") as? JsonArray ?: return
-        pending.filterIsInstance<JsonObject>().forEach { schedule(owner, it) }
+    fun takenOver(owner: String, serverId: Long?) =
+        serverId?.takeIf { it > 0 }?.let { ownsNative(reminderKey(owner, it)) } == true
+
+    suspend fun recoverAll(owner: String, active: () -> Boolean, fetch: suspend (String?) -> McpResult?) {
+        val seen = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            if (!active()) return
+            val page = fetch(cursor)?.let(::data) ?: return
+            if (!active()) return
+            recoverPage(owner, page, active)
+            cursor = (page["next_reminder_cursor"] as? JsonPrimitive)?.takeUnless { it == JsonNull }
+                ?.content?.takeIf { it.isNotBlank() && it.length <= 128 }
+        } while (cursor != null && seen.add(cursor))
+    }
+
+    @Synchronized private fun recoverPage(owner: String, page: JsonObject, active: () -> Boolean) {
+        val pending = page["reminders"] as? JsonArray ?: return
+        for (entry in pending.filterIsInstance<JsonObject>()) {
+            if (!active()) return
+            schedule(owner, entry)
+        }
     }
 
     private fun data(result: McpResult): JsonObject? {
@@ -35,9 +55,15 @@ internal class ManagedReminders(
             .getOrNull()?.takeIf { it >= 0 } ?: return
         val text = (data["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?.takeIf { it.isNotBlank() } ?: return
-        val id = "sl-reminder-$owner-$serverId"
+        val id = reminderKey(owner, serverId)
         if (recorded(id)) return
         enqueue(TriggerDefinition(id = id, threadId = id, goal = text, nextAtMs = at, reminderText = text))
         record(id)
     }
 }
+
+
+private fun reminderKey(owner: String, id: Long) = "sl-reminder-$owner-$id"
+
+internal fun canDeliverMedicalReminder(id: String, owner: String?, enabled: Boolean): Boolean =
+    enabled && owner != null && id.substringAfterLast('-').toLongOrNull()?.let { it > 0 && id == reminderKey(owner, it) } == true

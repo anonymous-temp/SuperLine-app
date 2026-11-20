@@ -23,6 +23,10 @@ internal class InboxRuntime(
     private val medicalEnabled: StateFlow<Boolean>,
     private val patientId: () -> String?,
     private val personal: () -> PersonalRuntime,
+    private val sessions: StateFlow<Long?>,
+    private val isCurrent: (Long) -> Boolean,
+    private val nativeReminder: (Long) -> Boolean,
+    private val restoreReminders: suspend () -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val visible = MutableStateFlow<Set<Activity>>(emptySet())
@@ -50,18 +54,30 @@ internal class InboxRuntime(
         }
         scope.launch {
             val deliveryActive = inboxDeliveryActive(visible.map { it.isNotEmpty() }, startedService, medicalEnabled)
-            combine(deliveryActive, defaultNetwork) { active, network -> active to network }
-                .distinctUntilChanged()
-                .collectLatest { (active, _) ->
-                    if (!active) return@collectLatest
+            combine(deliveryActive, defaultNetwork, sessions) { active, network, session ->
+                Triple(active, network, session)
+            }.distinctUntilChanged()
+                .collectLatest { (active, _, generation) ->
+                    if (!active || generation == null || !isCurrent(generation)) return@collectLatest
                     val patient = patientId() ?: return@collectLatest
                     // Cancel the old socket and resume from the durable cursor on the new network.
                     client.resetInboxConnections()
                     val runtime = personal()
                     notifier.prepareChannels()
-                    val consumer = createConsumer(runtime, patient)
+                    val consumer = createConsumer(runtime, patient, generation)
                     worker.set(consumer)
-                    try { consumer.run() } finally { worker.compareAndSet(consumer, null) }
+                    try {
+                        coroutineScope {
+                            val recovery = launch { restoreReminders() }
+                            try {
+                                consumer.run()
+                            } finally {
+                                recovery.cancel()
+                            }
+                        }
+                    } finally {
+                        worker.compareAndSet(consumer, null)
+                    }
                 }
         }
     }
@@ -73,13 +89,19 @@ internal class InboxRuntime(
 
     fun service(active: Boolean) { startedService.value = active }
 
-    private fun createConsumer(runtime: PersonalRuntime, patient: String): InboxConsumer {
+    private fun createConsumer(runtime: PersonalRuntime, patient: String, generation: Long): InboxConsumer {
+        fun checkCurrent() {
+            if (!isCurrent(generation) || patientId() != patient) throw CancellationException("Medical session ended")
+        }
         suspend fun notifyPending() {
-            if (!medicalEnabled.value) return
+            checkCurrent()
             val inbox = runtime.state.value.inbox
             check(inbox.patient == null || inbox.patient == patient)
             InboxNotificationPolicy.drain(patient, inbox.pendingNotifications,
-                visible = { visible.value.isNotEmpty() }, show = notifier::show,
+                visible = { visible.value.isNotEmpty() }, show = { id, tag ->
+                    checkCurrent()
+                    notifier.show(id, tag)
+                },
                 complete = runtime::notificationCompleted,
                 onFailure = { Log.w("SuperLineInbox", "Notification delivery will retry") },
             )
@@ -89,15 +111,21 @@ internal class InboxRuntime(
                 runtime.state.value.inbox.also { check(it.patient == null || it.patient == patient) }
             },
             fetch = { since ->
-                if (!medicalEnabled.value) throw CancellationException("Medical layer disabled")
+                checkCurrent()
                 client.inbox(since)
             },
             accept = { message ->
-                if (!medicalEnabled.value) throw CancellationException("Medical layer disabled")
-                if (message.kind == "reminder") runtime.skipInboxReminder(patient, message.id)
-                else runtime.receiveInbox(patient, message) { visible.value.isEmpty() }
+                checkCurrent()
+                if (message.kind == "reminder" && message.reminderId?.let(nativeReminder) == true) {
+                    runtime.skipInboxReminder(patient, message.id, ::checkCurrent)
+                } else {
+                    runtime.receiveInbox(patient, message, ::checkCurrent) { visible.value.isEmpty() }
+                }
             },
-            ack = client::ackInbox,
+            ack = { id ->
+                checkCurrent()
+                client.ackInbox(id)
+            },
             acked = runtime::ackInbox,
             unauthorized = { it is SuperlineHttpError && it.status in setOf(401, 403) },
             onFailure = { Log.w("SuperLineInbox", "Inbox delivery will retry") },

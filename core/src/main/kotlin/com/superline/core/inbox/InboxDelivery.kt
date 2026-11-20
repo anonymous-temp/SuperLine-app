@@ -47,6 +47,7 @@ data class InboxMessage(
     val speak: String,
     val hint: String,
     val card: String?,
+    val reminderId: Long? = null,
 )
 
 class InboxPage private constructor(val messages: List<InboxRow>) {
@@ -78,7 +79,10 @@ data class InboxRow internal constructor(val id: Long, private val json: JsonObj
         val hint = row.text("prompt_hint").also { require(it.codePointCount(0, it.length) <= 600) }
         val card = if (row["card"] == null || row["card"] == JsonNull) null
             else row.text("card").also { require(CardReference.valid(it)) }
-        return InboxMessage(id, timestamp(row.text("created_at")).toInstant().toEpochMilli(), kind, speak, hint, card)
+        val reminderId = (row["reminder_id"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            ?.takeIf { kind == "reminder" && it > 0 }
+        return InboxMessage(id, timestamp(row.text("created_at")).toInstant().toEpochMilli(),
+            kind, speak, hint, card, reminderId)
     }
 
     companion object {

@@ -100,6 +100,7 @@ class McpServerStore(
     // Super-Line: Only this factory can access the unwrapped managed transport.
     private val managedLayerEnabled: () -> Boolean = { true },
     private val managedReminder: suspend (String, com.wangzan101.mika.core.cap.mcp.McpResult) -> Unit = { _, _ -> },
+    private val managedSession: (() -> Long?)? = null,
     private val managedMemoryEnabled: () -> Boolean = { true },
     private val managedWrite: () -> Unit = {},
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
@@ -316,7 +317,7 @@ class McpServerStore(
     // Super-Line: Internal memory and trial recovery share the protected transport.
     internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
         check(managedLayerEnabled())
-        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result", "today"))
+        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result", "today", "doc_recognize"))
         val config = _servers.value.single { it.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID && it.enabled }
         check(config.url == managedUrl?.invoke())
         val endpoint = open(config, authHeaders(config), SETTINGS_WORKSPACE, internalMemory = true).getOrThrow()
@@ -356,7 +357,9 @@ class McpServerStore(
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
         // Super-Line: Match the authenticated destination even under a different settings ID.
         if (isManagedServer(config)) {
-            check(managedLayerEnabled() && config.url == managedUrl?.invoke())
+            // Super-Line: An endpoint opened under an old effective state cannot resume after re-enabling.
+            val session = managedSession?.invoke()
+            check(managedLayerEnabled() && (managedSession == null || session != null) && config.url == managedUrl?.invoke())
             check(config.transport == "streamable-http" && config.auth == "token")
             HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
@@ -365,7 +368,7 @@ class McpServerStore(
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
-                    managedLayerEnabled() &&
+                    managedLayerEnabled() && (managedSession == null || managedSession.invoke() == session) &&
                         (internalMemory || config.allowedTools == null || name in config.allowedTools) &&
                         (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&

@@ -27,9 +27,15 @@ internal class ManagedReadTools(
     private val servers: McpServerStore,
     private val managedUrl: () -> String?,
     private val token: String,
+    private val medicalSession: () -> Long? = { 0L },
     private val memoryEnabled: () -> Boolean,
 ) : PersonalToolRegistry {
-    private data class Session(val config: McpServerConfig, val endpoint: McpEndpoint, var users: Int = 0)
+    private data class Session(
+        val config: McpServerConfig,
+        val generation: Long,
+        val endpoint: McpEndpoint,
+        var users: Int = 0,
+    )
     private val mutex = Mutex()
     private var session: Session? = null
     private var retryAt = 0L
@@ -51,8 +57,9 @@ internal class ManagedReadTools(
         // One confirmation run per model turn: a refusal in this turn is not asked again in it.
         val run = ConfirmRun("personal-" + UUID.randomUUID(), PERSONAL_CONVERSATION)
         mutex.withLock {
+            val generation = medicalSession()
             val config = current()
-            val endpoint = config?.let { acquire(it) }
+            val endpoint = config?.let { acquire(it, generation) }
             val descriptors = endpoint?.tools().orEmpty()
             val memory = memoryEnabled()
             PersonalToolRegistry.snapshot(endpoint?.serverId.orEmpty(), descriptors, localNames,
@@ -60,7 +67,7 @@ internal class ManagedReadTools(
                 withContext(Dispatchers.IO) dispatch@{
                     if (config == null) return@dispatch unavailableRead()
                     val expected = descriptors.single { it.name == name }
-                    call(config, server, expected, args, run)
+                    call(config, generation, server, expected, args, run)
                 }
             }
         }
@@ -69,31 +76,32 @@ internal class ManagedReadTools(
     /** Internal memory calls share the retained session without entering the model catalogue. */
     suspend fun internalCall(name: String, args: JsonObject): McpResult {
         require(name in setOf("mem_open", "mem_recall", "mem_remember", "trial_match_result"))
+        val generation = medicalSession()
         val config = current() ?: return unavailableRead()
-        val tool = mutex.withLock { acquire(config)?.tools()?.singleOrNull { it.name == name } }
+        val tool = mutex.withLock { acquire(config, generation)?.tools()?.singleOrNull { it.name == name } }
             ?: return unavailableRead()
-        return call(config, config.id, tool, args, null)
+        return call(config, generation, config.id, tool, args, null)
     }
 
     private suspend fun call(
-        config: McpServerConfig, server: String, expected: McpToolDescriptor, args: JsonObject,
+        config: McpServerConfig, generation: Long?, server: String, expected: McpToolDescriptor, args: JsonObject,
         run: ConfirmRun?,
     ): McpResult {
-        val result = invoke(config, server, expected, args, run)
+        val result = invoke(config, generation, server, expected, args, run)
         val retryable = expected.annotations.readOnlyHint == true || !args.wireString("request_id").isNullOrBlank()
         return if (result.transportFailure && retryable && !PersonalToolRegistry.confirmed(expected.name)) {
-            invoke(config, server, expected, args, run)
+            invoke(config, generation, server, expected, args, run)
         } else result
     }
 
     private suspend fun invoke(
-        config: McpServerConfig, server: String, expected: McpToolDescriptor, args: JsonObject,
+        config: McpServerConfig, generation: Long?, server: String, expected: McpToolDescriptor, args: JsonObject,
         run: ConfirmRun?,
     ): McpResult {
         val name = expected.name
         val active = mutex.withLock {
             if (current() != config || name.startsWith("mem_") && !memoryEnabled()) return@withLock null
-            val endpoint = acquire(config) ?: return@withLock null
+            val endpoint = acquire(config, generation) ?: return@withLock null
             if (endpoint.serverId != server || endpoint.tools().singleOrNull { it.name == name } != expected) return@withLock null
             session?.also { it.users++ }
         } ?: return unavailableRead()
@@ -108,7 +116,7 @@ internal class ManagedReadTools(
                     ?: unavailableRead().copy(transportFailure = true)
             }
             broken = result.transportFailure
-            return result
+            return if (generation == medicalSession()) result else unavailableRead()
         } finally {
             withContext(NonCancellable) {
                 mutex.withLock {
@@ -127,18 +135,19 @@ internal class ManagedReadTools(
 
     private fun current(): McpServerConfig? = servers.managedReadConfig(managedUrl(), token)
 
-    private suspend fun acquire(config: McpServerConfig): McpEndpoint? {
-        session?.takeIf { it.config == config }?.let { return it.endpoint }
+    private suspend fun acquire(config: McpServerConfig, generation: Long?): McpEndpoint? {
+        if (generation == null || generation != medicalSession()) return null
+        session?.takeIf { it.config == config && it.generation == generation }?.let { return it.endpoint }
         close()
         if (monotonicMs() < retryAt || current() != config) return null
         // Opening a session includes several HTTPS requests and their handshakes.
         val endpoint = withTimeoutOrNull(6_000) { servers.openManagedRead(config, token, internalMemory = true) }
-        if (endpoint == null || current() != config) {
+        if (endpoint == null || current() != config || generation != medicalSession()) {
             (endpoint as? Closeable)?.close()
             retryAt = monotonicMs() + 3000
             return null
         }
-        session = Session(config, endpoint)
+        session = Session(config, generation, endpoint)
         return endpoint
     }
 

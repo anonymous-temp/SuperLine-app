@@ -22,23 +22,32 @@ internal class CardRepository(
     private val scope: CoroutineScope,
     private val fetch: suspend (String) -> JsonObject,
     private val confirmation: ConfirmCoordinator? = null,
+    private val isCurrent: () -> Boolean = { true },
 ) {
+    fun active() = isCurrent()
+
     val bookingStates get() = confirmation?.bookingStates
 
-    suspend fun refreshBookingStatus(ref: String) { confirmation?.refreshBookingStatus(ref) }
+    suspend fun refreshBookingStatus(ref: String) {
+        if (isCurrent()) confirmation?.refreshBookingStatus(ref)
+    }
 
     private val mutex = Mutex()
     private val cache = LinkedHashMap<String, CardLoad.Available>(64, 0.75f, true)
     private val pending = mutableMapOf<String, Deferred<CardLoad>>()
 
     suspend fun get(id: String): CardLoad {
-        if (!CardReference.valid(id)) return CardLoad.Missing
+        if (!isCurrent() || !CardReference.valid(id)) return CardLoad.Missing
         val request = mutex.withLock {
+            if (!isCurrent()) return CardLoad.Missing
             cache[id]?.let { return it }
             pending.getOrPut(id) {
                 scope.async(start = CoroutineStart.LAZY) {
                     try {
-                        val loaded = CardLoad.Available(CardDto.decode(id, fetch(id)))
+                        if (!isCurrent()) return@async CardLoad.Missing
+                        val payload = fetch(id)
+                        if (!isCurrent()) return@async CardLoad.Missing
+                        val loaded = CardLoad.Available(CardDto.decode(id, payload))
                         mutex.withLock {
                             cache[id] = loaded
                             if (cache.size > 64) cache.remove(cache.keys.first())
@@ -56,6 +65,6 @@ internal class CardRepository(
                 }
             }
         }
-        return request.await()
+        return request.await().takeIf { isCurrent() } ?: CardLoad.Missing
     }
 }

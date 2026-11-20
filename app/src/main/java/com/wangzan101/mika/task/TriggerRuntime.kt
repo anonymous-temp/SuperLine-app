@@ -1,6 +1,7 @@
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.i18n.tr
+import com.superline.app.reminders.canDeliverMedicalReminder
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -24,6 +25,7 @@ import com.wangzan101.mika.core.trigger.ConditionOutcome
 import com.wangzan101.mika.core.trigger.TriggerSnapshot
 import com.wangzan101.mika.core.trigger.TriggerWindowState
 import com.wangzan101.mika.core.trigger.rescheduledTo
+import com.wangzan101.mika.core.trigger.slotTaken
 import com.wangzan101.mika.core.trigger.EditedSchedule
 import com.wangzan101.mika.core.trigger.afterCheck
 import com.wangzan101.mika.core.trigger.conditionCheckGoal
@@ -61,6 +63,13 @@ object TriggerRuntime {
         }
         if (ConversationStore.shared(context).turns(definition.threadId).any { it.runId == "reminder:${definition.id}" }) return
         schedule(context, definition)
+    }
+
+    // Super-Line: A durable plan or saved delivery is required before dropping an inbox copy.
+    @Synchronized internal fun ownsManagedReminder(context: Context, id: String): Boolean {
+        val native = store(context)
+        return native.get(id)?.let { it.enabled && !it.slotTaken(native.windows()) } == true ||
+            ConversationStore.shared(context).turns(id).any { it.runId == "reminder:$id" }
     }
 
     /** 模型编辑仍限本对话；在同一锁内复核后保存，不能把已删除或换了归属的计划写回来。 */
@@ -245,6 +254,14 @@ object TriggerRuntime {
         val conversations = ConversationStore.shared(context)
         // Super-Line: A server reminder has one delivery identity across automatic and manual claims.
         val managed = trigger.id.startsWith("sl-reminder-") && trigger.id == trigger.threadId
+        if (managed) {
+            val installation = (context.applicationContext as MikaApp).managedInstallation
+            if (!canDeliverMedicalReminder(trigger.id, installation.memoryOwner(), installation.medicalEnabled.value)) {
+                store.mark(key, TriggerWindowState.Skipped)
+                store.remove(trigger.id)
+                return
+            }
+        }
         val identity = if (managed) trigger.id else key
         val runId = "reminder:$identity"
         val firstDelivery = conversations.turns(trigger.threadId).none { it.runId == runId }

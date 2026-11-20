@@ -130,12 +130,18 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
 
     internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
     internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
-        shouldNotify: () -> Boolean,
-    ) = submit.withLock { withContext(Dispatchers.IO) { agent.receiveInbox(patient, message, shouldNotify) } }
-
-    // Super-Line: The server still sends its legacy reminder for older apps; advance the cursor silently.
-    internal suspend fun skipInboxReminder(patient: String, id: Long) = submit.withLock {
+        checkCurrent: () -> Unit, shouldNotify: () -> Boolean,
+    ) = submit.withLock {
         withContext(Dispatchers.IO) {
+            checkCurrent()
+            agent.receiveInbox(patient, message, shouldNotify)
+        }
+    }
+
+    // Super-Line: A reconciled native reminder advances the inbox cursor silently.
+    internal suspend fun skipInboxReminder(patient: String, id: Long, checkCurrent: () -> Unit) = submit.withLock {
+        withContext(Dispatchers.IO) {
+            checkCurrent()
             store.update {
                 val inbox = it.inbox
                 check(inbox.patient == null || inbox.patient == patient)
@@ -229,10 +235,23 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
     }
     private val submit = Mutex()
-    suspend fun send(text: String) = submit.withLock { withContext(Dispatchers.IO) { agent.send(text) } }
+    suspend fun send(text: String) = app.sendPersonal(text)
+
+    // Super-Line: The process selects this runtime after revalidating the configuration.
+    internal suspend fun enqueue(text: String) = submit.withLock {
+        scope.coroutineContext.ensureActive()
+        agent.send(text)
+    }
     // Super-Line: The lab receipt is context from the app, never a patient turn.
-    internal suspend fun recordLabOutcome(proposal: String, written: Int?) = submit.withLock {
-        withContext(Dispatchers.IO) { agent.recordLabOutcome(proposal, written) }
+    internal suspend fun recordLabOutcome(proposal: String, written: Int?) {
+        val installation = managed ?: return
+        val session = installation.medicalSession() ?: return
+        submit.withLock {
+            withContext(Dispatchers.IO) {
+                scope.coroutineContext.ensureActive()
+                if (installation.isMedicalSession(session)) agent.recordLabOutcome(proposal, written)
+            }
+        }
     }
 
     fun stop(id: String) {

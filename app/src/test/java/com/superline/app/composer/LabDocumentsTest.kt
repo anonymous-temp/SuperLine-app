@@ -1,13 +1,17 @@
 package com.superline.app.composer
 
 import com.superline.app.bootstrap.FAKE_TOKEN
+import com.superline.app.bootstrap.bootstrap
 import com.superline.app.bootstrap.localServer
 import com.superline.app.bootstrap.loopbackUrl
 import com.superline.app.confirm.ConfirmChoice
 import com.superline.app.confirm.ConfirmCoordinator
 import com.superline.app.confirm.ConfirmJournal
 import com.superline.app.confirm.LabDocuments
+import com.superline.app.confirm.LabDecline
+import com.superline.app.confirm.LabDeclines
 import com.superline.app.confirm.LabOutcome
+import com.superline.app.confirm.LabReceipt
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
 import kotlinx.coroutines.async
@@ -28,18 +32,26 @@ class LabDocumentsTest {
     private val cardId = "card_0123456789ab"
     private val file = "sample content".toRequestBody("image/jpeg".toMediaType())
 
-    private fun MockWebServer.queueLab() {
+    private fun MockWebServer.queueLab(writableCount: Int = 1) {
         enqueue(json("""{"doc_id":"doc_1","proposal_id":"$ref","card_id":"$cardId","unmatched":[{"name":"其他"}],"elapsed_ms":7}"""))
         enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","title":"核对结果","created_at":"2026-11-20T08:00:00+08:00",
-            "data":{"proposal_id":"$ref","items":[{"name":"PSA","value":"0.03","unit":"ng/mL","ref_range":"0–4","date":"2026-11-19"}],
+            "data":{"proposal_id":"$ref","writable_count":$writableCount,"items":[
+                {"name":"PSA","value":"0.03","unit":"ng/mL","ref_range":"0–4","date":"2026-11-19","writable":${writableCount > 0},"reason":"missing_date"},
+                {"name":"血糖","value":"5","writable":false,"reason":"unit_mismatch"}],
             "source":{"file_name":"report.jpg","pages":1}}}"""))
     }
 
-    private fun MockWebServer.api() = LabDocuments(SuperlineClient(loopbackUrl("/").toString(), { FAKE_TOKEN }))
+    private val journal = mutableMapOf<String, Map<String, LabDecline>>()
+    private fun MockWebServer.api() = LabDocuments(
+        SuperlineClient(loopbackUrl("/").toString(), { FAKE_TOKEN }),
+        LabDeclines({ journal[it].orEmpty() }, { owner, records -> journal[owner] = records }),
+    )
+    private suspend fun LabDocuments.read(url: String, active: () -> Boolean = { true }) =
+        recognise(url, file, "patient", "digest", active)
     private fun MockWebServer.uploadUrl() = loopbackUrl("/app/v1/uploads").toString()
     private fun json(value: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(value)
 
-    private fun coordinator() = ConfirmCoordinator(
+    private fun coordinator(timeoutMs: Long = 3000) = ConfirmCoordinator(
         { error("Lab cards should not use the booking API") },
         { _, _ -> error("Lab approval should not request a token") },
         object : ConfirmJournal {
@@ -49,34 +61,36 @@ class LabDocumentsTest {
             override fun declined(key: String): Boolean = error("Unexpected journal read")
             override fun decline(key: String) = error("Unexpected journal write")
         },
-        waitMs = 3000,
+        waitMs = timeoutMs,
     )
 
     @Test fun uploadFetchesTheLabCardAndOnlyExplicitApprovalCommitsOnce() = runBlocking {
         localServer().use { server ->
             server.queueLab()
-            server.enqueue(json("""{"receipt":{"written":1,"fact_ids":["some-fact"]}}"""))
+            server.enqueue(json("""{"receipt":{"written":2,"written_items":1,"derived_facts":1,"fact_ids":["some-fact","derived"]}}"""))
             val api = server.api()
-            val proposal = api.recognise(server.uploadUrl(), "report.jpg", file)
+            val proposal = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
             val coordinator = coordinator()
             val foreground = Any()
             coordinator.foreground(foreground, true)
-            val result = async { coordinator.labs(proposal.summary) { api.commit(proposal) } }
+            val result = async { coordinator.labs(proposal.summary) { api.commit(proposal) { true } } }
             val card = withTimeout(2000) { coordinator.pending.filterNotNull().first() }
             assertEquals(2, server.requestCount)
             assertTrue(card.summary.lines.any { it.contains("PSA：0.03 ng/mL") })
-            assertTrue(card.summary.lines.any { it.contains("未对应到病程项目：其他") })
+            assertTrue(card.summary.lines.any { it.contains("会写入") })
+            assertTrue(card.summary.lines.any { it.contains("只展示：无法核对单位") })
             assertFalse(coordinator.decide(Any(), card.challenge, ConfirmChoice.Approve))
             assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
             assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
-            assertEquals(LabOutcome.Written(1), result.await())
+            assertEquals(LabOutcome.Written(LabReceipt(1, 1, 2)), result.await())
             assertNull(coordinator.pending.value)
             val posted = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
             assertEquals("POST", posted.method)
             assertEquals("/app/v1/uploads", posted.path)
             assertEquals("Bearer $FAKE_TOKEN", posted.getHeader("Authorization"))
             val multipart = posted.body.readUtf8()
-            assertTrue(multipart.contains("name=\"file\"; filename=\"report.jpg\""))
+            assertTrue(Regex("filename=\"lab-[a-f0-9-]{36}\\.jpg\"").containsMatchIn(multipart))
+            assertFalse(multipart.contains("report.jpg"))
             assertTrue(multipart.contains("Content-Type: image/jpeg"))
             assertTrue(multipart.contains("sample content"))
             val fetched = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
@@ -88,19 +102,105 @@ class LabDocumentsTest {
         }
     }
 
-    @Test fun declineDoesNotPostOrWriteEvenAfterAPreviousCardWasDisplayed() = runBlocking {
+    @Test fun offlineDeclineSurvivesRestartAndReplaysOnlyTheOriginalDecision() = runBlocking {
         localServer().use { server ->
             server.queueLab()
             val api = server.api()
-            val proposal = api.recognise(server.uploadUrl(), "report.jpg", file)
+            val proposal = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
             val coordinator = coordinator()
             val foreground = Any()
             coordinator.foreground(foreground, true)
-            val result = async { coordinator.labs(proposal.summary) { api.commit(proposal) } }
+            val result = async {
+                coordinator.labs(proposal.summary, persistDecline = {
+                    api.recordDecline("patient", proposal.digest, proposal.ref)
+                }) { error("Unexpected approval") }
+            }
             val card = withTimeout(2000) { coordinator.pending.filterNotNull().first() }
             assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Decline))
             assertEquals(LabOutcome.Declined, result.await())
             assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
+            server.enqueue(MockResponse().setResponseCode(503))
+            api.syncDeclines("patient") { true }
+
+            val restarted = server.api()
+            val same = restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished
+            assertEquals(ref, same.ref)
+            assertTrue(same.message.contains("联网后"))
+            assertEquals(3, server.requestCount)
+            server.enqueue(json("""{"decision":"decline","receipt":{"written":0,"fact_ids":[]}}"""))
+            restarted.syncDeclines("patient") { true }
+            restarted.syncDeclines("patient") { true }
+            assertTrue((restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished).message.contains("没有写入"))
+            repeat(2) { assertNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
+            repeat(2) {
+                val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+                assertEquals("/app/v1/confirm", request.path)
+                assertEquals("""{"kind":"labs","ref":"$ref","decision":"decline"}""", request.body.readUtf8())
+            }
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun readOnlyCardRejectsApprovalAndDismissDoesNotRecordAChoice() = runBlocking {
+        localServer().use { server ->
+            server.queueLab(writableCount = 0)
+            val proposal = server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+            assertFalse(proposal.summary.canApprove)
+            assertTrue(proposal.summary.lines.any { "只展示：无法核对采样日期" in it })
+            val coordinator = coordinator()
+            val foreground = Any()
+            coordinator.foreground(foreground, true)
+            val result = async {
+                coordinator.labs(proposal.summary, persistDecline = { error("Unexpected decline") }) {
+                    error("Unexpected approval")
+                }
+            }
+            val card = withTimeout(2000) { coordinator.pending.filterNotNull().first() }
+            assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
+            assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Dismiss))
+            assertEquals(LabOutcome.Dismissed, result.await())
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun expiryOfTheCardDoesNotRecordOrSubmitADecision() = runBlocking {
+        localServer().use { server ->
+            server.queueLab()
+            val proposal = server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+            val coordinator = coordinator(timeoutMs = 20)
+            coordinator.foreground(Any(), true)
+            assertEquals(LabOutcome.TimedOut, coordinator.labs(proposal.summary,
+                persistDecline = { error("Unexpected decline") }) { error("Unexpected approval") })
+            assertNull(coordinator.pending.value)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun completedUploadShowsOriginalReceiptWithoutGettingACardOrPostingADecision() = runBlocking {
+        localServer().use { server ->
+            server.enqueue(json("""{"proposal_id":"$ref","status":"confirm","receipt":{"written_items":2,"derived_facts":3}}"""))
+            assertEquals(LabDocuments.Proposal.Finished(ref, "已写入 2 项化验，生成 3 条派生事实。"),
+                server.api().read(server.uploadUrl()))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun disablingDuringRecognitionInvalidatesItEvenIfReenabledBeforeTheResponse() = runBlocking {
+        localServer().use { server ->
+            val layer = com.superline.app.bootstrap.MedicalLayerState(true, true) { true }
+            server.enqueue(json(server.bootstrap()))
+            val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
+            layer.provision(client.bootstrap())
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            val session = checkNotNull(layer.session())
+            server.enqueue(json("""{"proposal_id":"$ref","card_id":"$cardId"}""").setBodyDelay(300, TimeUnit.MILLISECONDS))
+            val result = async(kotlinx.coroutines.Dispatchers.IO) {
+                server.api().read(server.uploadUrl()) { layer.isCurrent(session) }
+            }
+            assertEquals("/app/v1/uploads", server.takeRequest(2, TimeUnit.SECONDS)?.path)
+            layer.setEnabled(false)
+            layer.setEnabled(true)
+            assertNull(result.await())
             assertEquals(2, server.requestCount)
         }
     }
@@ -108,7 +208,7 @@ class LabDocumentsTest {
     @Test fun uploadFailureNeverOpensACardOrPostsAConfirmation() = runBlocking {
         localServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(503))
-            val result = runCatching { server.api().recognise(server.uploadUrl(), "report.jpg", file) }
+            val result = runCatching { server.api().read(server.uploadUrl()) }
             assertEquals(503, (result.exceptionOrNull() as SuperlineHttpError).status)
             assertEquals(1, server.requestCount)
         }
@@ -118,7 +218,7 @@ class LabDocumentsTest {
         localServer().use { server ->
             server.enqueue(json("""{"proposal_id":"$ref","card_id":"$cardId"}"""))
             server.enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","data":{"proposal_id":"other"}}"""))
-            val result = runCatching { server.api().recognise(server.uploadUrl(), "report.jpg", file) }
+            val result = runCatching { server.api().read(server.uploadUrl()) }
             assertTrue(result.isFailure)
             assertEquals(2, server.requestCount)
         }
@@ -128,10 +228,10 @@ class LabDocumentsTest {
         localServer().use { server ->
             localServer().use { other ->
                 val api = server.api()
-                assertTrue(runCatching { api.recognise(other.uploadUrl(), "report.jpg", file) }.isFailure)
+                assertTrue(runCatching { api.read(other.uploadUrl()) }.isFailure)
                 assertEquals(0, server.requestCount)
                 server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", other.uploadUrl()))
-                assertTrue(runCatching { api.recognise(server.uploadUrl(), "report.jpg", file) }.isFailure)
+                assertTrue(runCatching { api.read(server.uploadUrl()) }.isFailure)
                 assertEquals(1, server.requestCount)
                 assertEquals(0, other.requestCount)
             }

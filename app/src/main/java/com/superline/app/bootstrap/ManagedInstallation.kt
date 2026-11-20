@@ -1,9 +1,24 @@
 package com.superline.app.bootstrap
 
 import android.content.Context
+import android.content.Intent
 import com.superline.app.MedicalLayer
 import com.superline.app.Product
 import com.superline.app.confirm.LabDocuments
+import com.superline.app.confirm.LabDeclines
+import com.superline.app.confirm.LabDecline
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.superline.app.pages.medicalTitle
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.launch
@@ -37,19 +52,72 @@ class ManagedInstallation(private val app: MikaApp) {
     }
     internal val medicalEnabled = layer.enabled
 
+    internal fun medicalSession() = layer.session()
+    internal fun isMedicalSession(session: Long) = layer.isCurrent(session)
+
     internal fun setMedicalEnabled(enabled: Boolean) {
+        val previous = medicalEnabled.value
         layer.setEnabled(enabled)
+        updateMedicalRuntime(previous)
+    }
+
+    private fun provision(config: BootstrapConfig?) {
+        val previous = medicalEnabled.value
+        layer.provision(config)
+        updateMedicalRuntime(previous)
+    }
+
+    private fun updateMedicalRuntime(previous: Boolean) {
+        if (previous == medicalEnabled.value) return
         if (!medicalEnabled.value) {
             confirmationCoordinator?.cancelPending()
+            app.stopService(Intent(app, com.superline.app.inbox.InboxService::class.java))
             snapshot?.invalidate()
+            cards()
             managedScope.launch { readTools?.releaseWhenDisabled() }
         }
         app.closeInactivePersonal()
     }
 
+    private val bootstrapSettings = client?.let { AndroidBootstrapSettings(app, token) }
     val coordinator = client?.let {
-        BootstrapCoordinator(it, AndroidBootstrapSettings(app, token), installationScope, layer::provision)
+        BootstrapCoordinator(it, checkNotNull(bootstrapSettings), installationScope,
+            onReady = ::provision, onUnavailable = { provision(null) })
     }
+
+    init {
+        // Native alarms can cold-start the process before its first activity.
+        runCatching { bootstrapSettings?.load() }.getOrNull()
+            ?.takeIf { it.scope == installationScope && it.complete && it.version in 1..2 }
+            ?.let { layer.provision(it.config) }
+    }
+
+    internal suspend fun refreshBeforeTurn() {
+        coordinator?.revalidate(maxAgeMs = 5_000)
+    }
+
+    internal fun start() {
+        val bootstrap = coordinator ?: return
+        managedScope.launch {
+            bootstrap.ensureReady()
+            while (currentCoroutineContext().isActive) {
+                delay(BOOTSTRAP_INTERVAL_MS)
+                bootstrap.revalidate(BOOTSTRAP_INTERVAL_MS - 10_000)
+            }
+        }
+        managedScope.launch {
+            combine(bootstrap.state, layer.sessions) { state, session -> session.takeIf { state is BootstrapState.Ready } }
+                .distinctUntilChanged().collectLatest { session ->
+                    if (session == null) return@collectLatest
+                    val owner = memoryOwner() ?: return@collectLatest
+                    while (currentCoroutineContext().isActive) {
+                        labDocuments?.syncDeclines(owner) { isMedicalSession(session) }
+                        withTimeoutOrNull(15_000) { declineWake.receive() }
+                    }
+                }
+        }
+    }
+
     internal fun companyVoice(): CompanyVoiceConfig? = CompanyVoiceConfig.read(app)
     val config: BootstrapConfig?
         get() = layer.config
@@ -86,35 +154,70 @@ class ManagedInstallation(private val app: MikaApp) {
                 val result = internalCall("trial_match_result",
                     kotlinx.serialization.json.JsonObject(mapOf("trial_id" to kotlinx.serialization.json.JsonPrimitive(operation.ref))))
                 com.superline.app.confirm.ConfirmApi.trialRecovery(result)
-            }, enabled = { medicalEnabled.value })
+            }, enabled = { medicalEnabled.value }, session = ::medicalSession)
         }
     }
 
-    internal val labDocuments by lazy { client?.let(::LabDocuments) }
+    private val declineWake = Channel<Unit>(Channel.CONFLATED)
+
+    internal val labDocuments by lazy {
+        client?.let {
+            val journal = LabDeclines(
+                load = { owner ->
+                    prefs.getString("labs.declines.$owner", null)
+                        ?.let { value -> Json.decodeFromString<Map<String, LabDecline>>(value) }.orEmpty()
+                },
+                save = { owner, records ->
+                    check(prefs.edit().putString("labs.declines.$owner", Json.encodeToString(records)).commit())
+                },
+                wake = { declineWake.trySend(Unit) },
+            )
+            LabDocuments(it, journal, readReceipt = ::readLabReceipt)
+        }
+    }
+
+    private suspend fun readLabReceipt(docId: String): JsonObject? {
+        val session = medicalSession() ?: return null
+        return try {
+            val reply = app.mcpServers.managedInternalCall("doc_recognize", buildJsonObject { put("doc_id", docId) })
+            if (reply.isError || !isMedicalSession(session)) null
+            else ((reply.structuredContent ?: Json.parseToJsonElement(reply.text)) as? JsonObject)?.get("data") as? JsonObject
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     internal fun patientPageTitle(page: com.superline.app.pages.PatientPage): String? =
         page.medicalTitle(medicalEnabled.value, config?.medicalLayer?.pages)
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage) =
-        if (patientPageTitle(page) == null) null else client?.patientPageLink(page)
+        medicalSession()?.let { session ->
+            if (patientPageTitle(page) == null) null
+            else client?.patientPageLink(page)?.takeIf { isMedicalSession(session) }
+        }
 
     internal val mcpUrl: String? get() = config?.mcp?.url ?: client?.managedMcpUrl
 
     internal fun memoryOwner(config: BootstrapConfig? = this.config): String? =
         config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
 
-    internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean =
-        if (!medicalEnabled.value || memoryOwner() != turn.owner) false else try {
-            client?.submitTurn(turn) ?: false
+    internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
+        val session = medicalSession()?.takeIf { memoryOwner() == turn.owner } ?: return false
+        return try {
+            client?.submitTurn(turn) == true && isMedicalSession(session)
         } catch (e: com.superline.app.net.SuperlineHttpError) {
-            // A refused turn would block every later one; only transient statuses are retried.
-            if (com.superline.app.net.SuperlineClient.permanentRejection(e.status)) true else throw e
+            // Permanent rejections must not block later turns.
+            if (!SuperlineClient.permanentRejection(e.status)) throw e
+            isMedicalSession(session)
         }
+    }
 
     // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
     internal val readTools by lazy {
         if (!enabled) null else com.superline.app.personal.ManagedReadTools(managedScope, app.mcpServers,
-            { config?.mcp?.takeIf { medicalEnabled.value && it.trustReadonly }?.url }, token) {
+            { config?.mcp?.takeIf { medicalEnabled.value && it.trustReadonly }?.url }, token, ::medicalSession) {
             app.memory.settings().switches.value.useMemory
         }
     }
@@ -129,17 +232,26 @@ class ManagedInstallation(private val app: MikaApp) {
     private var cardCache: com.superline.app.cards.CardRepository? = null
 
     @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
-        val active = config?.patient?.id?.takeIf { medicalEnabled.value }
-        if (active == null || client == null) {
+        val session = medicalSession()
+        val active = config?.patient?.id
+        if (session == null || active == null || client == null) {
             cardCache = null
             return null
         }
-        return cardCache?.takeIf { it.patient == active }
-            ?: com.superline.app.cards.CardRepository(active, managedScope, client::card, confirmation).also { cardCache = it }
+        return cardCache?.takeIf { it.patient == active && it.active() }
+            ?: com.superline.app.cards.CardRepository(active, managedScope, client::card, confirmation,
+                isCurrent = { isMedicalSession(session) }).also { cardCache = it }
     }
 
     private val inbox by lazy {
-        client?.let { com.superline.app.inbox.InboxRuntime(app, it, medicalEnabled, { config?.patient?.id }, { app.personal }) }
+        client?.let {
+            com.superline.app.inbox.InboxRuntime(
+                app, it, medicalEnabled, { config?.patient?.id }, { app.personal },
+                sessions = layer.sessions, isCurrent = ::isMedicalSession,
+                restoreReminders = ::recoverScheduledReminders,
+                nativeReminder = { id -> memoryOwner()?.let { owner -> reminders.takenOver(owner, id) } == true },
+            )
+        }
     }
 
     internal fun inboxForeground(activity: android.app.Activity, active: Boolean) { inbox?.foreground(activity, active) }
@@ -155,32 +267,36 @@ class ManagedInstallation(private val app: MikaApp) {
         recorded = { prefs.getBoolean(it, false) },
         record = { check(prefs.edit().putBoolean(it, true).commit()) },
         enqueue = { com.wangzan101.mika.task.TriggerRuntime.scheduleManagedReminder(app, it) },
+        ownsNative = { com.wangzan101.mika.task.TriggerRuntime.ownsManagedReminder(app, it) },
     )
 
     internal suspend fun scheduleReminder(name: String, result: com.wangzan101.mika.core.cap.mcp.McpResult) {
-        if (name != "reminder_set" || !medicalEnabled.value) return
+        if (name != "reminder_set") return
+        val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (medicalEnabled.value) reminders.accept(owner, name, result)
+            if (isMedicalSession(session)) reminders.accept(owner, name, result)
         }
     }
 
     // Recover pending receipts after a lost HTTP response or an upgrade from inbox-only reminders.
-    internal suspend fun recoverScheduledReminders() {
-        if (!medicalEnabled.value) return
+    private suspend fun recoverScheduledReminders() {
+        val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
-        val payload = kotlinx.coroutines.withTimeoutOrNull(8_000) {
-            try {
-                app.mcpServers.managedInternalCall("today", kotlinx.serialization.json.JsonObject(emptyMap()))
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                reminders.recoverAll(owner, { isMedicalSession(session) }) { cursor ->
+                    withTimeoutOrNull(8_000) {
+                        app.mcpServers.managedInternalCall("today", buildJsonObject {
+                            cursor?.let { put("reminder_cursor", it) }
+                        })
+                    }
+                }
             }
-        } ?: return
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (medicalEnabled.value) runCatching { reminders.recover(owner, payload) }
-                .onFailure { android.util.Log.w("SuperLineReminders", "Could not restore local reminders") }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            android.util.Log.w("SuperLineReminders", "Could not restore local reminders")
         }
     }
 
@@ -197,6 +313,7 @@ class ManagedInstallation(private val app: MikaApp) {
         config?.let { managedPrompt(it, { MedicalLayer.isEnabled(app) }, ::serverTime, snapshot) }
 
     companion object {
+        private const val BOOTSTRAP_INTERVAL_MS = 10 * 60_000L
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
         private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
             .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }

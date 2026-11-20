@@ -6,6 +6,7 @@ import com.wangzan101.mika.core.trigger.TriggerDefinition
 import com.wangzan101.mika.core.trigger.TriggerEngine
 import com.wangzan101.mika.core.trigger.TriggerWindowState
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,12 +36,14 @@ class ManagedRemindersTest {
         assertNotEquals(enqueued[0].id, enqueued[1].id)
     }
 
-    @Test fun recoveredReceiptUsesMikaOneShotAtTheDueTime() {
+    @Test fun recoveredReceiptUsesMikaOneShotAtTheDueTime() = runBlocking {
         val recorded = mutableSetOf<String>()
         val native = MemoryTriggerStore()
         val bridge = ManagedReminders({ it in recorded }, { recorded.add(it) }, native::upsert)
-        bridge.recover("patient-a", McpResult("""{"ok":true,"data":{"reminders":[
-            {"id":41,"at":"2026-11-20T10:00:00+08:00","text":"喝水"}]}}"""))
+        bridge.recoverAll("patient-a", { true }) {
+            McpResult("""{"ok":true,"data":{"reminders":[
+                {"id":41,"at":"2026-11-20T10:00:00+08:00","text":"喝水"}]}}""")
+        }
         val messages = mutableListOf<String>()
         val engine = TriggerEngine(native, {}) { trigger, window ->
             messages += checkNotNull(trigger.reminderText)
@@ -64,6 +67,37 @@ class ManagedRemindersTest {
         bridge.accept("patient", "reminder_set", receipt(0))
         bridge.accept("patient", "reminder_set", receipt(41, "2026-11-20"))
         bridge.accept("patient", "reminder_set", McpResult("""{"ok":false,"data":{"id":41}}"""))
+    }
+
+    @Test fun recoveryFetchesTheEleventhReminderAndInboxSkipsOnlyAnOwnedId() = runBlocking {
+        val recorded = mutableSetOf<String>()
+        val native = MemoryTriggerStore()
+        val bridge = ManagedReminders({ it in recorded }, { recorded.add(it) }, native::upsert,
+            ownsNative = { native.get(it)?.enabled == true })
+        val visits = mutableListOf<String?>()
+        bridge.recoverAll("patient-a", { true }) { cursor ->
+            visits.add(cursor)
+            val entries = (if (cursor == null) 1..10 else 11..11).joinToString(",") {
+                """{"id":$it,"at":"2026-11-20T10:00:00+08:00","text":"喝水"}"""
+            }
+            val next = if (cursor == null) kotlinx.serialization.json.JsonPrimitive("page-2").toString() else "null"
+            McpResult("""{"ok":true,"data":{"reminders":[$entries],"next_reminder_cursor":$next}}""")
+        }
+        assertEquals(listOf(null, "page-2"), visits)
+        assertEquals(11, native.all().size)
+        assertTrue(bridge.takenOver("patient-a", 11))
+        assertFalse(bridge.takenOver("patient-b", 11))
+        assertFalse(bridge.takenOver("patient-a", null))
+        native.remove("sl-reminder-patient-a-11")
+        assertFalse(bridge.takenOver("patient-a", 11))
+    }
+
+    @Test fun medicalReminderDeliveryRequiresTheCurrentPatientAndEffectiveSwitch() {
+        val id = "sl-reminder-owner-a-41"
+        assertTrue(canDeliverMedicalReminder(id, "owner-a", true))
+        assertFalse(canDeliverMedicalReminder(id, "owner-a", false))
+        assertFalse(canDeliverMedicalReminder(id, "owner-b", true))
+        assertFalse(canDeliverMedicalReminder(id, null, true))
     }
 
     private fun receipt(id: Int, at: String = "2026-11-20T10:00:00+08:00") =

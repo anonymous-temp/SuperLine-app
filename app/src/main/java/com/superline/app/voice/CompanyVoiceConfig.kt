@@ -13,7 +13,8 @@ internal data class CompanyVoiceConfig(val url: String, val finishTimeoutMs: Lon
         fun from(voice: com.superline.app.bootstrap.ManagedVoice?): CompanyVoiceConfig? {
             val rawUrl = voice?.realtimeUrl ?: return null
             val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
-            if (uri.scheme !in setOf("ws", "wss") || uri.host == null || uri.rawUserInfo != null || uri.rawFragment != null) {
+            if (uri.scheme !in setOf("ws", "wss") || uri.host == null || uri.rawUserInfo != null ||
+                uri.rawFragment != null || uri.rawQuery != null || uri.rawPath != "/inputbase/voice-input/realtime") {
                 return null
             }
             val url = rawUrl.replaceFirst("ws", "http").toHttpUrlOrNull() ?: return null

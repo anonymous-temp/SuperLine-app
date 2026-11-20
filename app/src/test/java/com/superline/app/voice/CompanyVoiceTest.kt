@@ -103,13 +103,13 @@ class CompanyVoiceTest {
             assertTrue(socket.send(JsonObject(event).toString()))
         }
         fun recording(id: String = "current") = send("status", status = "recording", id = id)
-        fun disconnect() { assertTrue(socket.close(1001, "connection lost")) }
+        fun disconnect(reason: String = "connection lost") { assertTrue(socket.close(1001, reason)) }
     }
 
     private class Harness(val server: MockWebServer, val scope: CoroutineScope) : AutoCloseable {
         private val client = OkHttpClient()
         private val sessions = mutableListOf<LiveSpeech>()
-        val url = server.loopbackUrl("/custom/realtime").toString().replaceFirst("http", "ws")
+        val url = server.loopbackUrl("/inputbase/voice-input/realtime").toString().replaceFirst("http", "ws")
 
         fun start(
             recorder: Recorder = Recorder(),
@@ -171,7 +171,7 @@ class CompanyVoiceTest {
         val session = start(address = config.url)
         peer.expectStart()
         val request = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
-        assertEquals("/custom/realtime", request.path)
+        assertEquals("/inputbase/voice-input/realtime", request.path)
         assertEquals("127.0.0.1:${server.port}", request.getHeader("Host"))
         assertNull(request.getHeader("Authorization"))
         session.abandon()
@@ -179,15 +179,42 @@ class CompanyVoiceTest {
     }
 
     @Test fun missingInvalidOrLegacyAddressNeverSelectsAnotherEngine() {
-        for (url in listOf("", "https://example.com", "ws://43.248.117.129:8454/voice", "ws://STAIC.EVIMED.COM.:8454", "ws://name:secret@example.com")) {
+        for (url in listOf(
+            "", "https://example.com/inputbase/voice-input/realtime", "ws://43.248.117.129:8454/inputbase/voice-input/realtime",
+            "ws://STAIC.EVIMED.COM.:8454/inputbase/voice-input/realtime", "ws://name:secret@example.com/inputbase/voice-input/realtime",
+            "ws://example.com/inputbase/voice-input/realtime?secret=one", "ws://example.com/inputbase/voice-input/realtime?",
+            "ws://example.com/custom/realtime", "ws://example.com/inputbase/voice-input/%72ealtime",
+        )) {
             assertNull(CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = url)))
         }
         assertNull(CompanyVoiceConfig.from(null))
-        assertEquals(30_000L, CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "ws://example.com"))?.finishTimeoutMs)
+        assertEquals(30_000L, CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "ws://example.com/inputbase/voice-input/realtime"))?.finishTimeoutMs)
         assertEquals(
             SpeechEngineSpec.Unavailable(SpeechEngineSpec.Why.CompanyNotConfigured),
             SpeechResolver.resolve(SpeechChoice.Company, SystemCapability(available = true, onDevice = true), emptyList()),
         )
+    }
+
+    @Test fun diagnosticsKeepEventsAndCodesWithoutPeerFreeText() = withServer {
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val debug: (String) -> Unit = { logs.add(it) }
+        val protocol = CompanyVoiceProtocol(debug = debug)
+        val sessionId = "00000000-0000-0000-0000-000000000001"
+        protocol.read("""{"type":"session.created","session_id":"$sessionId"}""")
+        protocol.read("""{"type":"status","status":"private text","session_id":"do not log"}""")
+        protocol.read("""{"type":"unexpected value","text":"patient note"}""")
+        val peer = Peer(server)
+        val socket = LiveAsrTransport().connect(url, debug = debug)
+        socket.sendText(START)
+        peer.expectStart()
+        peer.disconnect("private peer reason")
+        withTimeout(3_000) { socket.incoming.receiveCatching() }
+        socket.close()
+        assertTrue(logs.any { "session.created" in it && sessionId in it })
+        assertTrue(logs.any { "peer closing code=1001" in it })
+        for (privateText in listOf("private text", "do not log", "unexpected value", "patient note", "private peer reason", url)) {
+            assertFalse(logs.any { privateText in it })
+        }
     }
 
     @Test fun managedDefaultSurvivesLegacyAutoAndPreservesExplicitEngineChoices() {

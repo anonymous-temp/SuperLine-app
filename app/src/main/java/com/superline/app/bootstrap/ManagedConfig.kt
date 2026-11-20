@@ -91,8 +91,14 @@ internal class MedicalLayerState(
         private set
     private val effective = MutableStateFlow(false)
     val enabled = effective.asStateFlow()
+    private val activeSession = MutableStateFlow<Long?>(null)
+    val sessions = activeSession.asStateFlow()
+    private var generation = 0L
 
-    @Synchronized fun provision(config: BootstrapConfig) {
+    fun session(): Long? = activeSession.value
+    fun isCurrent(session: Long) = activeSession.value == session
+
+    @Synchronized fun provision(config: BootstrapConfig?) {
         this.config = config
         publish()
     }
@@ -104,6 +110,11 @@ internal class MedicalLayerState(
     }
 
     private fun publish() {
-        effective.value = managed && local && config?.let { it.medicalLayer?.enabled != false } == true
+        val next = managed && local && config?.let { it.medicalLayer?.enabled != false } == true
+        if (effective.value != next) {
+            generation++
+            activeSession.value = generation.takeIf { next }
+            effective.value = next
+        }
     }
 }

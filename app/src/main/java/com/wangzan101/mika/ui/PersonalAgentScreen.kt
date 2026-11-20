@@ -258,6 +258,13 @@ fun PersonalAgentScreen(
             },
             assistantStatus = assistantStatus,
         )
+        // Super-Line: Keep the cached-configuration status visible during personal chat.
+        val provisioned = installation?.coordinator?.state?.collectAsState()?.value
+        if ((provisioned as? com.superline.app.bootstrap.BootstrapState.Ready)?.offline == true) {
+            Text("暂时无法复验配置，正在使用上次保存的配置。",
+                Modifier.padding(horizontal = MikaSpace.Page, vertical = 6.dp),
+                color = c.ink2, style = MikaType.Body)
+        }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),

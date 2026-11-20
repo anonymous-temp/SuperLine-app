@@ -21,6 +21,7 @@ internal data class PendingConfirm(
     val summary: ConfirmSummary,
     val previousAttempt: Boolean,
     val submitting: Boolean = false,
+    val canDismiss: Boolean = false,
 )
 
 internal interface ConfirmJournal {
@@ -38,6 +39,7 @@ internal class ConfirmCoordinator(
     private val waitMs: Long = 120_000,
     private val recoverTrial: suspend (ConfirmOperation) -> TrialRecovery = { TrialRecovery.None },
     private val enabled: () -> Boolean = { true },
+    private val session: () -> Long? = { if (enabled()) 0L else null },
 ) {
     private val queue = Mutex()
     private val lock = Any()
@@ -51,15 +53,28 @@ internal class ConfirmCoordinator(
     private var foreground: Any? = null
     private var active: Active? = null
 
-    private class Active(val challenge: String, val job: Job, val response: CompletableDeferred<ConfirmChoice>)
+    private class Active(
+        val challenge: String,
+        val job: Job,
+        val response: CompletableDeferred<ConfirmChoice>,
+        val active: () -> Boolean,
+        val persistDecline: () -> Unit,
+    )
 
     /** Lab confirmation commits directly on the server, without an MCP grant. */
-    suspend fun labs(summary: ConfirmSummary, commit: suspend () -> Int): LabOutcome =
+    suspend fun labs(
+        summary: ConfirmSummary,
+        active: () -> Boolean = enabled,
+        persistDecline: () -> Unit = {},
+        commit: suspend () -> LabReceipt,
+    ): LabOutcome =
         queue.withLock {
-            present(summary, previousAttempt = false) { choice ->
+            present(summary, previousAttempt = false, isActive = active, persistDecline = persistDecline,
+                canDismiss = true) { choice ->
                 when (choice) {
                     ConfirmChoice.Approve -> LabOutcome.Written(commit())
-                    ConfirmChoice.Decline, ConfirmChoice.Dismiss -> LabOutcome.Declined
+                    ConfirmChoice.Decline -> LabOutcome.Declined
+                    ConfirmChoice.Dismiss -> LabOutcome.Dismissed
                     null -> LabOutcome.TimedOut
                 }
             } ?: LabOutcome.Unavailable
@@ -74,19 +89,22 @@ internal class ConfirmCoordinator(
 
     fun decide(owner: Any, challenge: String, choice: ConfirmChoice): Boolean = synchronized(lock) {
         val request = active ?: return false
-        if (!enabled() || foreground !== owner || request.challenge != challenge || !request.job.isActive ||
+        if (!enabled() || !request.active() || foreground !== owner || request.challenge != challenge || !request.job.isActive ||
             request.response.isCompleted) return false
         val card = _pending.value ?: return false
         if (choice == ConfirmChoice.Approve && !card.summary.canApprove) return false
+        if (choice == ConfirmChoice.Decline && runCatching(request.persistDecline).isFailure) return false
         _pending.value = card.copy(submitting = true)
         request.response.complete(choice)
     }
 
     suspend fun await(run: ConfirmRun, operation: ConfirmOperation): ConfirmGrant {
+        val openingSession = session() ?: return blocked(ConfirmFeedback.NoCard)
         return try {
             // API calls have their own deadline. Keep a separate window for the patient's decision.
-            withTimeoutOrNull(waitMs + 40_000) { queue.withLock { request(run, operation) } }
-                ?: blocked(ConfirmFeedback.TimedOut)
+            withTimeoutOrNull(waitMs + 40_000) {
+                queue.withLock { request(run, operation) { session() == openingSession } }
+            } ?: blocked(ConfirmFeedback.TimedOut)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -94,8 +112,8 @@ internal class ConfirmCoordinator(
         }
     }
 
-    private suspend fun request(run: ConfirmRun, operation: ConfirmOperation): ConfirmGrant {
-        if (!enabled()) return blocked(ConfirmFeedback.NoCard)
+    private suspend fun request(run: ConfirmRun, operation: ConfirmOperation, active: () -> Boolean): ConfirmGrant {
+        if (!active()) return blocked(ConfirmFeedback.NoCard)
         val key = "${operation.kind.wireName}:${operation.ref}"
         synchronized(lock) {
             if (operation.kind == ConfirmKind.Proposal) {
@@ -128,7 +146,7 @@ internal class ConfirmCoordinator(
                 TrialRecovery.None -> Unit
             }
         }
-        return present(summary, previousAttempt = previous != null) { choice ->
+        return present(summary, previousAttempt = previous != null, isActive = active) { choice ->
             when (choice) {
                 null -> blocked(ConfirmFeedback.TimedOut).also { settle(run, key, it) }
                 ConfirmChoice.Dismiss -> blocked(ConfirmFeedback.Dismissed).also { settle(run, key, it) }
@@ -146,6 +164,7 @@ internal class ConfirmCoordinator(
                 ConfirmChoice.Approve -> {
                     if (loadSummary(operation) != summary) return@present blocked(ConfirmFeedback.Changed)
                     currentCoroutineContext().ensureActive()
+                    if (!active()) return@present blocked(ConfirmFeedback.NoCard)
                     val requestId = previous ?: operation.suggestedRequestId
                     journal.save(key, requestId)
                     val token = decideOnServer(operation, true)?.takeIf(confirmationToken::matches)
@@ -183,20 +202,23 @@ internal class ConfirmCoordinator(
     private suspend inline fun <T> present(
         summary: ConfirmSummary,
         previousAttempt: Boolean,
+        noinline isActive: () -> Boolean = enabled,
+        noinline persistDecline: () -> Unit = {},
+        canDismiss: Boolean = false,
         resolve: (ConfirmChoice?) -> T,
     ): T? {
         val parent = checkNotNull(currentCoroutineContext()[Job])
         val response = CompletableDeferred<ConfirmChoice>()
-        val request = Active(UUID.randomUUID().toString(), parent, response)
+        val request = Active(UUID.randomUUID().toString(), parent, response, isActive, persistDecline)
         synchronized(lock) {
-            if (!enabled() || foreground == null) return null
+            if (!enabled() || !isActive() || foreground == null) return null
             ConfirmInputGuard.showing = true
             active = request
-            _pending.value = PendingConfirm(request.challenge, summary, previousAttempt)
+            _pending.value = PendingConfirm(request.challenge, summary, previousAttempt, canDismiss = canDismiss)
         }
         return try {
             val choice = withTimeoutOrNull(waitMs) { response.await() }
-            if (!enabled()) null else resolve(choice)
+            if (!enabled() || !isActive()) null else resolve(choice)
         } finally {
             synchronized(lock) {
                 active = null

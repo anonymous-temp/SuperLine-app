@@ -150,7 +150,7 @@ class MedicalLayerSwitchTest {
                     firstRuntime.agent.send("等待中的问题")
                     assertModel(turns.receive(), medical = true)
 
-                    val pending = scope.async { coordinator.labs(summary) { ++commits } }
+                    val pending = scope.async { coordinator.labs(summary) { LabReceipt(++commits, 0, commits) } }
                     val oldCard = coordinator.pending.filterNotNull().first()
                     layer.setEnabled(false)
                     runtimes.retireInactive()
@@ -168,7 +168,7 @@ class MedicalLayerSwitchTest {
                     val requests = server.requestCount
                     assertTrue(store.connections().connections.isEmpty())
                     assertTrue(tools.snapshot().specs.isEmpty())
-                    assertEquals(LabOutcome.Unavailable, coordinator.labs(summary) { ++commits })
+                    assertEquals(LabOutcome.Unavailable, coordinator.labs(summary) { LabReceipt(++commits, 0, commits) })
                     val nativeRuntime = runtimes.current()
                     nativeRuntime.agent.send("普通聊天")
                     val native = turns.receive()
@@ -194,11 +194,11 @@ class MedicalLayerSwitchTest {
                     assertFalse(restored.messages.any { Part.Text("普通聊天") in it.parts })
                     medicalStore.state.first { state -> state.messages.any { it.role == "assistant" && it.text == "已收到" } }
 
-                    val next = scope.async { coordinator.labs(summary) { ++commits } }
+                    val next = scope.async { coordinator.labs(summary) { LabReceipt(++commits, 0, commits) } }
                     val newCard = coordinator.pending.filterNotNull().first()
                     assertFalse(coordinator.decide(owner, oldCard.challenge, ConfirmChoice.Approve))
                     assertTrue(coordinator.decide(owner, newCard.challenge, ConfirmChoice.Approve))
-                    assertEquals(LabOutcome.Written(1), next.await())
+                    assertEquals(LabOutcome.Written(LabReceipt(1, 0, 1)), next.await())
                     assertEquals(1, commits)
                 } finally {
                     scope.cancel()

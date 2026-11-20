@@ -85,6 +85,8 @@ class GuardedMcpEndpoint(
             } finally {
                 if (annotation.readOnlyHint != true) afterWrite()
             }
+            coroutineContext.ensureActive()
+            if (!allowTool(name)) return failure("这项操作当前不可用。")
             val text = (result.structuredContent ?: parseObject(result.text))
                 ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
             return McpResult(text, result.isError, result.costUnits, transportFailure = result.transportFailure)
@@ -122,6 +124,8 @@ class GuardedMcpEndpoint(
                     put("confirm_token", grant.token)
                 })
             } ?: McpResult("", isError = true, transportFailure = true)
+            coroutineContext.ensureActive()
+            if (!allowTool(name)) return failure(ConfirmFeedback.NoCard)
             val envelope = result.structuredContent ?: parseObject(result.text)
             if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
                 val feedback = when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {

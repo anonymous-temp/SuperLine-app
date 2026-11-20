@@ -118,9 +118,18 @@ class SuperlineClient(
         )
     }
 
-    internal suspend fun uploadDocument(url: String, name: String, file: RequestBody): JsonObject {
+    internal suspend fun uploadDocument(url: String, file: RequestBody): JsonObject {
         val path = "/app/v1/uploads"
         val target = endpoint(url, path).toHttpUrl()
+        val mime = file.contentType()?.let { "${it.type}/${it.subtype}" }
+        val suffix = when (mime) {
+            "image/jpeg" -> "jpg"
+            "application/pdf" -> "pdf"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "text/plain" -> "txt"
+            else -> error("Unsupported document type")
+        }
+        val name = "lab-${java.util.UUID.randomUUID()}.$suffix"
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", name, file).build()
         return uploadHttp.newCall(request(path).url(target).post(multipart).build()).read(::jsonBody)

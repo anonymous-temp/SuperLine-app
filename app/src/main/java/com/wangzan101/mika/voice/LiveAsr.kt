@@ -88,13 +88,16 @@ internal class LiveAsrTransport(private val client: OkHttpClient = http) {
         headers: Map<String, String> = emptyMap(),
         debug: ((String) -> Unit)? = null,
     ): LiveAsrSocket {
-        debug?.invoke("connect url=${if ('?' in url) url.substringBefore('?') + "?…" else url}")
+        debug?.invoke("connect")
         val ready = CompletableDeferred<Unit>()
         val messages = Channel<String>(64)
         val closing = AtomicBoolean()
         val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                debug?.invoke("connected http_code=${response.code}")
+                ready.complete(Unit)
+            }
             override fun onMessage(webSocket: WebSocket, text: String) { offer(webSocket, text) }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { offer(webSocket, bytes.utf8()) }
             private fun offer(webSocket: WebSocket, text: String) {
@@ -104,12 +107,12 @@ internal class LiveAsrTransport(private val client: OkHttpClient = http) {
                 }
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                debug?.invoke("peer closing code=$code reason=$reason")
+                debug?.invoke("peer closing code=$code")
                 messages.close(); webSocket.close(code, null)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { messages.close() }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                debug?.invoke("connection failure http_code=${response?.code} cause=${t.javaClass.simpleName}")
+                debug?.invoke("connection failure http_code=${response?.code}")
                 val error = when (response?.code) {
                     401, 403 -> ModelError.Auth()
                     429 -> ModelError.RateLimited(null)
@@ -134,7 +137,7 @@ internal class LiveAsrTransport(private val client: OkHttpClient = http) {
             }
             override fun closeGracefully(reason: String) {
                 closing.set(true)
-                if (socket.close(1000, reason)) debug?.invoke("local closing code=1000 reason=$reason")
+                if (socket.close(1000, reason)) debug?.invoke("local closing code=1000")
                 else socket.cancel()
                 messages.cancel()
             }

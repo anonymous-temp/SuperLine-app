@@ -14,12 +14,11 @@ import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.bootstrap.ManagedDocuments
 import com.superline.app.bootstrap.ManagedConfig
 import com.superline.app.bootstrap.QuickAction
+import com.superline.app.confirm.LabDocuments
 import com.superline.app.confirm.LabOutcome
 import com.wangzan101.mika.ui.AttachFiles
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal data class AttachmentFlow(
     val medical: Boolean,
@@ -57,43 +56,62 @@ internal fun rememberAttachmentFlow(
             return
         }
         val uploadUrl = (target as? AttachmentTarget.Upload)?.url
-        val api = installation?.labDocuments
-        val coordinator = installation?.confirmation
-        if (uploadUrl == null || api == null || coordinator == null) {
+        val managed = installation
+        val api = managed?.labDocuments
+        val coordinator = managed?.confirmation
+        val session = managed?.medicalSession()
+        val owner = managed?.memoryOwner()
+        if (uploadUrl == null || managed == null || api == null || coordinator == null || session == null || owner == null) {
             if (captured) AttachFiles.discardCamera(context, uri)
             status.message = "暂时无法上传，请稍后重试。"
             return
         }
+        fun active() = managed.isMedicalSession(session)
         status.busy = true
         status.message = "正在识别…"
         scope.launch {
             try {
-                val proposal = recogniseAttachment(context, api, uploadUrl, uri, photo)
-                status.message = null
-                val outcome = coordinator.labs(proposal.summary) {
-                    // A delivered approval must finish recording its receipt even if the screen is left.
-                    withContext(NonCancellable) {
-                        val written = api.commit(proposal)
-                        onLabOutcome(proposal.ref, written)
-                        written
-                    }
+                val proposal = recogniseAttachment(context, api, uploadUrl, uri, photo, owner, ::active)
+                if (!active() || proposal == null) {
+                    status.message = null
+                    return@launch
                 }
-                status.message = when (outcome) {
-                    is LabOutcome.Written -> null
+                if (proposal is LabDocuments.Proposal.Finished) {
+                    status.message = proposal.message
+                    return@launch
+                }
+                check(proposal is LabDocuments.Proposal.Pending)
+                status.message = null
+                val outcome = coordinator.labs(proposal.summary, active = ::active, persistDecline = {
+                    api.recordDecline(owner, proposal.digest, proposal.ref)
+                }) {
+                    api.commit(proposal, ::active).also { managed.snapshot?.invalidate() }
+                }
+                status.message = if (!active()) null else when (outcome) {
+                    is LabOutcome.Written -> {
+                        outcome.receipt.items?.let { onLabOutcome(proposal.ref, it) }
+                        outcome.receipt.display()
+                    }
                     LabOutcome.Declined -> {
                         onLabOutcome(proposal.ref, null)
-                        null
+                        LabDocuments.declineMessage(synced = false)
                     }
+                    LabOutcome.Dismissed -> null
                     LabOutcome.TimedOut -> "确认已超时，没有写入。"
                     LabOutcome.Unavailable -> "暂时无法打开确认卡，没有写入。"
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: LabAttachmentTooLarge) {
+                status.message = "文件太大，最多可上传 10 MiB。"
             } catch (_: UnsupportedLabAttachment) {
                 status.message = "请选择图片、PDF、DOCX 或 TXT 文件。"
             } catch (_: Exception) {
-                status.message = if (status.message != null) "识别失败，请重试。"
-                else "暂时无法核实写入结果。"
+                status.message = when {
+                    !active() -> null
+                    status.message != null -> "识别失败，请重试。"
+                    else -> "暂时无法核实写入结果。"
+                }
             } finally {
                 if (captured) AttachFiles.discardCamera(context, uri)
                 status.busy = false

@@ -10,6 +10,9 @@ import com.superline.app.confirm.LabDocuments
 import com.wangzan101.mika.ui.AttachFiles
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,6 +30,8 @@ private val documents = mapOf("pdf" to "application/pdf", "docx" to DOCX, "txt" 
 private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif", "bmp")
 
 internal class UnsupportedLabAttachment : IOException()
+internal class LabAttachmentTooLarge : IOException()
+internal const val MAX_LAB_ATTACHMENT_BYTES = 10L * 1024 * 1024
 
 internal suspend fun recogniseAttachment(
     context: Context,
@@ -34,7 +39,9 @@ internal suspend fun recogniseAttachment(
     uploadUrl: String,
     uri: Uri,
     photo: Boolean,
-): LabDocuments.Proposal = withContext(Dispatchers.IO) {
+    owner: String,
+    active: () -> Boolean,
+): LabDocuments.Proposal? = withContext(Dispatchers.IO) {
     val resolver = context.contentResolver
     val name = AttachFiles.describe(context, listOf(uri.toString())).single().name
         .substringAfterLast('/').substringAfterLast('\\')
@@ -78,21 +85,37 @@ internal suspend fun recogniseAttachment(
             }
         } else {
             val input = resolver.openInputStream(uri) ?: throw IOException("Document is unavailable")
-            input.use { source ->
-                file.outputStream().use { sink ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = source.read(buffer)
-                        if (count == -1) break
-                        sink.write(buffer, 0, count)
-                    }
-                }
+            input.use { source -> file.outputStream().use { sink -> copyLabDocument(source, sink) } }
+        }
+        if (!active()) return@withContext null
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { source ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var count = source.read(buffer)
+            while (count >= 0) {
+                currentCoroutineContext().ensureActive()
+                hash.update(buffer, 0, count)
+                count = source.read(buffer)
             }
         }
-        val uploadName = if (image) name.substringBeforeLast('.').ifBlank { "photo" } + ".jpg" else name
-        api.recognise(uploadUrl, uploadName, file.asRequestBody(mime.toMediaType()))
+        val fingerprint = hash.digest().joinToString("") { "%02x".format(it) }
+        if (!active()) return@withContext null
+        api.recognise(uploadUrl, file.asRequestBody(mime.toMediaType()), owner, fingerprint, active)
     } finally {
         file.delete()
+    }
+}
+
+
+internal suspend fun copyLabDocument(input: InputStream, output: OutputStream, limit: Long = MAX_LAB_ATTACHMENT_BYTES) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var remaining = limit
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+        if (count < 0) return
+        if (count > remaining) throw LabAttachmentTooLarge()
+        output.write(buffer, 0, count)
+        remaining -= count
     }
 }

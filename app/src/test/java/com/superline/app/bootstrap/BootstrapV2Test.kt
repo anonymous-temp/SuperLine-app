@@ -118,7 +118,7 @@ class BootstrapV2Test {
             val layer = MedicalLayerState(true, true) { true }
             server.enqueue(MockResponse().setResponseCode(503))
             val ready = BootstrapCoordinator(client, settings, "scope", layer::provision).ensureReady()
-            assertEquals(BootstrapState.Ready(config), ready)
+            assertEquals(BootstrapState.Ready(config, offline = true), ready)
             assertFalse(settings.mcpEnabled)
             assertFalse(layer.enabled.value)
             assertTrue(settings.record.complete)

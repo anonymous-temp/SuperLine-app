@@ -68,18 +68,24 @@ internal fun rememberReplyPlayback(): ReplyPlayback {
     return engine.playback
 }
 
+internal fun redactReply(text: String, token: String): String =
+    com.superline.core.mcp.safeConfirmationText(
+        if (token.isBlank()) text else text.replace(token, "[凭证已隐藏]"),
+    )
+
 @Composable
 internal fun ReplyActions(id: String, text: String, playback: ReplyPlayback) {
     if (text.isBlank()) return
     val context = LocalContext.current
+    val safeText = remember(text) { redactReply(text, com.wangzan101.mika.BuildConfig.SUPERLINE_DEVICE_TOKEN) }
     val speaking = playback.activeId == id
     Row {
         ComposerButton(if (speaking) MikaIcons.Stop else MikaIcons.Sound, if (speaking) "停止朗读" else "朗读",
-            onClick = { playback.toggle(id, text) })
-        ComposerButton(MikaIcons.Copy, stringResource(R.string.chat_copy), onClick = { copyMessage(context, text) })
+            onClick = { playback.toggle(id, safeText) })
+        ComposerButton(MikaIcons.Copy, stringResource(R.string.chat_copy), onClick = { copyMessage(context, safeText) })
         ComposerButton(MikaIcons.Share, "转发", onClick = {
             try {
-                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, safeText)
                 context.startActivity(Intent.createChooser(intent, "转发"))
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(context, "暂时无法转发。", Toast.LENGTH_SHORT).show()

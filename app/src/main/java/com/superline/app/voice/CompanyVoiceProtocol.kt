@@ -24,7 +24,11 @@ internal class CompanyVoiceProtocol(
         val type = event.string("type") ?: return LiveAsrUpdate.None
         val id = event.string("session_id")?.takeIf { it.isNotBlank() }
         val status = event.string("status")
-        debug?.invoke("event=$type status=$status session_id=$id")
+        if (debug != null && type in events) {
+            val label = status?.takeIf { it in states }
+            val session = id?.takeIf { sessionNumber.matches(it) && !it.startsWith("cfm_") }
+            debug.invoke("event=$type status=$label session_id=$session")
+        }
         if (sessionId != null && id != null && id != sessionId) return LiveAsrUpdate.None
 
         // Bind only from a lifecycle event on this socket. A late text event cannot claim it.
@@ -38,17 +42,20 @@ internal class CompanyVoiceProtocol(
 
         return when (type) {
             "insert.delta", "insert.replace", "transcript.partial", "transcript.final" ->
-                event.string("text")?.let {
-                    debug?.invoke("preview_chars=${it.length} session_id=$id")
-                    LiveAsrUpdate.Text("", it)
-                } ?: LiveAsrUpdate.None
+                event.string("text")?.let { LiveAsrUpdate.Text("", it) } ?: LiveAsrUpdate.None
             "insert.done" -> {
                 val text = event.string("text") ?: throw IOException("Missing final ASR text")
-                debug?.invoke("final_chars=${text.length} session_id=$id")
                 LiveAsrUpdate.Ended(text)
             }
             else -> LiveAsrUpdate.None
         }
+    }
+
+    private companion object {
+        val events = setOf("session.created", "status", "error", "insert.delta", "insert.replace",
+            "transcript.partial", "transcript.final", "insert.done")
+        val states = setOf("connecting", "recording", "processing", "stopped", "finished", "completed", "cancelled")
+        val sessionNumber = Regex("(?:[a-z]{1,12}_)?[0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}|[0-9]{1,20}")
     }
 
     private fun JsonObject.string(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content

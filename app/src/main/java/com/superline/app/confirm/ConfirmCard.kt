@@ -50,11 +50,20 @@ internal fun ConfirmCard(activity: ComponentActivity, coordinator: ConfirmCoordi
             ) { Text(card.summary.approval) }
         },
         dismissButton = {
-            OutlinedButton(
-                onClick = { decide(ConfirmChoice.Decline) },
-                enabled = !card.submitting,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("不同意") }
+            Row {
+                if (card.canDismiss) {
+                    TextButton(
+                        onClick = { decide(ConfirmChoice.Dismiss) },
+                        enabled = !card.submitting,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("收起") }
+                }
+                OutlinedButton(
+                    onClick = { decide(ConfirmChoice.Decline) },
+                    enabled = !card.submitting,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("不同意") }
+            }
         },
     )
 }

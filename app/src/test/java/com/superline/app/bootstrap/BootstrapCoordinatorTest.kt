@@ -101,6 +101,35 @@ class BootstrapCoordinatorTest {
         }
     }
 
+    @Test fun residentRefreshRetainsLabelledOfflineConfigThenDisablesAndInvalidatesTheSession() = runBlocking {
+        localServer().use { server ->
+            val layer = MedicalLayerState(true, true) { true }
+            var now = 0L
+            val coordinator = BootstrapCoordinator(SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }),
+                Settings(), "scope", layer::provision, onUnavailable = { layer.provision(null) }, nowMs = { now })
+            val enabled = server.bootstrap().dropLast(1) + ""","medical_layer":{"enabled":true}}"""
+            server.enqueue(MockResponse().setBody(enabled))
+            assertTrue(coordinator.ensureReady() is BootstrapState.Ready)
+            val session = checkNotNull(layer.session())
+            assertTrue(layer.isCurrent(session))
+            coordinator.revalidate(maxAgeMs = 600_000)
+            assertEquals(1, server.requestCount)
+
+            now += 600_000
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertTrue((coordinator.revalidate(600_000) as BootstrapState.Ready).offline)
+            assertTrue(layer.isCurrent(session))
+
+            now += 600_000
+            server.enqueue(MockResponse().setBody(enabled.replace(""""enabled":true""", """"enabled":false""")))
+            assertFalse((coordinator.revalidate(600_000) as BootstrapState.Ready).offline)
+            assertFalse(layer.enabled.value)
+            assertFalse(layer.isCurrent(session))
+            assertNull(layer.session())
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun failedInstallationKeepsPatientPinAndRepairsOnRestart() = runBlocking {
         localServer().use { server ->
             repeat(2) { server.enqueue(MockResponse().setBody(server.bootstrap())) }

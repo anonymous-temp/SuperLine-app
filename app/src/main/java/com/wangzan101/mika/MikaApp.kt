@@ -54,6 +54,7 @@ import com.wangzan101.mika.ui.TaskActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -136,6 +137,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             } else null,
             // Super-Line: A device-scoped native decision supplies a one-use credential.
             managedLayerEnabled = { managedInstallation.medicalEnabled.value },
+            // Super-Line: Scope retained tool endpoints to the active medical state.
+            managedSession = { managedInstallation.medicalSession() },
             managedReminder = { name, result -> managedInstallation.scheduleReminder(name, result) },
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
             // Super-Line: Background writes also invalidate the next personal snapshot.
@@ -342,6 +345,14 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     )
     val personal: com.wangzan101.mika.personal.PersonalRuntime get() = personalRuntimes.current()
 
+    // Super-Line: Keep an explicit send alive if refreshing bootstrap replaces the visible composer.
+    internal suspend fun sendPersonal(text: String) {
+        scope.async(Dispatchers.IO) {
+            managedInstallation.refreshBeforeTurn()
+            personal.enqueue(text)
+        }.await()
+    }
+
     internal fun closeInactivePersonal() = personalRuntimes.retireInactive()
 
     /** Mika 自己的界面此刻看不看得见。 */
@@ -478,6 +489,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         // 用户点了「完全退出」:进程可能被无障碍服务重新拉起。胶囊照样接线(开关按退出算关着,见 CapsuleController),
         // 但运行环境准备和没结束的运行的善后先不做,免得刚退出就冒出一条通知;用户下次打开 Mika 时补上(见 [resumeAfterQuit])。
         val quit = flags.quitRequested()
+        // Super-Line: Keep the effective medical configuration current for the resident process.
+        managedInstallation.start()
         // 设置 › 网络代理:Mika 自己的连接从第一个请求起就按它走;SOCKS 代理的账号密码经全进程的认证器给
         com.wangzan101.mika.settings.NetProxyStore.get(this)
         com.wangzan101.mika.core.net.NetProxy.shared.installSocksAuth()
