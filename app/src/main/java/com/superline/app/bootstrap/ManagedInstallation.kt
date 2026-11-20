@@ -60,7 +60,7 @@ class ManagedInstallation(private val app: MikaApp) {
                 }
             }
             com.superline.app.confirm.ConfirmCoordinator(api::summary, api::decide, journal, recoverTrial = { operation ->
-                val result = app.mcpServers.managedInternalCall("trial_match_result",
+                val result = internalCall("trial_match_result",
                     kotlinx.serialization.json.JsonObject(mapOf("trial_id" to kotlinx.serialization.json.JsonPrimitive(operation.ref))))
                 com.superline.app.confirm.ConfirmApi.trialRecovery(result)
             })
@@ -83,13 +83,18 @@ class ManagedInstallation(private val app: MikaApp) {
         }
 
     // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
-    internal fun readTools(scope: kotlinx.coroutines.CoroutineScope) =
-        if (!enabled) null else com.superline.app.personal.ManagedReadTools(scope, app.mcpServers,
+    internal val readTools by lazy {
+        if (!enabled) null else com.superline.app.personal.ManagedReadTools(managedScope, app.mcpServers,
             { config?.mcp?.takeIf { it.trustReadonly }?.url }, token) {
             app.memory.settings().switches.value.useMemory
         }
+    }
 
-    private val cardScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    internal suspend fun internalCall(name: String, args: JsonObject) =
+        if (config?.mcp?.trustReadonly == true) checkNotNull(readTools).internalCall(name, args)
+        else app.mcpServers.managedInternalCall(name, args)
+
+    private val managedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private var cardCache: com.superline.app.cards.CardRepository? = null
 
     @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
@@ -99,7 +104,7 @@ class ManagedInstallation(private val app: MikaApp) {
             return null
         }
         return cardCache?.takeIf { it.patient == active }
-            ?: com.superline.app.cards.CardRepository(active, cardScope, client::card, confirmation).also { cardCache = it }
+            ?: com.superline.app.cards.CardRepository(active, managedScope, client::card, confirmation).also { cardCache = it }
     }
 
     private val inbox by lazy {
@@ -118,14 +123,14 @@ class ManagedInstallation(private val app: MikaApp) {
     private val clock = client?.let { ServerClockRepository(it::today) }
     internal suspend fun serverTime() = clock?.serverTime()
 
+    internal val snapshot = client?.let { com.superline.core.personal.PatientSnapshot(fetch = it::snapshotText) }
+
     fun promptContext(): PersonalPromptContext? = config?.let {
         PersonalPromptContext(
-            identity = """你叫小茵，是 Super-Line 里的个人助手。称呼患者为「${it.patient.alias}」。
-                |${it.assistant.personaPrompt}
-                |区分患者原话、记忆、工具结果和内部状态。回答有关病程和安排的数字时，先重新查询带日期的最新结果。
-                |推演的数字要注明“估计”。日期以本次服务端时间为准。
-                |需要显示工具已返回的卡片时，把三个反引号、superline-card、空格、卡片编号、三个反引号写在独占一行的标记里。""".trimMargin(),
+            persona = it.personalPersona,
             greeting = it.openingGreeting(),
+            snapshot = snapshot,
+            medicalEnabled = { MedicalLayer.isEnabled(app) },
             date = ::serverTime,
         )
     }
@@ -143,12 +148,14 @@ internal class ManagedModelFactory(
     private val token: String,
     private val installedKey: () -> String?,
 ) {
-    fun connect(): TargetedModel? {
+    fun connect(): TargetedModel? = connect(personal = false)
+
+    fun connect(personal: Boolean): TargetedModel? {
         val proxy = client ?: return null
         val model = config()?.model ?: return null
         if (token.isBlank() || installedKey() != token) return null
         val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, model.main)
-        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl))
+        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl, personal))
     }
 }
 

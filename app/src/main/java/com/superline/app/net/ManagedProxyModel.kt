@@ -19,25 +19,34 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
-        val reply = try {
-            delegate.complete(prompt, history, specs)
-        } catch (e: ModelError) {
-            if (e !is ModelError.Network && e !is ModelError.StreamCut) throw e
-            // Only regenerate the interrupted model step. No tool call has been returned yet.
-            delay(1_000)
-            delegate.complete(prompt, history, specs)
-        }
+        val reply = retryStep { delegate.complete(prompt, history, specs) }
         return reply.copy(parts = reply.parts.map(::safePart))
     }
 
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
-    ) = delegate.completeStreaming(productText(system), messages.map(::safeMessage), tools.map(::productTool)) { text ->
-        // Streaming passes cumulative text. Hide a trailing partial token until its shape is known.
-        val clean = safeConfirmationText(text)
-        val prefix = clean.lastIndexOf("cfm_")
-        onText(if (prefix >= 0 && partialToken.matches(clean.substring(prefix))) clean.substring(0, prefix) else clean)
-    }.let { it.copy(parts = it.parts.map(::safePart)) }
+    ): ModelReply {
+        val prompt = productText(system)
+        val history = messages.map(::safeMessage)
+        val specs = tools.map(::productTool)
+        val reply = retryStep(onRetry = { onText("") }) {
+            delegate.completeStreaming(prompt, history, specs) { text ->
+                val clean = safeConfirmationText(text)
+                onText(partialToken.replace(clean, ""))
+            }
+        }
+        return reply.copy(parts = reply.parts.map(::safePart))
+    }
+
+    private suspend fun retryStep(onRetry: () -> Unit = {}, generate: suspend () -> ModelReply): ModelReply =
+        try {
+            generate()
+        } catch (e: ModelError) {
+            if (e !is ModelError.Network && e !is ModelError.StreamCut) throw e
+            onRetry()
+            delay(150)
+            generate()
+        }
 
     private fun safeMessage(message: Message) = message.copy(parts = message.parts.map(::safePart))
 
@@ -66,6 +75,6 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
 
     private companion object {
         val BRAND = Regex("(?<![A-Za-z0-9_./])Mika(?![A-Za-z0-9_/-])")
-        val partialToken = Regex("cfm_[A-Za-z0-9_-]{0,31}")
+        val partialToken = Regex("(?:c|cf|cfm|cfm_[A-Za-z0-9_-]{0,31})$")
     }
 }

@@ -974,7 +974,7 @@ class TaskRun(
             val runApproval = approvalControl.start(alwaysAsk = provenance.origin == RunOrigin.Mcp || noticeTainted).also { approval = it }
             // Super-Line: Use the same patient identity and prompt clock in task and child task steps.
             val promptContext = (service.application as MikaApp).managedInstallation.promptContext()
-            val promptIdentity = promptContext?.identity?.plus(
+            val promptIdentity = promptContext?.identity?.takeIf(String::isNotBlank)?.plus(
                 "\n以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。")
             val childRunner = if (provenance.origin == RunOrigin.Ui && web != null) ChildAgentRunner(
                 create = { childSpec ->

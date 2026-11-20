@@ -1,6 +1,9 @@
 package com.wangzan101.mika.core.personal
 
 import com.superline.core.personal.PersonalToolRegistry
+import com.superline.core.personal.PatientSnapshot
+import com.superline.core.personal.PersonalPromptContext
+import com.superline.core.personal.PersonalMemory
 import com.superline.core.mcp.withoutConfirmationSchema
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.cap.mcp.mcpToolDescriptor
@@ -36,6 +39,44 @@ class PersonalAgentTest {
     private fun text(value: String) = ModelReply(listOf(Part.Text(value)), StopReason.EndTurn, null)
     private fun call(id: String, name: String, args: String) = ModelReply(listOf(Part.ToolCall(id, name, args)), StopReason.ToolUse, null)
     private fun flatten(messages: List<Message>) = messages.flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+
+    // Super-Line: Drive the overview through a real personal turn with a v2 catalogue and JSON text result.
+    @Test fun overviewUsesOneReadWithoutOpeningMemoryAndAttachesOnlyResultCards() = runTest {
+        val descriptors = listOf("health_overview", "patient_snapshot").map { name ->
+            mcpToolDescriptor(Json.parseToJsonElement(
+                """{"name":"$name","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}"""
+            ).jsonObject)
+        }
+        val id = "card_0123456789ab"
+        val calls = mutableListOf<String>()
+        val registry = PersonalToolRegistry {
+            PersonalToolRegistry.snapshot("superline", descriptors, emptySet(), null, true) { _, name, _ ->
+                calls += name
+                McpResult("""{"ok":true,"server_time":"2026-11-19T09:00:00+08:00","today":"2026-11-19",
+                    "data":{"summary":"已取到记录"},"cards":["$id","task_invalid","$id"]}""")
+            }
+        }
+        val memory = object : PersonalMemory {
+            override suspend fun open() = error("Unexpected cold memory read")
+            override suspend fun remember(text: String, users: List<PersonalMessage>) = error("Unexpected write")
+            override suspend fun recall(query: String) = error("Unexpected recall")
+        }
+        val store = Store()
+        val fetched = mutableListOf<String>()
+        val model = Model { history ->
+            if (history.last().role == Role.User) call("overview", "health_overview", "{}")
+            else text("已取到记录。superline-card card_000000000000")
+        }
+        val context = PersonalPromptContext("人设", "", PatientSnapshot { "摘要" }, { true }) { null }
+        val agent = PersonalAgent(store, backgroundScope, { model }, Actions(), promptContext = context,
+            serverMemory = memory, toolRegistry = registry, onCard = { fetched += it })
+        agent.send("最近身体情况怎么样？")
+        runCurrent()
+        assertEquals(listOf("health_overview"), calls)
+        assertEquals("已取到记录。", store.state.value.messages.last().text)
+        assertEquals(listOf(id), store.state.value.messages.last().cardIds)
+        assertEquals(listOf(id), fetched)
+    }
 
     @Test fun successfulBookingProposalRunsAppSubmissionBeforeTheModelContinues() = runTest {
         val store = Store()
@@ -85,7 +126,9 @@ class PersonalAgentTest {
         agent.send("帮我约抽血")
         runCurrent()
         assertEquals(listOf("booking_propose", "booking_submit"), dispatched)
-        assertTrue(store.state.value.messages.last().text.contains("card_0123456789ab"))
+        // Super-Line: The proposal comes from the tool and survives separately from model text.
+        assertEquals("已提交预约。", store.state.value.messages.last().text)
+        assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
     }
 
     @Test fun chatDoesNotCreateWorkAndLaterTurnReceivesHistory() = runTest {

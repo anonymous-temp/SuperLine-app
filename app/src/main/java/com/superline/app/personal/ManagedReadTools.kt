@@ -1,15 +1,21 @@
 package com.superline.app.personal
 
 import com.superline.core.mcp.ConfirmFeedback
+import com.superline.core.mcp.ConfirmRun
+import com.superline.core.mcp.withManagedInvocation
+import com.superline.core.mcp.wireString
+import com.wangzan101.mika.core.action.Origin
 import com.superline.core.personal.PersonalToolRegistry
 import com.superline.core.personal.ReadToolTurn
 import com.superline.core.personal.unavailableRead
 import com.wangzan101.mika.core.cap.mcp.McpEndpoint
+import com.wangzan101.mika.core.cap.mcp.McpToolDescriptor
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.personal.PersonalAgent
 import com.wangzan101.mika.settings.McpServerConfig
 import com.wangzan101.mika.settings.McpServerStore
 import java.io.Closeable
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,26 +29,27 @@ internal class ManagedReadTools(
     private val token: String,
     private val memoryEnabled: () -> Boolean,
 ) : PersonalToolRegistry {
-    private data class Session(val config: McpServerConfig, val endpoint: McpEndpoint, val createdAt: Long)
+    private data class Session(val config: McpServerConfig, val endpoint: McpEndpoint, var users: Int = 0)
     private val mutex = Mutex()
     private var session: Session? = null
-    private var expiry: Job? = null
     private var retryAt = 0L
     private val localNames = PersonalAgent.TOOLS.map { it.name }.toSet()
 
     init {
         scope.launch {
-            servers.servers.collect {
-                mutex.withLock {
-                    if (session?.config != current()) close()
+            try {
+                servers.servers.collect {
+                    mutex.withLock { if (session?.config != current()) close() }
                 }
+            } finally {
+                withContext(NonCancellable) { mutex.withLock { close() } }
             }
         }
     }
 
     override suspend fun snapshot(): ReadToolTurn = withContext(Dispatchers.IO) {
         // One confirmation run per model turn: a refusal in this turn is not asked again in it.
-        val run = com.superline.core.mcp.ConfirmRun("personal-" + java.util.UUID.randomUUID(), PERSONAL_CONVERSATION)
+        val run = ConfirmRun("personal-" + UUID.randomUUID(), PERSONAL_CONVERSATION)
         mutex.withLock {
             val config = current()
             val endpoint = config?.let { acquire(it) }
@@ -50,35 +57,64 @@ internal class ManagedReadTools(
             val memory = memoryEnabled()
             PersonalToolRegistry.snapshot(endpoint?.serverId.orEmpty(), descriptors, localNames,
                 config?.allowedTools?.toSet(), memory) { server, name, args ->
-                withContext(Dispatchers.IO) {
-                    mutex.withLock dispatch@{
-                        if (config == null || current() != config || (name.startsWith("mem_") && !memoryEnabled())) {
-                            return@dispatch unavailableRead()
-                        }
-                        val expected = descriptors.single { it.name == name }
-                        fun matches(connection: McpEndpoint?) = connection != null && connection.serverId == server &&
-                            connection.tools().singleOrNull { it.name == name } == expected && current() == config &&
-                            (!name.startsWith("mem_") || memoryEnabled())
-                        val active = acquire(config)
-                        if (!matches(active) || active == null) return@dispatch unavailableRead()
-                        // The native card waits for his tap; the gate never retries a submission.
-                        if (PersonalToolRegistry.confirmed(name)) return@dispatch withTimeoutOrNull(CONFIRM_MS) {
-                            com.superline.core.mcp.withManagedInvocation(run, com.wangzan101.mika.core.action.Origin.Model(0)) {
-                                active.call(name, args)
-                            }
-                        } ?: McpResult(ConfirmFeedback.Unverified, isError = true)
-                        val result = read(active, name, args)
-                        if (!result.transportFailure) return@dispatch result
-                        close()
-                        val fresh = acquire(config)
-                        if (!matches(fresh) || fresh == null) return@dispatch unavailableRead()
-                        read(fresh, name, args).also {
-                            if (it.transportFailure) {
-                                close()
-                                retryAt = monotonicMs() + 3000
-                            }
-                        }
-                    }
+                withContext(Dispatchers.IO) dispatch@{
+                    if (config == null) return@dispatch unavailableRead()
+                    val expected = descriptors.single { it.name == name }
+                    call(config, server, expected, args, run)
+                }
+            }
+        }
+    }
+
+    /** Internal memory calls share the retained session without entering the model catalogue. */
+    suspend fun internalCall(name: String, args: JsonObject): McpResult {
+        require(name in setOf("mem_open", "mem_recall", "mem_remember", "trial_match_result"))
+        val config = current() ?: return unavailableRead()
+        val tool = mutex.withLock { acquire(config)?.tools()?.singleOrNull { it.name == name } }
+            ?: return unavailableRead()
+        return call(config, config.id, tool, args, null)
+    }
+
+    private suspend fun call(
+        config: McpServerConfig, server: String, expected: McpToolDescriptor, args: JsonObject,
+        run: ConfirmRun?,
+    ): McpResult {
+        val result = invoke(config, server, expected, args, run)
+        val retryable = expected.annotations.readOnlyHint == true || !args.wireString("request_id").isNullOrBlank()
+        return if (result.transportFailure && retryable && !PersonalToolRegistry.confirmed(expected.name)) {
+            invoke(config, server, expected, args, run)
+        } else result
+    }
+
+    private suspend fun invoke(
+        config: McpServerConfig, server: String, expected: McpToolDescriptor, args: JsonObject,
+        run: ConfirmRun?,
+    ): McpResult {
+        val name = expected.name
+        val active = mutex.withLock {
+            if (current() != config || name.startsWith("mem_") && !memoryEnabled()) return@withLock null
+            val endpoint = acquire(config) ?: return@withLock null
+            if (endpoint.serverId != server || endpoint.tools().singleOrNull { it.name == name } != expected) return@withLock null
+            session?.also { it.users++ }
+        } ?: return unavailableRead()
+        var broken = false
+        try {
+            val result = if (PersonalToolRegistry.confirmed(name)) {
+                withTimeoutOrNull(CONFIRM_MS) {
+                    withManagedInvocation(run, Origin.Model(0)) { active.endpoint.call(name, args) }
+                } ?: McpResult(ConfirmFeedback.Unverified, isError = true)
+            } else {
+                withTimeoutOrNull(TOOL_MS) { active.endpoint.call(name, args) }
+                    ?: unavailableRead().copy(transportFailure = true)
+            }
+            broken = result.transportFailure
+            return result
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    active.users--
+                    if (broken && session === active) session = null
+                    if (session !== active && active.users == 0) (active.endpoint as? Closeable)?.close()
                 }
             }
         }
@@ -87,44 +123,22 @@ internal class ManagedReadTools(
     private fun current(): McpServerConfig? = servers.managedReadConfig(managedUrl(), token)
 
     private suspend fun acquire(config: McpServerConfig): McpEndpoint? {
-        session?.takeIf { it.config == config && monotonicMs() - it.createdAt < 120_000 }?.let {
-            keepAlive()
-            return it.endpoint
-        }
+        session?.takeIf { it.config == config }?.let { return it.endpoint }
         close()
         if (monotonicMs() < retryAt || current() != config) return null
         // Opening a session includes several HTTPS requests and their handshakes.
-        val endpoint = withTimeoutOrNull(6_000) { servers.openManagedRead(config, token) }
+        val endpoint = withTimeoutOrNull(6_000) { servers.openManagedRead(config, token, internalMemory = true) }
         if (endpoint == null || current() != config) {
             (endpoint as? Closeable)?.close()
             retryAt = monotonicMs() + 3000
             return null
         }
-        session = Session(config, endpoint, monotonicMs())
-        keepAlive()
+        session = Session(config, endpoint)
         return endpoint
     }
 
-    private fun keepAlive() {
-        expiry?.cancel()
-        expiry = scope.launch {
-            delay(45_000)
-            mutex.withLock {
-                expiry = null
-                close()
-            }
-        }
-    }
-
-    // A write retried after a transport failure carries the same request ID, so the server replays it.
-    private suspend fun read(endpoint: McpEndpoint, name: String, args: JsonObject): McpResult =
-        withTimeoutOrNull(if (PersonalToolRegistry.writes(name)) WRITE_MS else READ_MS) { endpoint.call(name, args) }
-            ?: unavailableRead().copy(transportFailure = true)
-
     private fun close() {
-        expiry?.cancel()
-        expiry = null
-        (session?.endpoint as? Closeable)?.close()
+        session?.takeIf { it.users == 0 }?.let { (it.endpoint as? Closeable)?.close() }
         session = null
     }
 
@@ -133,8 +147,7 @@ internal class ManagedReadTools(
     private companion object {
         const val PERSONAL_CONVERSATION = "personal-main"
         // On the lab, sched_constraints waits on the server's memory service and took 12-40 s.
-        const val READ_MS = 30_000L
-        const val WRITE_MS = 30_000L
+        const val TOOL_MS = 30_000L
         // The coordinator waits 120 s for his decision plus summary, grant, submission and recovery calls.
         const val CONFIRM_MS = 195_000L
     }

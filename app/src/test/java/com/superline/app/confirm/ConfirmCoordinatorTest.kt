@@ -3,6 +3,8 @@ package com.superline.app.confirm
 import com.superline.app.cards.CardLoad
 import com.superline.app.cards.CardRepository
 import com.superline.core.mcp.*
+import com.superline.core.personal.PatientSnapshot
+import com.superline.core.personal.PersonalPromptContext
 import com.superline.app.net.SuperlineClient
 import com.superline.app.personal.ManagedReadTools
 import com.wangzan101.mika.settings.AesGcmKeyCipher
@@ -188,15 +190,18 @@ class ConfirmCoordinatorTest {
             try {
                 val registry = ManagedReadTools(scope, store, { url }, "fake-device") { true }
                 registry.snapshot()
-                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{
-                    "content":null,"reasoning_content":"先生成预约方案。","tool_calls":[{
-                        "id":"propose","type":"function","function":{"name":"booking_propose",
-                        "arguments":"{\"items\":[{\"service\":\"lab\",\"date\":\"2026-11-19\",\"time\":\"08:00\"}],\"confirm_token\":\"forged-value\"}"}
-                    }]}}]}"""))
-                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"card":"$cardId","data":{"proposal_id":"$ref"}}}"""))
+                fun stream(delta: String, reason: String): MockResponse {
+                    val event = """{"choices":[{"delta":$delta,"finish_reason":"$reason"}]}"""
+                    return MockResponse().setHeader("Content-Type", "text/event-stream")
+                        .setBody("data: $event\n\ndata: [DONE]\n\n")
+                }
+                val proposalDelta = """{"reasoning_content":"先生成预约方案。","tool_calls":[{"index":0,"id":"propose",
+                    "function":{"name":"booking_propose","arguments":"{\"items\":[{\"service\":\"lab\",\"date\":\"2026-11-19\",\"time\":\"08:00\"}],\"confirm_token\":\"forged-value\"}"}}]}"""
+                server.enqueue(stream(Json.parseToJsonElement(proposalDelta).toString(), "tool_calls"))
+                server.enqueue(rpc(3, """{"structuredContent":{"ok":true,"cards":["$cardId"],"data":{"proposal_id":"$ref"}}}"""))
                 server.enqueue(MockResponse().setBody(proposal))
                 val conversation = object : PersonalStore {
-                    override val state = MutableStateFlow(PersonalState())
+                    override val state = MutableStateFlow(PersonalState(greetingShown = true))
                     override fun update(change: (PersonalState) -> PersonalState) { state.value = change(state.value) }
                 }
                 val actions = object : PersonalActions {
@@ -206,10 +211,17 @@ class ConfirmCoordinatorTest {
                     override fun remember(text: String, quote: String) = error("Unexpected memory write")
                     override fun memory() = ""
                 }
-                val agent = PersonalAgent(conversation, scope, { client.model("deepseek-flash") }, actions, toolRegistry = registry)
+                var snapshots = 0
+                val context = PersonalPromptContext("人设", "", PatientSnapshot { "快照${++snapshots}" }, { true }) { null }
+                val fetched = mutableListOf<String>()
+                val agent = PersonalAgent(conversation, scope, { client.model("deepseek-flash", personal = true) }, actions,
+                    promptContext = context, toolRegistry = registry, onCard = { fetched += it })
                 agent.send("帮我约抽血")
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("请确认预约方案", card.summary.title)
+                assertEquals("在等您确认…", agent.preview.value)
+                assertEquals(listOf(cardId), agent.pendingCards.value)
+                assertEquals(listOf(cardId), fetched)
                 val cards = CardRepository("patient", scope, {
                     Json.parseToJsonElement("""{"card_id":"$cardId","title":"预约方案","type":"confirm.booking",
                         "created_at":"2026-11-18T09:00:00+08:00","data":$proposal}""").jsonObject
@@ -223,17 +235,18 @@ class ConfirmCoordinatorTest {
                 server.enqueue(MockResponse().setBody(if (approved) """{"confirm_token":"$token"}""" else "{}"))
                 if (approved) server.enqueue(rpc(4, """{"structuredContent":{"ok":true,"data":{"booking_ids":["booking-1","booking-2"],"confirm_token":"$token"}}}"""))
                 val answer = "请查看预约卡。"
-                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"content":"$answer"}}]}"""))
+                server.enqueue(stream("""{"content":"${answer}superline-card task_invalid"}""", "stop"))
                 assertTrue(coordinator.decide(owner, card.challenge, choice))
                 val response = withTimeout(5000) { conversation.state.first { it.messages.any { m -> m.role == "assistant" } } }
-                assertEquals("$answer\n\n```superline-card $cardId```", response.messages.last().text)
+                assertEquals(answer, response.messages.last().text)
+                assertEquals(listOf(cardId), response.messages.last().cardIds)
                 val repeat = registry.snapshot().call(Part.ToolCall("retry", "booking_submit", """{"proposal_id":"$ref"}"""))
                 assertEquals(!approved, repeat.isError)
                 assertNull(coordinator.pending.value)
                 cards.refreshBookingStatus(ref)
                 assertEquals(if (approved) "已提交" else "已取消", cards.bookingStates?.value?.get(inlineRef)?.label)
                 conversation.state.value = decodePersonalState(Json, Json.encodeToString(PersonalState.serializer(), response))
-                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"content":"收到。"}}]}"""))
+                server.enqueue(stream("""{"content":"收到。"}""", "stop"))
                 agent.send("12月7日这两项还需要我确认吗？")
                 withTimeout(5000) { conversation.state.first { it.messages.last().text == "收到。" } }
                 val requests = List(server.requestCount) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
@@ -244,6 +257,9 @@ class ConfirmCoordinatorTest {
                 val body = modelRequests[1].body.readUtf8()
                 val messages = Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
                 assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "tool"), messages.map { it.wireString("role") })
+                assertTrue(messages.first().wireString("content")!!.contains("快照2"))
+                assertEquals("先生成预约方案。", messages[2].wireString("reasoning_content"))
+                assertEquals("", messages[4].wireString("reasoning_content"))
                 val names = listOf("booking_propose", "booking_submit")
                 messages.drop(2).chunked(2).forEachIndexed { index, (assistant, result) ->
                     val call = assistant.getValue("tool_calls").jsonArray.single().jsonObject

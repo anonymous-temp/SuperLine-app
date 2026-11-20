@@ -60,6 +60,7 @@ sealed interface ConfirmGrant {
 class GuardedMcpEndpoint(
     private val raw: McpEndpoint,
     private val allowTool: (String) -> Boolean = { true },
+    private val afterWrite: () -> Unit = {},
     private val approve: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant,
 ) : McpEndpoint by raw, Closeable {
     private val catalogue = raw.tools().groupBy { it.name }
@@ -78,7 +79,11 @@ class GuardedMcpEndpoint(
         }
         val kind = protected[name]
         if (kind == null && annotation.superlineConfirm != true) {
-            val result = raw.call(name, safeConfirmationJson(arguments) as JsonObject)
+            val result = try {
+                raw.call(name, safeConfirmationJson(arguments) as JsonObject)
+            } finally {
+                if (annotation.readOnlyHint != true) afterWrite()
+            }
             val text = (result.structuredContent ?: parseObject(result.text))
                 ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
             return McpResult(text, result.isError, result.costUnits, transportFailure = result.transportFailure)
@@ -116,7 +121,7 @@ class GuardedMcpEndpoint(
             } ?: McpResult("", isError = true, transportFailure = true)
             val envelope = result.structuredContent ?: parseObject(result.text)
             if (result.isError || envelope?.get("ok") != JsonPrimitive(true)) {
-                return when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
+                val feedback = when ((envelope?.get("error") as? JsonObject)?.wireString("code")) {
                     "confirm_required", "confirm_invalid", "confirm_expired" ->
                         failure(ConfirmFeedback.Invalid)
                     "not_found", "invalid_argument", "unavailable", "rate_limited" ->
@@ -140,13 +145,16 @@ class GuardedMcpEndpoint(
                         receipt ?: failure(ConfirmFeedback.Unverified)
                     }
                 }
+                // Retire the broken session, even if status lookup recovered the receipt.
+                return feedback.copy(transportFailure = result.transportFailure)
             }
-            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "duplicate")
+            val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "cards", "warnings", "duplicate")
             val fields = JsonObject(envelope.filterKeys { it in allowed })
             val safe = if (kind == ConfirmKind.Proposal) bookingReceipt(fields, ref, grant.bookingItems)
                 else confirmedReceipt(fields)
             return McpResult(safe, costUnits = result.costUnits).also { receipt = it }
         } finally {
+            afterWrite()
             grant.finished(receipt)
         }
     }

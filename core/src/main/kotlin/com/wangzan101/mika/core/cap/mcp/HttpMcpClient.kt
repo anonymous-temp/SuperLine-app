@@ -33,7 +33,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** 连接外部 MCP server 失败(网络、HTTP、JSON-RPC 或协议不匹配)。消息不包含令牌/请求头。 */
-class McpClientException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class McpClientException(message: String, cause: Throwable? = null,
+    // Super-Line: Reconnect only for expired sessions and transport failures.
+    val reconnect: Boolean = false,
+) : Exception(message, cause)
 
 /**
  * 外部 MCP server 的最小 Streamable HTTP 客户端(2025-03-26)。
@@ -98,7 +101,7 @@ class HttpMcpEndpoint private constructor(
             }, oneShot = true, carriesConfirmation = "confirm_token" in arguments)
         } catch (e: McpClientException) {
             // Super-Line: Managed reads can refresh a disconnected session once.
-            return McpResult(e.message.orEmpty(), isError = true, transportFailure = true)
+            return McpResult(e.message.orEmpty(), isError = true, transportFailure = e.reconnect)
         } catch (e: IOException) {
             return McpResult("MCP server request failed: ${e.message ?: e.javaClass.simpleName}", isError = true, transportFailure = true)
         }
@@ -140,9 +143,11 @@ class HttpMcpEndpoint private constructor(
             put("params", params)
         }
         val response = post(body.toString(), oneShot, carriesConfirmation)
-        if (response.code !in 200..299) throw McpClientException("MCP server returned HTTP ${response.code} for $method")
+        if (response.code !in 200..299) throw McpClientException(
+            "MCP server returned HTTP ${response.code} for $method", reconnect = response.code in setOf(404, 408, 410) || response.code in 500..599,
+        )
         val message = parseMessages(response.body).firstOrNull { it.matchesId(id) }
-            ?: throw McpClientException("MCP server returned no response for $method")
+            ?: throw McpClientException("MCP server returned no response for $method", reconnect = true)
         val error = message["error"]
         if (error != null) {
             val msg = (error as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull ?: "JSON-RPC error"

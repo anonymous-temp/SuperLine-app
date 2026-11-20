@@ -54,7 +54,11 @@ class TaskEnvironment {
     companion object {
         // Super-Line: Managed chat and task execution both use the pinned proxy.
         val defaultModelFactory: (Context, ModelSession) -> ChatModel? = { c, s ->
-            if (ManagedInstallation.enabled) (c.applicationContext as MikaApp).managedInstallation.model()
+            if (ManagedInstallation.enabled) {
+                val installation = (c.applicationContext as MikaApp).managedInstallation
+                if (s == ModelSession.of("personal-main")) installation.models.connect(personal = true)?.model
+                else installation.model()
+            }
             else ProviderStore.get(c).modelFor(ModelRole.Main, s)
         }
         val defaultLightModelFactory: (Context, ModelSession) -> ChatModel? = { c, s -> if (ManagedInstallation.enabled) null else ProviderStore.get(c).modelFor(ModelRole.Light, s) }

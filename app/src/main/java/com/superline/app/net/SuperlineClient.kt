@@ -35,7 +35,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 class SuperlineClient(
     baseUrl: String,
     private val token: () -> String,
-    http: OkHttpClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build(),
+    http: OkHttpClient = managedHttp,
 ) {
     private val origin = baseUrl.toHttpUrl().also {
         require(it.encodedPath == "/" && safeUrl(it) && '@' !in baseUrl && baseUrl == baseUrl.trim())
@@ -49,7 +49,7 @@ class SuperlineClient(
         .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
     private val inboxHttp = direct.newBuilder().connectionPool(ConnectionPool()).callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
-    private val modelHttp = direct.newBuilder().readTimeout(90, TimeUnit.SECONDS)
+    private val modelHttp = direct.newBuilder().retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
             if (!allows(request.url, "/v1/chat/completions") || request.method != "POST") throw IOException("Invalid model route")
@@ -99,7 +99,13 @@ class SuperlineClient(
                 page(pages.string("memory"), "/m/memory"),
                 page(pages.string("foryou"), "/m/foryou"),
             ),
-            clock = root.date(),
+            clock = (root["clock"] as? JsonObject ?: root).date(),
+            medicalLayer = (root["medical_layer"] as? JsonObject).let { layer ->
+                BootstrapConfig.MedicalLayerConfig(
+                    enabled = (layer?.get("enabled") as? JsonPrimitive)?.booleanOrNull ?: true,
+                    persona = (layer?.get("persona") as? JsonPrimitive)?.stringOrNull(),
+                )
+            },
         ).also { onVoice(root["voice"] as? JsonObject) }
     }
 
@@ -125,6 +131,8 @@ class SuperlineClient(
             }
         }
     }
+
+    internal suspend fun snapshotText(): String = get("/app/v1/snapshot").string("text").take(600)
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
@@ -153,8 +161,9 @@ class SuperlineClient(
 
     private val modelBase = origin.resolve("/v1").toString()
 
-    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
+    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase, personal: Boolean = false) = ManagedProxyModel(OpenAiCompatModel(
         endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
+        thinkingEnabled = if (name == "deepseek-flash") !personal else null,
     ))
 
     suspend fun listModels(main: String): ModelListResult {
@@ -248,6 +257,8 @@ class SuperlineClient(
     private fun JsonObject.date() = ServerDate(string("today"), string("server_time"))
 
     companion object {
+        internal val managedHttp = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+            .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS)).retryOnConnectionFailure(false).build()
         private const val MAX_GREETING_LENGTH = 200
 
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */

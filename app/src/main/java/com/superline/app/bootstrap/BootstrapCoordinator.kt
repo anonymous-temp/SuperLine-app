@@ -65,7 +65,7 @@ class BootstrapCoordinator(
     private suspend fun loadOrInstall(): BootstrapState {
         val saved = settings.load()
         val ready = saved?.takeIf { it.scope == scope && it.version == 1 && it.complete && settings.matches(it.config) }
-        if (ready != null && settings.hasVoiceConfig(scope)) return BootstrapState.Ready(ready.config)
+        if (ready != null && ready.config.medicalLayer != null && settings.hasVoiceConfig(scope)) return BootstrapState.Ready(ready.config)
         var voice: JsonObject? = null
         val config = try {
             client.bootstrap { voice = it }

@@ -136,6 +136,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             } else null,
             // Super-Line: A device-scoped native decision supplies a one-use credential.
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
+            // Super-Line: Background writes also invalidate the next personal snapshot.
+            managedWrite = { managedInstallation.snapshot?.invalidate() },
             managedConfirm = { run, operation ->
                 managedInstallation.confirmation?.await(run, operation)
                     ?: com.superline.core.mcp.ConfirmGrant.Blocked(com.superline.core.mcp.ConfirmFeedback.NoCard)

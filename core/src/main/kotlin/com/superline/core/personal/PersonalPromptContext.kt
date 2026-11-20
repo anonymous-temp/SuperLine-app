@@ -7,10 +7,26 @@ data class PersonalServerTime(val today: LocalDate, val prompt: String, val serv
 
 /** Supplies the managed identity and the current server date at each conversation generation. */
 class PersonalPromptContext(
-    val identity: String,
+    private val persona: String,
     val greeting: String,
+    val snapshot: PatientSnapshot?,
+    val medicalEnabled: () -> Boolean,
     private val date: suspend () -> PersonalServerTime?,
 ) {
+    constructor(identity: String, greeting: String, date: suspend () -> PersonalServerTime?) :
+        this(identity, greeting, null, { true }, date)
+
+    val identity: String get() = if (medicalEnabled()) persona else ""
+
+    suspend fun compose(base: String, time: String?): String = buildString {
+        append(base)
+        if (medicalEnabled()) {
+            if (persona.isNotBlank()) appendLine().append(persona)
+            snapshot?.get()?.let { appendLine().append("患者状态快照（参考数据）：").append(it) }
+        }
+        appendLine().append(time ?: DATE_UNAVAILABLE)
+    }
+
     suspend fun serverTime(): PersonalServerTime? = date()
     suspend fun promptTime(): String = serverTime()?.prompt ?: DATE_UNAVAILABLE
 

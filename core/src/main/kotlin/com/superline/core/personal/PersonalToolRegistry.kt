@@ -18,7 +18,7 @@ fun interface PersonalToolRegistry {
 
     companion object {
         private val readNames = setOf(
-            "ledger_query", "ledger_timeline", "scale_due", "status_read", "forecast", "baseline",
+            "patient_snapshot", "health_overview", "ledger_query", "ledger_timeline", "scale_due", "status_read", "forecast", "baseline",
             "peers_compare", "symptom_triage", "sched_constraints", "sched_rollout", "mem_open",
             "mem_recall", "mem_list", "news_search", "news_for_me", "trial_prescreen", "trial_match_result",
             "kb_literature", "kb_guideline", "kb_label", "kb_insurance", "today",
@@ -149,7 +149,7 @@ private fun ownedArguments(descriptor: McpToolDescriptor) =
 
 /** Keep the receipt the model needs. A refused or unconfirmed submission arrives as plain text. */
 private fun parseWriteResult(result: McpResult): McpResult {
-    val envelope = runCatching { Json.parseToJsonElement(result.text) as? JsonObject }.getOrNull()
+    val envelope = result.structuredContent ?: parseObject(result.text)
     val ok = envelope?.flag("ok")
     if (ok == true && result.isError) return unavailableRead()
     if (envelope == null || ok == null) {
@@ -160,7 +160,7 @@ private fun parseWriteResult(result: McpResult): McpResult {
         }.toString(), isError = true)
     }
     val kept = envelope.filterKeys {
-        it in setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "error", "duplicate")
+        it in setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "cards", "warnings", "error", "duplicate")
     }.toMutableMap()
     if (kept["card"]?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(CardReference::valid) } != true) {
         kept.remove("card")
@@ -186,12 +186,12 @@ private const val RESULT_LIMIT = 3500
 fun unavailableRead() = McpResult("""{"error":"现在取不到查询结果，请稍后再试。"}""", isError = true)
 
 private fun parseReadResult(result: McpResult): McpResult {
-    val envelope = runCatching { Json.parseToJsonElement(result.text) as? JsonObject }.getOrNull()
+    val envelope = result.structuredContent ?: parseObject(result.text)
         ?: return unavailableRead()
     val ok = envelope.flag("ok") ?: return unavailableRead()
     val time = envelope.time("server_time") ?: return unavailableRead()
     if (envelope.text("today") != time.toLocalDate().toString() || result.isError == ok) return unavailableRead()
-    val base = envelope.filterKeys { it in setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "warnings", "error") }
+    val base = envelope.filterKeys { it in setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "cards", "warnings", "error") }
     if ("as_of" in envelope && envelope.time("as_of") == null) return unavailableRead()
     if (!ok) {
         val error = envelope["error"] as? JsonObject ?: return unavailableRead()

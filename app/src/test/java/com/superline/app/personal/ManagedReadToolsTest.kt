@@ -3,6 +3,7 @@ package com.superline.app.personal
 import com.superline.app.bootstrap.FAKE_TOKEN
 import com.superline.app.bootstrap.localServer
 import com.superline.app.bootstrap.loopbackUrl
+import com.superline.core.personal.PatientWriteTurn
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.settings.AesGcmKeyCipher
 import com.wangzan101.mika.settings.McpServerConfig
@@ -53,7 +54,7 @@ class ManagedReadToolsTest {
             val cfg = McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
                 trust = "trust-annotations")
             store.add(cfg, FAKE_TOKEN).getOrThrow()
-            // The socket dispatcher and session idle deadline both run on wall time.
+            // The socket dispatcher runs on wall time.
             val adapterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {
                 val adapter = ManagedReadTools(adapterScope, store, { url }, FAKE_TOKEN) { true }
@@ -75,4 +76,59 @@ class ManagedReadToolsTest {
             }
         }
     }
+    @Test fun expiredSessionReusesTheWriteIdAndKeepsTheReplacementSession() = runBlocking {
+        localServer().use { server ->
+            val url = server.loopbackUrl("/mcp").toString()
+            val ids = mutableListOf<String>()
+            val effects = mutableSetOf<String>()
+            val sessions = mutableListOf<String?>()
+            var opened = 0
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.method == "DELETE") return MockResponse().setResponseCode(204)
+                    val rpc = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                    val response = MockResponse()
+                    val value = when (rpc["method"]?.jsonPrimitive?.content) {
+                        "initialize" -> {
+                            response.setHeader("Mcp-Session-Id", "session-${++opened}")
+                            """{"protocolVersion":"2025-03-26"}"""
+                        }
+                        "notifications/initialized" -> return MockResponse().setResponseCode(202)
+                        "tools/list" -> """{"tools":[{"name":"news_feedback","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}}]}"""
+                        "tools/call" -> {
+                            val args = rpc.getValue("params").jsonObject.getValue("arguments").jsonObject
+                            val id = args.getValue("request_id").jsonPrimitive.content
+                            ids += id
+                            sessions += request.getHeader("Mcp-Session-Id")
+                            effects += id
+                            if (ids.size == 1) return MockResponse().setResponseCode(410)
+                            """{"structuredContent":{"ok":true,"data":{},"cards":["card_000000000001"]}}"""
+                        }
+                        else -> error("Unexpected RPC")
+                    }
+                    return response.setBody("""{"jsonrpc":"2.0","id":${rpc["id"]},"result":$value}""")
+                }
+            }
+            val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") }, managedUrl = { url })
+            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+                trust = "trust-annotations"), FAKE_TOKEN).getOrThrow()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val adapter = ManagedReadTools(scope, store, { url }, FAKE_TOKEN) { true }
+                val call = Part.ToolCall("news", "news_feedback", "{}")
+                val result = adapter.snapshot().call(call, PatientWriteTurn("user-1", "收到", null))
+                assertFalse(result.isError)
+                assertTrue(result.text.contains("card_000000000001"))
+                assertEquals(listOf("session-1", "session-2"), sessions)
+                assertEquals(2, ids.size)
+                assertEquals(1, effects.size)
+                assertEquals(ids.first(), ids.last())
+                assertEquals("news_feedback", adapter.snapshot().specs.single().name)
+                assertEquals(2, opened)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
 }

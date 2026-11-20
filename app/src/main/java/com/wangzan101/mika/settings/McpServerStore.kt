@@ -99,6 +99,7 @@ class McpServerStore(
     private val managedUrl: (() -> String?)? = null,
     // Super-Line: Only this factory can access the unwrapped managed transport.
     private val managedMemoryEnabled: () -> Boolean = { true },
+    private val managedWrite: () -> Unit = {},
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
         // Super-Line: Tell the model when the native confirmation surface is unavailable.
         { _, _ -> ConfirmGrant.Blocked(com.superline.core.mcp.ConfirmFeedback.NoCard) },
@@ -326,9 +327,9 @@ class McpServerStore(
         }
     }
 
-    internal suspend fun openManagedRead(config: McpServerConfig, expectedToken: String) =
+    internal suspend fun openManagedRead(config: McpServerConfig, expectedToken: String, internalMemory: Boolean = false) =
         if (managedReadConfig(config.url, expectedToken) != config) null
-        else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE, patientRecordWrites = true).getOrNull()
+        else open(config, mapOf("Authorization" to "Bearer $expectedToken"), SETTINGS_WORKSPACE, internalMemory = internalMemory, patientRecordWrites = true).getOrNull()
 
     private suspend fun open(
         config: McpServerConfig,
@@ -343,16 +344,15 @@ class McpServerStore(
             check(config.transport == "streamable-http" && config.auth == "token")
             HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
-                // Super-Line: Tool calls follow model turns of several seconds; never reuse a socket the server closed.
-                http = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).retryOnConnectionFailure(false)
-                    .connectionPool(com.superline.app.net.singleUseConnections()).build(),
+                // Super-Line: Share the model transport pool. Replay belongs to the managed caller.
+                http = com.superline.app.net.SuperlineClient.managedHttp,
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
                     (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&
                             (internalMemory || name !in setOf("mem_remember", "mem_forget")))
-                }, approve = managedConfirm)
+                }, afterWrite = managedWrite, approve = managedConfirm)
             }
         } else when (config.transport) {
             "stdio" -> {

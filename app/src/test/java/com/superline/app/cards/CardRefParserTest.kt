@@ -1,38 +1,31 @@
 package com.superline.app.cards
 
-import org.junit.Assert.assertEquals
+import com.superline.core.cards.CardMarkers
+import org.junit.Assert.*
 import org.junit.Test
 
 class CardRefParserTest {
     private val id = "card_a1b2c3d4e5f6"
-    private val inline = "```superline-card $id```"
 
-    @Test fun acceptsClosedStandaloneContractFormsAndKeepsMarkdown() {
-        val message = "先看图\r\n$inline\r\n\r\n| A |\n|---|\n| B |\n\n" +
-            "```superline-card\n$id\n```\n\n```superline-card $id\n```"
-        val parts = CardRefParser.parse(message)
-        assertEquals(listOf(id, id, id), parts.filterIsInstance<CardRef>().map { it.id })
-        assertEquals("先看图\r\n", (parts.first() as CardMarkdown).text)
-        assertEquals("\r\n| A |\n|---|\n| B |\n\n", (parts[2] as CardMarkdown).text)
+    @Test fun onlyToolAttachmentsRenderAndPreserveOrder() {
+        val second = "card_000000000001"
+        val text = "结果。\n```superline-card card_999999999999```"
+        assertEquals(listOf(CardMarkdown("结果。\n"), CardRef(id), CardRef(second)),
+            CardRefParser.parse(text, listOf(id, "task_bad", second, id)))
     }
 
-    @Test fun acceptsTheWholeMarkerInsideABareFence() {
-        // What the model wrote on the lab for the forecast card.
-        val parts = CardRefParser.parse("差别主要在中后段。\n```\nsuperline-card $id\n```\n您今天还没打卡呢。")
-        assertEquals(listOf(CardMarkdown("差别主要在中后段。\n"), CardRef(id), CardMarkdown("您今天还没打卡呢。")), parts)
-        for (text in listOf("```\nsuperline-card card_bad\n```", "```text\nsuperline-card $id\n```",
-            "```\nsuperline-card $id\nmore\n```", "> ```\n> superline-card $id\n> ```")) {
-            assertEquals(text, listOf(CardMarkdown(text)), CardRefParser.parse(text))
+    @Test fun hidesMalformedAndIncompleteMarkersDuringStreaming() {
+        for (marker in listOf("```superline-card $id```", "```\nsuperline-card task_bad\n```",
+            "superline-card task_42", "```superline-future unknown_42```", "```superline-card\n$id\n```",
+            "```superline-future {\"id\":\"unknown:42\"}\n```")) {
+            assertTrue(CardRefParser.parse(marker).isEmpty())
+            for (end in 1..marker.length) {
+                val preview = CardMarkers.strip("结果。" + marker.take(end), streaming = true)
+                assertEquals(marker.take(end), "结果。", preview.trimEnd())
+            }
         }
-    }
-
-    @Test fun ignoresNestedQuotedIndentedInvalidAndIncompleteReferences() {
-        val cases = listOf(
-            "````text\n$inline\n````", "> $inline", "- $inline", "    $inline",
-            "消息 $inline", "```superline-card\n$id", "```superline-card $id",
-            "```superline-card card_bad```", "<pre>\n$inline\n</pre>",
-            "```superline-card\n$id\n``` tail",
-        )
-        for (text in cases) assertEquals(text, listOf(CardMarkdown(text)), CardRefParser.parse(text))
+        assertEquals(listOf(CardMarkdown("结果。")), CardRefParser.parse("结果。$id"))
+        val ordinary = "**结果**\n\n```kotlin\nval value = 1\n```"
+        assertEquals(listOf(CardMarkdown(ordinary)), CardRefParser.parse(ordinary))
     }
 }

@@ -123,6 +123,9 @@ fun PersonalAgentScreen(
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
     val busy by runtime.busy.collectAsState()
+    // Super-Line: Preview and attachments belong to the in-flight reply until its atomic commit.
+    val preview by runtime.agent.preview.collectAsState()
+    val pendingCards by runtime.agent.pendingCards.collectAsState()
     val failedDraft by runtime.failedDraft.collectAsState()
     val c = MikaTheme.colors
     val reduceMotion = MikaTheme.reduceMotion
@@ -146,7 +149,7 @@ fun PersonalAgentScreen(
     var previousComposerHeight by remember { mutableIntStateOf(0) }
     val messages = remember(state.messages) {
         state.messages.mapNotNull { message ->
-            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() }?.let { text ->
+            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { text ->
                 if (text == message.text) message else message.copy(text = text)
             }
         }
@@ -222,6 +225,9 @@ fun PersonalAgentScreen(
             if (scrolling) followLatest = (layout.visibleItemsInfo.lastOrNull()?.index ?: 0) >= layout.totalItemsCount - 3
         }
     }
+    LaunchedEffect(preview, pendingCards) {
+        if (followLatest && (preview.isNotEmpty() || pendingCards.isNotEmpty())) list.scrollToItem(messages.size + 1)
+    }
     LaunchedEffect(messages.size) {
         val countChanged = previousMessageCount != messages.size
         previousMessageCount = messages.size
@@ -280,11 +286,16 @@ fun PersonalAgentScreen(
                             // Super-Line: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                                 XiaoyinAvatar(28.dp)
-                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId)
+                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId, message.cardIds)
                             }
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
                         if (task != null) TextButton(onClick = { selectedTask = task.id }) { Text(stringResource(R.string.personal_view_task), fontSize = 12.sp) }
+                    }
+                }
+                if (preview.isNotBlank() || pendingCards.isNotEmpty()) {
+                    item("pending") {
+                        PersonalReply(preview, false, cards = installation?.cards(), attachments = pendingCards, pending = true)
                     }
                 }
                 item("bottom") { Spacer(Modifier.height(4.dp)) }
@@ -346,28 +357,25 @@ fun PersonalAgentScreen(
 
 @Composable
 internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modifier,
-    cards: CardRepository? = null, attachedCard: String? = null,
+    cards: CardRepository? = null, attachedCard: String? = null, attachments: List<String> = emptyList(), pending: Boolean = false,
 ) {
     val c = MikaTheme.colors
     val context = LocalContext.current
-    // Super-Line: Keep ordinary Markdown and copy behavior unless this bubble contains a valid card.
-    val parts = remember(text, cards, attachedCard) {
-        cards?.let {
-            val parsed = CardRefParser.parse(text)
-            if (attachedCard == null || parsed.any { it == CardRef(attachedCard) }) parsed
-            else parsed + CardRef(attachedCard)
-        }.orEmpty()
+    // Super-Line: Only runtime-owned IDs can cause card requests, including on old transcripts.
+    val parts = remember(text, attachedCard, attachments) {
+        CardRefParser.parse(text, listOfNotNull(attachedCard) + attachments)
     }
+    val visible = (parts.firstOrNull() as? CardMarkdown)?.text.orEmpty()
     val hasCards = parts.any { it is CardRef }
-    val results = remember(text, cards) { androidx.compose.runtime.mutableStateMapOf<String, CardLoad>() }
+    val results = remember(cards) { androidx.compose.runtime.mutableStateMapOf<String, CardLoad>() }
     val style = MikaType.Body.copy(color = if (error) c.bad else c.ink)
     Column {
         SelectionContainer {
             if (hasCards && cards != null) CardReply(parts, cards, style, bubble, results)
-            else MarkdownText(text, style, bubble)
+            else if (visible.isNotBlank()) MarkdownText(visible, style, bubble)
         }
-        IconButton(onClick = {
-            copyMessage(context, if (hasCards) copyCardReply(parts, results) else MarkdownModel.toPlainText(text).ifBlank { text })
+        if (!pending && parts.isNotEmpty()) IconButton(onClick = {
+            copyMessage(context, if (hasCards) copyCardReply(parts, results) else MarkdownModel.toPlainText(visible).ifBlank { visible })
         }) {
             Icon(MikaIcons.Copy, stringResource(R.string.chat_copy), Modifier.size(18.dp), tint = c.ink2)
         }

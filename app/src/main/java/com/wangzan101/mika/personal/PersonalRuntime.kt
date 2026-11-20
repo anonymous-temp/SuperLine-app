@@ -104,15 +104,16 @@ class PersonalRuntime(private val app: MikaApp) {
     private val managed = app.managedInstallation.takeIf { ManagedInstallation.enabled }
     private val memorySettings by lazy { app.memory.settings().switches }
     private val serverMemory = managed?.let {
-        ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }) { name, arguments ->
-            app.mcpServers.managedInternalCall(name, arguments)
-        }
+        ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }, it::internalCall)
     }
 
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
-    private val readTools = app.managedInstallation.readTools(scope)
+    private val readTools = app.managedInstallation.readTools
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
         promptContext = app.managedInstallation.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
+        // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
+        onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
+        logTiming = { android.util.Log.d("SuperLineTurn", it) },
         turnOwner = {
             managed?.memoryOwner()?.takeIf {
                 memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
@@ -177,7 +178,8 @@ class PersonalRuntime(private val app: MikaApp) {
             }
         }
         // Super-Line: Warm the managed catalogue independently of the first question.
-        scope.launch { readTools?.snapshot() }
+        scope.launch { if (managed != null && com.superline.app.bootstrap.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
+        scope.launch { if (managed?.config != null && com.superline.app.bootstrap.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }
