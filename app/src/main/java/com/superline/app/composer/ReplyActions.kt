@@ -98,6 +98,8 @@ private class SystemReplySpeech(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
     private var pending: Pair<String, String>? = null
+    private var initialization = 0
+    private var initTimeout: Runnable? = null
     private var ready = false
     private var closed = false
     val playback = ReplyPlayback(::play, ::stop)
@@ -110,23 +112,37 @@ private class SystemReplySpeech(private val context: Context) {
         }
         pending = token to text
         if (engine != null) return
-        engine = TextToSpeech(context.applicationContext) { status ->
-            main.post { initialized(status) }
+        val attempt = ++initialization
+        initTimeout = Runnable { initialized(attempt, TextToSpeech.ERROR) }.also {
+            main.postDelayed(it, 5_000L)
+        }
+        try {
+            engine = TextToSpeech(context.applicationContext) { status ->
+                main.post { initialized(attempt, status) }
+            }
+        } catch (_: RuntimeException) {
+            initialized(attempt, TextToSpeech.ERROR)
         }
     }
 
-    private fun initialized(status: Int) {
-        val tts = engine ?: return
-        if (closed) return
-        ready = status == TextToSpeech.SUCCESS && tts.setLanguage(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE
+    private fun initialized(attempt: Int, status: Int) {
+        if (closed || attempt != initialization || initTimeout == null) return
+        initTimeout?.let(main::removeCallbacks)
+        initTimeout = null
+        val tts = engine
         val request = pending
         pending = null
-        if (!ready) {
-            tts.shutdown()
+        val chineseReady = tts != null && status == TextToSpeech.SUCCESS && runCatching {
+            tts.setLanguage(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE ||
+                tts.setLanguage(Locale.CHINESE) >= TextToSpeech.LANG_AVAILABLE
+        }.getOrDefault(false)
+        if (tts == null || !chineseReady) {
             engine = null
-            request?.let { failed(it.first) }
+            tts?.shutdown()
+            request?.let { failed(it.first, unavailable = true) }
             return
         }
+        ready = true
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) = Unit
             override fun onDone(utteranceId: String) {
@@ -135,6 +151,9 @@ private class SystemReplySpeech(private val context: Context) {
             @Deprecated("Called by older speech engines")
             override fun onError(utteranceId: String) {
                 main.post { failed(utteranceId.substringBefore(':')) }
+            }
+            override fun onError(utteranceId: String, errorCode: Int) {
+                main.post { failed(utteranceId.substringBefore(':'), unavailable = errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET) }
             }
         })
         request?.let { speak(it.first, it.second) }
@@ -153,10 +172,11 @@ private class SystemReplySpeech(private val context: Context) {
         }
     }
 
-    private fun failed(token: String) {
+    private fun failed(token: String, unavailable: Boolean = false) {
         if (playback.complete(token)) {
             stop()
-            Toast.makeText(context, "暂时无法朗读，请检查系统的中文朗读服务。", Toast.LENGTH_SHORT).show()
+            val message = if (unavailable) "这台手机没有可用的朗读引擎" else "暂时无法朗读，请检查系统的中文朗读服务。"
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -167,6 +187,8 @@ private class SystemReplySpeech(private val context: Context) {
 
     fun close() {
         closed = true
+        initTimeout?.let(main::removeCallbacks)
+        initTimeout = null
         playback.stop()
         engine?.shutdown()
         engine = null

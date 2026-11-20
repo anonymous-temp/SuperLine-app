@@ -755,9 +755,14 @@ class TaskService : Service() {
         }
         val warning = run.muteFailedFor?.let { "\n" + tr(R.string.task_may_make_sound) }.orEmpty() +
             (if (state is TaskState.WaitingTakeover && !takeoverFirst(run)) "\n$TAKEOVER_QUEUED" else "")
+        // Super-Line: Personal delegation has a separate notification title.
+        val goal = run.triggerCondition ?: run.goal
+        val title = (application as com.wangzan101.mika.MikaApp).managedPersonalTask(run.conversationId)?.let {
+            com.superline.core.personal.managedTaskTitle(it.title, it.goal)
+        } ?: ScreenCopy.plain(goal)
         val b = Notification.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(tr(R.string.task_notif_title, ScreenCopy.plain(run.triggerCondition ?: run.goal)))
+            .setContentTitle(tr(R.string.task_notif_title, title))
             .setContentText(text + warning)
             .setStyle(Notification.BigTextStyle().bigText(text + warning))
             .setOngoing(true)
@@ -906,7 +911,7 @@ class TaskService : Service() {
     }
 
     private suspend fun prepareResult(run: TaskRun, end: TaskState, deliveryId: String) {
-        val (title, text) = describe(end)
+        val (title, text) = describeResult(run, end)
         val peer = run.channelPeer ?: ChannelPeer(LocalChannel.ID, "phone-owner", run.conversationId)
         ResultDelivery.prepare(outbox, channelFor(peer, run.triggerWindowKey != null), peer,
             Delivery.Result(deliveryId, run.conversationId, text, title = title), run.sharedFiles.value)
@@ -914,7 +919,7 @@ class TaskService : Service() {
 
     private suspend fun notifyResult(run: TaskRun, end: TaskState, deliveryId: String): DeliveryState {
         prepareResult(run, end, deliveryId)
-        val (title, text) = describe(end).let { plain ->
+        val (title, text) = describeResult(run, end).let { plain ->
             val streak = failureStreak(run, end) ?: return@let plain
             tr(R.string.trigger_failed_streak, streak) to "${plain.second}\n${tr(R.string.trigger_failed_streak_hint)}"
         }
@@ -926,6 +931,14 @@ class TaskService : Service() {
         val sinceReady = if (run.resultReadyAtMs > 0) finished - run.resultReadyAtMs else -1
         Log.i(TAG, "result $delivered: delivery ${finished - started} ms, since ready $sinceReady ms")
         return delivered
+    }
+
+    // Super-Line: Use the same public failure summary in chats and local notifications.
+    private fun describeResult(run: TaskRun, end: TaskState): Pair<String, String> {
+        val plain = describe(end)
+        if (end !is TaskState.Failed) return plain
+        val task = (application as com.wangzan101.mika.MikaApp).managedPersonalTask(run.conversationId) ?: return plain
+        return plain.first to com.superline.app.personal.managedTaskFailure(end.reason, task.goal).summary
     }
 
     /**

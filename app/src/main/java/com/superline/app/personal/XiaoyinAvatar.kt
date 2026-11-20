@@ -3,6 +3,7 @@ package com.superline.app.personal
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,6 +18,17 @@ fun XiaoyinAvatar(size: Dp, modifier: Modifier = Modifier) {
         painterResource(R.drawable.xiaoyin_avatar),
         contentDescription = null,
         modifier = modifier.size(size).clip(CircleShape),
+        contentScale = ContentScale.Crop,
+    )
+}
+
+@Composable
+internal fun PersonalAssistantAvatar(size: Dp, medical: Boolean) {
+    if (medical) XiaoyinAvatar(size)
+    else Image(
+        painterResource(R.drawable.mika_launcher_art),
+        contentDescription = null,
+        modifier = Modifier.size(size).clip(RoundedCornerShape(size / 2)),
         contentScale = ContentScale.Crop,
     )
 }

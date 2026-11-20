@@ -179,9 +179,38 @@ class LabDocumentsTest {
     @Test fun completedUploadShowsOriginalReceiptWithoutGettingACardOrPostingADecision() = runBlocking {
         localServer().use { server ->
             server.enqueue(json("""{"proposal_id":"$ref","status":"confirm","receipt":{"written_items":2,"derived_facts":3}}"""))
-            assertEquals(LabDocuments.Proposal.Finished(ref, "已写入 2 项化验，生成 3 条派生事实。"),
+            assertEquals(LabDocuments.Proposal.Finished(ref, "已写入 2 项化验结果"),
                 server.api().read(server.uploadUrl()))
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun receiptWithContractWrittenCountUsesTheConfirmedLabCount() = runBlocking {
+        localServer().use { server ->
+            server.queueLab()
+            server.enqueue(json("""{"receipt":{"written":1,"fact_ids":["some-fact"]}}"""))
+            val api = server.api()
+            val proposal = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+            assertEquals("已写入 1 项化验结果", api.commit(proposal) { true }.display())
+        }
+    }
+
+    @Test fun showsEachReadOnlyRowAndBothUnmatchedLists() = runBlocking {
+        localServer().use { server ->
+            val rows = (1..9).joinToString(",") { n ->
+                """{"name":"项目$n","value":$n,"writable":false,"reason":"unknown_point"}"""
+            }
+            server.enqueue(json("""{"proposal_id":"$ref","card_id":"$cardId",
+                "unmatched":[{"name":"上传回报里的项目","reason":"missing_date"}]}"""))
+            server.enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","data":{"proposal_id":"$ref","writable_count":0,
+                "items":[$rows,{"name":"没有数值的项目","writable":false,"reason":"unsupported_value"}],
+                "unmatched":[{"name":"卡片里的项目","reason":"unit_mismatch"}],"source":{"file_name":"report.jpg"}}}"""))
+            val summary = (server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending).summary
+            assertFalse(summary.canApprove)
+            for (n in 1..9) assertTrue(summary.lines.contains("项目$n：$n\n只展示：未对应到病程项目"))
+            assertTrue(summary.lines.contains("没有数值的项目：数值未识别\n只展示：数值格式不支持写入"))
+            assertTrue(summary.lines.contains("上传回报里的项目\n只展示：无法核对采样日期"))
+            assertTrue(summary.lines.contains("卡片里的项目\n只展示：无法核对单位"))
         }
     }
 

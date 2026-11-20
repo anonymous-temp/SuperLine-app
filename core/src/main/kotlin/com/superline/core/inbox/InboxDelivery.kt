@@ -2,9 +2,11 @@ package com.superline.core.inbox
 
 import com.superline.core.cards.CardReference
 import com.superline.core.mcp.safeConfirmationText
+import com.superline.core.personal.personalReminderId
 import com.wangzan101.mika.core.personal.PersonalMessage
 import com.wangzan101.mika.core.personal.PersonalState
 import java.time.OffsetDateTime
+import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
@@ -96,15 +98,19 @@ fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Bo
     require(inbox.patient == null || inbox.patient == patient)
     if (message.id <= inbox.cursor) return this
     val greeting = message.kind == "greeting"
-    val visible = !(greeting && greetingShown)
+    val reminderId = message.reminderId?.let { personalReminderId(patient, it) }
+    val visible = !(greeting && greetingShown) && (reminderId == null || messages.none { it.id == reminderId })
     val followup = InboxFollowup(message.id, safeConfirmationText(message.hint))
     // Inbox message ids preserve that createdAt came from the server, including in older transcripts.
-    val bubble = PersonalMessage(followup.speakId, "assistant", safeConfirmationText(message.speak), message.createdAt, cardId = message.card)
+    val bubble = PersonalMessage(reminderId ?: followup.speakId, "assistant", safeConfirmationText(message.speak), message.createdAt,
+        cardId = message.card, serverTime = reminderId?.let {
+            Instant.ofEpochMilli(message.createdAt).atOffset(ZoneOffset.ofHours(8)).toString()
+        })
     return copy(
         greetingShown = greetingShown || greeting,
         messages = if (visible) messages + bubble else messages,
         inbox = inbox.copy(patient = patient, cursor = message.id, pendingAcks = inbox.pendingAcks + message.id,
-            followups = if (visible && message.hint.isNotBlank()) inbox.followups + followup else inbox.followups,
+            followups = if (visible && reminderId == null && message.hint.isNotBlank()) inbox.followups + followup else inbox.followups,
             pendingNotifications = if (visible && notify) inbox.pendingNotifications + message.id else inbox.pendingNotifications),
     )
 }

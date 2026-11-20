@@ -59,6 +59,9 @@ import com.wangzan101.mika.core.personal.PersonalSystemException
 import com.wangzan101.mika.personal.displayText
 import com.wangzan101.mika.personal.displayDetail
 import com.wangzan101.mika.personal.displayResult
+import com.wangzan101.mika.personal.displayTitle
+import com.superline.app.personal.ManagedTaskFailureContent
+import com.superline.app.personal.managedTaskFailure
 import com.wangzan101.mika.personal.personalSystemText
 import com.wangzan101.mika.personal.personalStopErrorText
 import com.wangzan101.mika.memory.MemoryRuntime
@@ -73,6 +76,7 @@ import com.superline.app.composer.ReplyActions
 import com.superline.app.composer.ReplyPlayback
 import com.superline.app.composer.rememberReplyPlayback
 import com.superline.app.personal.XiaoyinAvatar
+import com.superline.app.personal.PersonalAssistantAvatar
 import com.superline.app.personal.XiaoyinHeader
 import com.superline.app.personal.XiaoyinStatus
 import com.wangzan101.mika.ui.components.cardSurface
@@ -197,6 +201,7 @@ fun PersonalAgentScreen(
     )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
     val managed = runtime.medical
+    val managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled
     val zone = remember { ZoneId.systemDefault() }
     val dates = remember(messages, managed, zone) { messages.map { it.conversationDay(managed, zone) } }
     val dayFormat = personalDayFormat()
@@ -257,6 +262,7 @@ fun PersonalAgentScreen(
                 replayTask = preview.conversationId
             },
             assistantStatus = assistantStatus,
+            medical = managed,
         )
         // Super-Line: Keep the cached-configuration status visible during personal chat.
         val provisioned = installation?.coordinator?.state?.collectAsState()?.value
@@ -291,7 +297,7 @@ fun PersonalAgentScreen(
                                 color = c.ink3, fontSize = 11.sp)
                             Spacer(Modifier.height(12.dp))
                         }
-                        if (task != null) Text(task.title + " · " + personalStatus(task),
+                        if (task != null) Text(task.displayTitle() + " · " + personalStatus(task),
                             Modifier.padding(start = 4.dp, bottom = 6.dp), fontSize = 10.sp, color = c.ink2)
                         val bubble = Modifier.fillMaxWidth(if (user) 0.8f else 1f)
                             .wrapContentWidth(if (user) Alignment.End else Alignment.Start)
@@ -301,13 +307,18 @@ fun PersonalAgentScreen(
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
                         } else if (message.role == "system") {
                             // Super-Line: Show lab receipts as local system notices.
-                            Text(message.text, Modifier.align(Alignment.CenterHorizontally), style = MikaType.Hint, color = c.ink2)
+                            Text(message.displayText(context), Modifier.align(Alignment.CenterHorizontally), style = MikaType.Hint, color = c.ink2)
                         } else {
                             // Super-Line: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                XiaoyinAvatar(28.dp)
-                                PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
-                                    attachments = message.cardIds, messageId = message.id, playback = playback)
+                                if (managed) XiaoyinAvatar(28.dp)
+                                // Super-Line: A delegated failure has a neutral summary and optional detail.
+                                if (managedTasks && task?.status == "failed") {
+                                    ManagedTaskFailureContent(managedTaskFailure(message.displayText(context), task.goal), bubble)
+                                } else {
+                                    PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
+                                        attachments = message.cardIds, messageId = message.id, playback = playback)
+                                }
                             }
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
@@ -344,6 +355,7 @@ fun PersonalAgentScreen(
     if (profile) {
         PersonalProfileDialog(
             state.tasks, memoryRuntime,
+            medical = managed,
             onPatientMemory = onPatientMemory,
             onDismiss = { profile = false },
             onTask = { task -> profile = false; selectedTask = task.id },
@@ -419,8 +431,11 @@ internal fun PersonalProfileDialog(
     onTask: (PersonalTask) -> Unit,
     // Super-Line: Managed memory uses the full-screen patient page.
     onPatientMemory: (() -> Unit)? = null,
+    medical: Boolean = false,
 ) {
     val c = MikaTheme.colors
+    // Super-Line: The medical switch also controls the assistant identity in the profile.
+    val assistantName = if (medical) Product.ASSISTANT else "Mika"
     var tab by rememberSaveable { mutableStateOf(PersonalProfileTab.Tasks) }
     val dismiss by rememberUpdatedState(onDismiss)
     var panelBounds by remember { mutableStateOf(Rect.Zero) }
@@ -465,14 +480,14 @@ internal fun PersonalProfileDialog(
                             horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            XiaoyinAvatar(36.dp)
-                            Text(Product.ASSISTANT, style = MikaType.Title, color = c.ink, maxLines = 1)
+                            PersonalAssistantAvatar(36.dp, medical)
+                            Text(assistantName, style = MikaType.Title, color = c.ink, maxLines = 1)
                         }
                     } else {
                         Column(Modifier.align(Alignment.TopCenter).padding(top = MikaSpace.S4),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            XiaoyinAvatar(52.dp)
-                            Text(Product.ASSISTANT, Modifier.padding(top = MikaSpace.S8), style = MikaType.Title, color = c.ink)
+                            PersonalAssistantAvatar(52.dp, medical)
+                            Text(assistantName, Modifier.padding(top = MikaSpace.S8), style = MikaType.Title, color = c.ink)
                         }
                     }
                     Box(Modifier.align(Alignment.TopEnd)) {
@@ -581,6 +596,7 @@ internal fun PersonalHeader(
     onTask: (PersonalTask) -> Unit,
     onOpenPreview: (PersonalPhonePreview) -> Unit,
     assistantStatus: XiaoyinStatus = XiaoyinStatus.Listening,
+    medical: Boolean = false,
 ) {
     val c = MikaTheme.colors
     val latestPreview by phonePreview.collectAsState(initial = null)
@@ -607,9 +623,11 @@ internal fun PersonalHeader(
                             .clickable(onClickLabel = stringResource(R.string.personal_view_activity), role = Role.Button, onClick = onActivity),
                         contentAlignment = Alignment.Center,
                     ) {
-                        XiaoyinAvatar(52.dp)
+                        PersonalAssistantAvatar(52.dp, medical)
                     }
-                    XiaoyinHeader(assistantStatus)
+                    // Super-Line: Restore the upstream title when the medical layer is disabled.
+                    if (medical) XiaoyinHeader(assistantStatus)
+                    else Text("Mika", Modifier.padding(top = 7.dp), style = MikaType.Title, color = c.ink)
                 }
                 if (frame != null) {
                     Image(
@@ -637,7 +655,7 @@ internal fun PersonalHeader(
                 ) {
                     Icon(tone.icon, null, Modifier.size(14.dp), tint = tone.ink)
                     Text(
-                        if (showAll) pluralStringResource(R.plurals.task_active, active.size, active.size) else task.displayDetail(context).ifBlank { task.title },
+                        if (showAll) pluralStringResource(R.plurals.task_active, active.size, active.size) else task.displayDetail(context).ifBlank { task.displayTitle() },
                         Modifier.weight(1f, fill = false), style = MikaType.Hint, color = tone.ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -677,7 +695,11 @@ private fun PersonalTaskCard(task: PersonalTask, onClick: () -> Unit) {
     val c = MikaTheme.colors
     val tone = personalTaskTone(task)
     val context = LocalContext.current
-    val summary = task.displayResult(context)?.takeIf { it.isNotBlank() } ?: task.displayDetail(context).ifBlank { task.goal }
+    val title = task.displayTitle()
+    val result = task.displayResult(context).orEmpty()
+    // Super-Line: Apply the same display policy when browsing previous delegated tasks.
+    val summary = if (com.superline.app.bootstrap.ManagedInstallation.enabled && task.status == "failed")
+        managedTaskFailure(result, task.goal).summary else result.ifBlank { task.displayDetail(context).ifBlank { title } }
     val description = remember(summary) { MarkdownModel.toPlainText(summary).lineSequence().firstOrNull().orEmpty() }
     Row(
         Modifier.fillMaxWidth().testTag("personal-task-" + task.id).cardSurface(c).clip(MikaShapes.Card)
@@ -688,8 +710,8 @@ private fun PersonalTaskCard(task: PersonalTask, onClick: () -> Unit) {
     ) {
         PersonalTaskIcon(tone, personalStatus(task).takeIf { task.iconOnlyStatus })
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(task.title, style = MikaType.BodyStrong, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (description.isNotBlank() && description != task.title) {
+            Text(title, style = MikaType.BodyStrong, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (description.isNotBlank() && description != title) {
                 Text(description, style = MikaType.Caption, color = c.ink2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (!task.iconOnlyStatus) Text(personalStatus(task), style = MikaType.Label, color = tone.ink)
@@ -710,6 +732,7 @@ private fun PersonalTaskSheet(
     val c = MikaTheme.colors
     val tone = personalTaskTone(task)
     val context = LocalContext.current
+    val managed = com.superline.app.bootstrap.ManagedInstallation.enabled
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -727,12 +750,18 @@ private fun PersonalTaskSheet(
                     PersonalTaskIcon(tone, personalStatus(task).takeIf { task.iconOnlyStatus })
                     if (!task.iconOnlyStatus) Text(personalStatus(task), style = MikaType.Label, color = tone.ink)
                 }
-                Text(task.title, style = MikaType.LargeTitle, color = c.ink)
-                if (task.goal.isNotBlank() && task.goal != task.title) PersonalTaskSection(stringResource(R.string.personal_goal), task.goal)
-                if (task.detail.isNotBlank() && task.detail != task.goal && task.detail != task.result) {
-                    PersonalTaskSection(stringResource(R.string.personal_progress), task.displayDetail(context))
+                Text(task.displayTitle(), style = MikaType.LargeTitle, color = c.ink)
+                if (managed && task.status == "failed") {
+                    ManagedTaskFailureContent(managedTaskFailure(task.displayResult(context).orEmpty(), task.goal))
+                } else {
+                    if (!managed && task.goal.isNotBlank() && task.goal != task.title) {
+                        PersonalTaskSection(stringResource(R.string.personal_goal), task.goal)
+                    }
+                    if (task.detail.isNotBlank() && task.detail != task.goal && task.detail != task.result) {
+                        PersonalTaskSection(stringResource(R.string.personal_progress), task.displayDetail(context))
+                    }
+                    task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
                 }
-                task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
             }
             HorizontalDivider(color = c.hair)
             MikaButton(

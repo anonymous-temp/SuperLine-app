@@ -102,6 +102,7 @@ class RunTimelineViewModel(
     private val alive: (runId: String) -> Boolean = { false },
     // Super-Line: The medical display uses patient-facing activity labels.
     private val patientFacing: Boolean = false,
+    private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
 ) {
     fun load(): TimelineUi {
         val summary = store.list().firstOrNull { it.id == runId }
@@ -112,10 +113,13 @@ class RunTimelineViewModel(
         val startMs = summary?.startedAtMs ?: events.first().atMs
         val endMs = summary?.endedAtMs ?: ended?.atMs
         val metrics = RunMetrics.of(events, runId)
+        // Super-Line: Show the public task name and omit criteria that repeat the execution prompt.
+        val task = managedTask()
+        val criteria = summary?.criteria?.takeIf { it.isNotEmpty() }
+            ?: events.filterIsInstance<RunEvent.Criteria>().lastOrNull()?.criteria.orEmpty()
         val header = TimelineHeader(
-            goal = summary?.goal ?: started?.goal.orEmpty(),
-            criteria = summary?.criteria?.takeIf { it.isNotEmpty() }
-                ?: events.filterIsInstance<RunEvent.Criteria>().lastOrNull()?.criteria.orEmpty(),
+            goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: summary?.goal ?: started?.goal.orEmpty(),
+            criteria = if (task == null) criteria else com.superline.app.personal.safeTaskDetails(criteria, task.goal),
             outcome = outcomeLabel(summary?.outcome ?: ended?.outcome,
                 summary?.judged ?: events.filterIsInstance<RunEvent.OutcomeJudged>().lastOrNull()?.outcome),
             outcomeTone = outcomeTone(summary?.outcome ?: ended?.outcome,

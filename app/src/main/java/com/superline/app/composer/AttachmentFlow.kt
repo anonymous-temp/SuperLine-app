@@ -89,7 +89,7 @@ internal fun rememberAttachmentFlow(
                 }
                 status.message = if (!active()) null else when (outcome) {
                     is LabOutcome.Written -> {
-                        outcome.receipt.items?.let { onLabOutcome(proposal.ref, it) }
+                        if (!outcome.receipt.alreadyRecorded) outcome.receipt.items?.let { onLabOutcome(proposal.ref, it) }
                         outcome.receipt.display()
                     }
                     LabOutcome.Declined -> {

@@ -3,6 +3,7 @@ package com.superline.app.confirm
 import com.superline.app.net.SuperlineClient
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
+import com.superline.core.personal.labResultsWritten
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -20,8 +21,7 @@ internal data class LabReceipt(
 ) {
     fun display(): String = when {
         alreadyRecorded -> "该采样日的化验已记录，本次没有新增。"
-        items != null && derivedFacts != null -> "已写入 ${items} 项化验，生成 ${derivedFacts} 条派生事实。"
-        items != null -> "已写入 ${items} 项化验。"
+        items != null -> labResultsWritten(items)
         totalFacts != null -> "原回执记录已写入 ${totalFacts} 条事实。"
         else -> "已处理，暂时无法读取原回执。"
     }
@@ -42,7 +42,7 @@ internal class LabDocuments(
 ) {
     sealed interface Proposal {
         val ref: String
-        data class Pending(override val ref: String, val digest: String, val summary: ConfirmSummary) : Proposal
+        data class Pending(override val ref: String, val digest: String, val summary: ConfirmSummary, val writableRows: Int) : Proposal
         data class Finished(override val ref: String, val message: String) : Proposal
     }
 
@@ -88,19 +88,20 @@ internal class LabDocuments(
             add("文件：$sourceName" + (pages?.let { " · ${it} 页" } ?: ""))
             items.forEach {
                 val item = it as? JsonObject ?: error("Invalid lab item")
-                val nameText = safeConfirmationText(item.requiredText("name"))
-                val value = item.detail("value") ?: error("Missing lab value")
+                val writable = item["writable"] == JsonPrimitive(true) && writableCount != 0
+                val nameText = if (writable) safeConfirmationText(item.requiredText("name"))
+                    else item.detail("name") ?: "名称未识别"
+                val value = item.detail("value") ?: if (writable) error("Missing lab value") else "数值未识别"
                 add(buildString {
                     append(nameText).append("：").append(value)
                     item.detail("unit")?.let { append(" ").append(it) }
                     item.detail("ref_range")?.let { append("\n参考范围：").append(it) }
                     item.detail("date")?.let { append("\n日期：").append(it) }
-                    val writable = item["writable"] == JsonPrimitive(true) && writableCount != 0
                     append("\n").append(if (writable) "会写入：已核对并对应到病程项目" else "只展示：${item.readOnlyReason()}")
                 })
             }
-            val unmatched = (data["unmatched"] as? JsonArray) ?: (upload["unmatched"] as? JsonArray)
-            unmatched.orEmpty().forEach { entry ->
+            val unmatched = (data["unmatched"] as? JsonArray).orEmpty() + (upload["unmatched"] as? JsonArray).orEmpty()
+            unmatched.distinct().forEach { entry ->
                 val detail = when (entry) {
                     is JsonObject -> listOfNotNull(entry.detail("name"), entry.detail("value"), entry.detail("unit"))
                         .joinToString(" ").takeIf(String::isNotBlank)
@@ -111,12 +112,13 @@ internal class LabDocuments(
             }
             if (!canApprove) add("没有可写入的化验项目。")
         }
-        return Proposal.Pending(ref, digest, ConfirmSummary("请确认化验结果", lines, "同意写入", canApprove = canApprove))
+        return Proposal.Pending(ref, digest, ConfirmSummary("请确认化验结果", lines, "同意写入", canApprove = canApprove),
+            writableRows)
     }
 
     suspend fun commit(proposal: Proposal.Pending, active: () -> Boolean): LabReceipt {
         require(proposal.summary.canApprove && active())
-        return receipt(decide(proposal.ref, "confirm"))
+        return receipt(decide(proposal.ref, "confirm"), expectedItems = proposal.writableRows)
             ?: error("Missing lab receipt")
     }
 
@@ -127,14 +129,15 @@ internal class LabDocuments(
             put("decision", decision)
         })
 
-    private fun receipt(result: JsonObject?): LabReceipt? {
+    private fun receipt(result: JsonObject?, expectedItems: Int? = null): LabReceipt? {
         if (result == null) return null
         val receipt = result["receipt"] as? JsonObject ?: return null
         val facts = receipt.count("written")
         val derived = receipt.count("derived_facts")
-        // Older receipts only report facts. Zero facts implies zero lab items.
+        // A bare fact count can also represent the lab count when it agrees with the confirmed rows.
         val items = receipt.count("written_items") ?: receipt.count("items_written")
             ?: facts?.takeIf { it == 0 || derived != null }?.minus(derived ?: 0)?.takeIf { it >= 0 }
+            ?: facts?.takeIf { it == expectedItems }
         val alreadyRecorded = result.wireString("status") == "already_recorded"
         if (!alreadyRecorded && items == null && facts == null) return null
         return LabReceipt(items, derived, facts, alreadyRecorded)

@@ -38,6 +38,30 @@ import java.io.File
 class PersonalHeaderTest {
     @get:Rule val compose = createComposeRule()
 
+    // Super-Line: Switching the medical layer refreshes both the title and the artwork.
+    @Test fun medicalSwitchRestoresTheOriginalMikaHeaderAndPortrait() {
+        val medical = mutableStateOf(true)
+        val preview = MutableStateFlow<PersonalPhonePreview?>(null)
+        compose.setContent {
+            MikaTheme {
+                PersonalHeader(emptyList(), preview, {}, {}, {}, {}, medical = medical.value)
+            }
+        }
+        compose.onNodeWithText(Product.ASSISTANT).assertExists()
+        val profile = compose.onNodeWithTag("personal-profile")
+        val portrait = profile.captureToImage().toPixelMap()
+        val center = portrait[portrait.width / 2, portrait.height / 2]
+        compose.runOnIdle { medical.value = false }
+        compose.onNodeWithText("Mika").assertExists()
+        compose.onNodeWithText(Product.ASSISTANT).assertDoesNotExist()
+        val stock = profile.captureToImage().toPixelMap()
+        assertTrue(center != stock[stock.width / 2, stock.height / 2])
+        compose.runOnIdle { medical.value = true }
+        compose.onNodeWithText(Product.ASSISTANT).assertExists()
+        val restored = profile.captureToImage().toPixelMap()
+        assertEquals(center, restored[restored.width / 2, restored.height / 2])
+    }
+
     // Super-Line: Verify the packaged avatar and its circular rendering.
     @Test fun xiaoyinAvatarUsesThePackagedPortraitAndClipsItsCorners() {
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
@@ -73,7 +97,7 @@ class PersonalHeaderTest {
                 var openedPreview by remember { mutableStateOf<PersonalPhonePreview?>(null) }
                 PersonalHeader(listOf(first, second), preview, onOpenDrawer = {}, onActivity = {}, onTask = {
                     openedTask = it.id
-                }, onOpenPreview = { openedPreview = it })
+                }, onOpenPreview = { openedPreview = it }, medical = true)
                 openedPreview?.let { opened ->
                     PersonalPreviewPlayer(recordings, latest?.takeIf { it.conversationId == opened.conversationId }?.frame,
                         isLive = latest != null, onDismiss = { openedPreview = null })

@@ -367,8 +367,13 @@ class CapsuleController(
             else combine(all.map { r ->
                 // 此刻在操作画面:有自己的虚拟屏,或正在用内置浏览器(卡片据此选任务卡片还是对话卡片)
                 combine(r.state, r.takeoverStage, r.activities, r.displayId, r.webOpen) { s, st, acts, display, web ->
+                    // Super-Line: Use the public task label and failure summary in the floating view.
+                    val task = (context.applicationContext as MikaApp).managedPersonalTask(r.conversationId)
+                    val goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: r.goal
+                    val status = if (task != null && s is TaskState.Failed)
+                        s.copy(reason = com.superline.app.personal.managedTaskFailure(s.reason, task.goal).summary) else s
                     CapsuleRun(
-                        r.key, r.conversationId, s, st, r.goal, exchange(r, s, acts),
+                        r.key, r.conversationId, status, st, goal, exchange(r, status, acts).copy(goal = goal),
                         runId = r.runId.value, onScreen = display >= 0 || web,
                     )
                 }.combine(r.steers) { c, steers -> c.copy(steers = steers) }
@@ -840,11 +845,21 @@ class CapsuleController(
                 val turns = runCatching { ConversationStore.shared(context).turns(id) }.getOrDefault(emptyList())
                 turns to turns.takeLast(n).mapNotNull { it.runId }.filter { it !in known }.associateWith(::placesIn)
             }
-            val title = withContext(Dispatchers.IO) { ConversationStore.shared(context).title(id) }
+            // Super-Line: Reopening a delegated thread keeps the same public title and summary.
+            val app = context.applicationContext as MikaApp
+            val title = withContext(Dispatchers.IO) { app.managedConversationTitle(id, ConversationStore.shared(context).title(id)) }
             placesOf += found
             if (threadOf != id) return@launch
             pastTitle = title
-            past = turns.map { PastTurn(it, it.runId?.let(placesOf::get).orEmpty()) }
+            val task = app.managedPersonalTask(id)
+            past = turns.mapIndexed { i, turn ->
+                val shown = if (task != null && i == 0) turn.copy(
+                    userText = com.superline.core.personal.managedTaskTitle(task.title, task.goal),
+                    outcome = if (turn.status == "failed")
+                        com.superline.app.personal.managedTaskFailure(turn.outcome, task.goal).summary else turn.outcome,
+                ) else turn
+                PastTurn(shown, turn.runId?.let(placesOf::get).orEmpty())
+            }
             rebuildThread()
         }
     }

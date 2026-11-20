@@ -212,6 +212,8 @@ fun ChatScreen(
     onReturnToPersonal: (() -> Unit)? = null,
     // Super-Line: Delegated task detail accepts answers and live steering.
     taskDetail: Boolean = false,
+    // Super-Line: The opening turn of a delegated conversation has a public label.
+    delegatedTaskTitle: String? = null,
 ) {
     val taskOnly = taskDetail
     val recommendationStore = recommendations
@@ -418,6 +420,7 @@ fun ChatScreen(
                             vm.send(context.getString(label, ex.goal), check)
                         },
                         openReport = openReport, openPlayback = openPlayback,
+                        delegatedTaskTitle = delegatedTaskTitle.takeIf { i == 0 },
                     )
                 }
                 if (phoneSetupNeeded && ui.exchanges.isNotEmpty()) item("phone-setup") { PhoneSetupLine(openPhoneSetup) }
@@ -460,7 +463,7 @@ fun ChatScreen(
                         }
                     }
                     GlassSurface(backdrop = backdrop) {
-                        Text(ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
+                        Text(delegatedTaskTitle ?: ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
                     }
                     if (onReturnToPersonal != null) TextButton(onClick = onReturnToPersonal) { Text("回到小茵") }
                     else GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
@@ -774,9 +777,12 @@ private fun LazyListScope.exchange(
     /** 终态后的两个新运行入口:true 从摘要断点继续,false 按原目标重新开始。 */
     recover: ((Boolean) -> Unit)? = null,
     openReport: (String) -> Unit = {}, openPlayback: (String) -> Unit = {},
+    delegatedTaskTitle: String? = null,
 ) {
     if (ex.goal.isNotEmpty()) item("u$index") {
-        JumpHighlight(highlightKey == "u$index", reduceMotion) { UserBubble(ex.goal, conversationId, key = "u$index") }
+        JumpHighlight(highlightKey == "u$index", reduceMotion) {
+            UserBubble(delegatedTaskTitle ?: ex.goal, conversationId, key = "u$index")
+        }
     }
     val paused = ex.status is ExchangeStatus.Paused || ex.status is ExchangeStatus.WaitingUnlock ||
         ex.status is ExchangeStatus.NeedsTakeover || ex.status is ExchangeStatus.NeedsConfirmation ||
@@ -816,8 +822,12 @@ private fun LazyListScope.exchange(
     } else ""
     item("r$index") {
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
+            // Super-Line: A managed failure stays readable in its delegated conversation, including from the drawer.
+            val failure = if (delegatedTaskTitle != null && ex.status is ExchangeStatus.Failed)
+                com.superline.app.personal.managedTaskFailure(ex.status.reason, ex.goal) else null
             StatusCard(ex.status, stage, vm, ex.recordedRun, loadSource, openSource, openRun, "r$index",
-                recover = recover, goal = ex.goal, receipt = receipt, openReport = openReport, openPlayback = openPlayback)
+                recover = recover, goal = delegatedTaskTitle ?: ex.goal, receipt = receipt, openReport = openReport,
+                openPlayback = openPlayback, managedFailure = failure)
         }
     }
     // 这一轮结束后留在后台运行的那一页:还开着是绿色一行(能关),关了是一句原因
@@ -1185,6 +1195,7 @@ private fun StatusCard(
     key: String,
     recover: ((Boolean) -> Unit)? = null,
     goal: String, receipt: String, openReport: (String) -> Unit, openPlayback: (String) -> Unit,
+    managedFailure: com.superline.app.personal.ManagedTaskFailure? = null,
 ) {
     when (status) {
         ExchangeStatus.Working -> Unit
@@ -1251,11 +1262,15 @@ private fun StatusCard(
             }
         }
         is ExchangeStatus.Failed -> Column(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
-                Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
+            if (managedFailure != null) {
+                com.superline.app.personal.ManagedTaskFailureContent(managedFailure)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
+                    Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
+                }
+                Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
             }
-            Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
             if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }

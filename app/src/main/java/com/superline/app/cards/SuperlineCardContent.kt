@@ -52,6 +52,12 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
         color = MikaTheme.colors.ink)
     if (card.bookingProposalId != null) Body(bookingStatus?.label ?: "暂时无法查看预约状态", strong = true)
     card.recovery?.let { RecoveryPlot(it) }
+    card.trialPlain?.let { Body(it) }
+    card.trialFitLabel?.let { label ->
+        val colors = MikaTheme.colors
+        Text(label, Modifier.background(colors.fill, RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 3.dp),
+            style = MikaType.Label, color = colors.ink)
+    }
     card.sections.filter { it.values.isNotEmpty() }.forEach { section ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             section.label?.let { Body(it, strong = true) }

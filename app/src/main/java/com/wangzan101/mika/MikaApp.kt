@@ -338,6 +338,26 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     internal fun personalStore(medical: Boolean) =
         if (medical || !com.superline.app.bootstrap.ManagedInstallation.enabled) mainPersonalStore else nativePersonalStore
 
+    // Super-Line: Old delegated conversations still carry their original execution goals on disk.
+    internal fun managedPersonalTask(conversationId: String?): com.wangzan101.mika.core.personal.PersonalTask? =
+        if (!com.superline.app.bootstrap.ManagedInstallation.enabled || conversationId == null) null
+        else mainPersonalStore.state.value.tasks.find { it.conversationId == conversationId }
+            ?: nativePersonalStore.state.value.tasks.find { it.conversationId == conversationId }
+
+    internal fun managedConversationTitle(conversationId: String, stored: String?): String? {
+        val task = managedPersonalTask(conversationId) ?: return stored
+        if (stored != null && !com.superline.core.personal.legacyTaskTitle(stored, task.goal)) return stored
+        return com.superline.core.personal.managedTaskTitle(task.title, task.goal)
+    }
+
+    // Super-Line: Resolve the same display title when opening a saved execution record.
+    internal fun managedRunTask(runId: String): com.wangzan101.mika.core.personal.PersonalTask? {
+        if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return null
+        val threadId = taskState.runs.value.firstOrNull { it.runId.value == runId }?.conversationId
+            ?: runStore.all().firstOrNull { it.recordId == runId }?.threadId
+        return managedPersonalTask(threadId)
+    }
+
     // Super-Line: Switch live runtimes while keeping each transcript in its own store.
     private val personalRuntimes = com.superline.app.PersonalRuntimeSlot(
         enabled = { managedInstallation.medicalEnabled.value },

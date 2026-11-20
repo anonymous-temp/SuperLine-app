@@ -621,9 +621,14 @@ private fun MikaRoot(
                 vm = app.chat,
                 check = check,
                 reduceMotion = MikaTheme.reduceMotion,
-                conversations = { ConversationStore.shared(context).list(includeArchived = true) },
+                // Super-Line: Replace earlier generated execution titles in history while keeping user renames.
+                conversations = {
+                    ConversationStore.shared(context).list(includeArchived = true).map { summary ->
+                        summary.copy(title = app.managedConversationTitle(summary.id, summary.title) ?: summary.title)
+                    }
+                },
                 conversationChanges = ConversationStore.shared(context).changes,
-                conversationTitle = { ConversationStore.shared(context).title(it) },
+                conversationTitle = { app.managedConversationTitle(it, ConversationStore.shared(context).title(it)) },
                 search = ConversationStore.shared(context).search,
                 onSettings = { nav.pushFromDrawer(Route.Settings) },
                 // Super-Line: One click opens a dedicated, non-exported patient page.
@@ -682,6 +687,9 @@ private fun MikaRoot(
                             onOpenDrawer = openDrawer,
                             onReturnToPersonal = if (medicalTaskDetail) ::openPersonalChat else null,
                             taskDetail = medicalTaskDetail,
+                            delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
+                                com.superline.core.personal.managedTaskTitle(task.title, task.goal)
+                            },
                             openSettings = { nav.push(Route.Settings) },
                             openRun = { runId = it; nav.push(Route.Run) },
                             openReport = { reportRunId = it; nav.push(Route.Report) },
@@ -828,12 +836,13 @@ private fun MikaRoot(
                     RunStore(context), it, resolveMemory = app.chat::usedMemoryTexts,
                     alive = { run -> app.taskState.runs.value.any { r -> r.runId.value == run } },
                     patientFacing = medical,
+                    managedTask = { app.managedRunTask(it) },
                 ) } }
             if (vm != null) RunTimelineScreen(vm, back) else LaunchedEffect(Unit) { nav.back() }
         }
         Route.Report, Route.Playback -> {
             val id = reportRunId
-            val vm = remember(id) { id?.let { TaskReportViewModel(RunStore(context), it) } }
+            val vm = remember(id) { id?.let { run -> TaskReportViewModel(RunStore(context), run) { app.managedRunTask(run) } } }
             if (vm == null) LaunchedEffect(Unit) { nav.back() }
             else if (nav.current == Route.Report) TaskReportScreen(vm, back,
                 onReplay = { playbackScreenshotId = it; nav.push(Route.Playback) },

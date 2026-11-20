@@ -1317,9 +1317,13 @@ fun ChatWithDrawer(
                     DrawerSearch(
                         outcome.hits.mapNotNull { hit ->
                             val s = byId[hit.id] ?: return@mapNotNull null
+                            // Super-Line: Old search entries may still index the internal opening turn or its failure.
+                            val delegated = (context.applicationContext as? com.wangzan101.mika.MikaApp)?.managedPersonalTask(hit.id)
+                            val privateSnippet = delegated != null && (hit.target == ChatTarget.Message(0, null) ||
+                                hit.target == ChatTarget.Status(0) && delegated.status == "failed")
                             drawerEntry(
                                 s, ui.conversationId, canSwitch, running = hit.id in runningIds,
-                                time = timeOf(s), subtitle = hit.snippet.orEmpty(), target = hit.target,
+                                time = timeOf(s), subtitle = hit.snippet.takeUnless { privateSnippet }.orEmpty(), target = hit.target,
                             )
                         },
                         outcome.searching,

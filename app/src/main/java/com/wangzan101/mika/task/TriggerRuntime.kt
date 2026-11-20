@@ -2,6 +2,8 @@ package com.wangzan101.mika.task
 
 import com.wangzan101.mika.i18n.tr
 import com.superline.app.reminders.canDeliverMedicalReminder
+import com.superline.core.personal.personalReminderId
+import com.superline.core.personal.recordPersonalReminder
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -254,12 +256,28 @@ object TriggerRuntime {
         val conversations = ConversationStore.shared(context)
         // Super-Line: A server reminder has one delivery identity across automatic and manual claims.
         val managed = trigger.id.startsWith("sl-reminder-") && trigger.id == trigger.threadId
-        if (managed) {
-            val installation = (context.applicationContext as MikaApp).managedInstallation
-            if (!canDeliverMedicalReminder(trigger.id, installation.memoryOwner(), installation.medicalEnabled.value)) {
+        val app = context.applicationContext as MikaApp
+        val installation = app.managedInstallation
+        val config = installation.config
+        var inboxAlreadyDelivered = false
+        val messageId = if (managed) {
+            val patient = config?.patient?.id
+            if (patient == null || !canDeliverMedicalReminder(trigger.id, installation.memoryOwner(config), installation.medicalEnabled.value)) {
                 store.mark(key, TriggerWindowState.Skipped)
                 store.remove(trigger.id)
                 return
+            }
+            personalReminderId(patient, trigger.id.substringAfterLast('-').toLong())
+        } else if (installation.medicalEnabled.value &&
+            app.personalStore(medical = true).state.value.tasks.any { it.conversationId == trigger.threadId }
+        ) {
+            "reminder:native:$key"
+        } else null
+        if (messageId != null) {
+            val dueAt = if (managed) trigger.nextAtMs else key.substringAfterLast(':').toLong()
+            app.personalStore(medical = true).update { state ->
+                inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType != "local_reminder" }
+                state.recordPersonalReminder(messageId, text, dueAt, System.currentTimeMillis())
             }
         }
         val identity = if (managed) trigger.id else key
@@ -268,7 +286,8 @@ object TriggerRuntime {
         if (firstDelivery) {
             conversations.append(trigger.threadId, Turn(trigger.goal, text, "succeeded", runId = runId))
         }
-        if (firstDelivery || !managed) notifyLocal(context, trigger.threadId, identity, tr(R.string.trigger_reminder), text)
+        if (!inboxAlreadyDelivered && (firstDelivery || !managed)) notifyLocal(context, if (messageId != null) "personal-main" else trigger.threadId,
+            identity, tr(R.string.trigger_reminder), text, onlyAlertOnce = managed)
         store.mark(key, TriggerWindowState.Delivered)
         store.retireDeliveredOneShots()
     }
@@ -302,7 +321,7 @@ object TriggerRuntime {
         notifyLocal(context, trigger.threadId, key, tr(R.string.trigger_unconfirmed), message)
     }
 
-    private fun notifyLocal(context: Context, threadId: String, key: String, title: String, text: String) {
+    private fun notifyLocal(context: Context, threadId: String, key: String, title: String, text: String, onlyAlertOnce: Boolean = false) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         TaskService.ensureChannels(context)
         val open = PendingIntent.getActivity(context, key.hashCode(),
@@ -314,7 +333,7 @@ object TriggerRuntime {
             runCatching { notifications.notify(key.hashCode(), Notification.Builder(context, TaskService.CHANNEL_RESULT)
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle(title)
                 .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-                .setContentIntent(open).setAutoCancel(true).applyScheduledQuietHours(context).build()) }
+                .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(onlyAlertOnce).applyScheduledQuietHours(context).build()) }
                 .onFailure { Log.w("MikaTrigger", "reminder notification failed", it) }
         }
     }

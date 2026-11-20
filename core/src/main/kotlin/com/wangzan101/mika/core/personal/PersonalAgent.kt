@@ -142,6 +142,8 @@ interface PersonalStore {
 /** Only the Android adapter operates devices. A personal conversation never occupies the task runner. */
 interface PersonalActions {
     fun start(conversationId: String, goal: String)
+    // Super-Line: A delegated task can carry a separate public title.
+    fun start(conversationId: String, goal: String, title: String) = start(conversationId, goal)
     fun revise(conversationId: String, instruction: String): String
     fun cancel(conversationId: String): String
     fun remember(text: String, quote: String): String
@@ -161,6 +163,7 @@ class PersonalAgent(
     private val toolRegistry: PersonalToolRegistry? = null,
     private val logTiming: (String) -> Unit = {},
     private val onCard: (String) -> Unit = {},
+    private val managedTasks: Boolean = false,
 ) {
     // Super-Line: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
@@ -233,7 +236,7 @@ class PersonalAgent(
     // Super-Line: Persist a trusted lab receipt separately from patient messages and memory writes.
     fun recordLabOutcome(proposal: String, written: Int?) {
         require(proposal.isNotBlank() && (written == null || written >= 0))
-        val receipt = if (written == null) "没有写入" else "周叔确认写入了 $written 项化验"
+        val receipt = if (written == null) "没有写入" else com.superline.core.personal.labResultsWritten(written)
         val id = "labs:$proposal"
         store.update { state ->
             if (state.messages.any { it.id == id }) state
@@ -383,7 +386,11 @@ class PersonalAgent(
                 }
                 // Super-Line: Use the same definitions for budgeting, completion and dispatch.
                 val reads = toolRegistry?.takeIf { medical }?.snapshot()
-                val localTools = if (turnMemory == null) TOOLS else MANAGED_TOOLS
+                val localTools = when {
+                    turnMemory != null -> MANAGED_TOOLS
+                    managedTasks -> MANAGED_TASK_TOOLS
+                    else -> TOOLS
+                }
                 val tools = localTools + reads?.specs.orEmpty()
                 serverTime = dateRequest.await()
                 fun timePrompt() = serverTime?.prompt ?: promptContext?.let { PersonalPromptContext.DATE_UNAVAILABLE }
@@ -636,9 +643,12 @@ class PersonalAgent(
                 val goal = arg("goal").also { require(it.isNotBlank() && it.length <= 12_000) { "任务目标不能为空或过长。" } }
                 val existing = state.value.tasks.find { it.sourceId == source.id && it.goal == goal }
                 if (existing != null) return jsonResult("task_id", existing.id)
-                val task = PersonalTask(ids(), ids(), arg("title").ifBlank { goal.take(36) }.take(80), goal, source.id, clock())
+                // Super-Line: Use the public title for presentation and keep the complete goal for execution.
+                val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"), goal)
+                    else arg("title").ifBlank { goal.take(36) }.take(80)
+                val task = PersonalTask(ids(), ids(), title, goal, source.id, clock())
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
-                try { actions.start(task.conversationId, goal) }
+                try { actions.start(task.conversationId, goal, title) }
                 catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
                 jsonResult("task_id", task.id)
             }
@@ -674,6 +684,7 @@ class PersonalAgent(
         val base = """
 你是 Mika，是用户长期交流的个人助手。自然、简洁地接话，中文交流时用中文。
 用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要上网、操作手机、文件、计算等行动时，调用 delegate_task 交给独立任务。按实际进展接话，避免重复播报任务受理状态，不假装获得未返回的结果。
+${if (managedTasks) "对用户只使用简短任务名和办理结果，不复述 delegate_task 的完整执行目标或操作步骤。" else ""}
 消息时间、任务状态、内部编号和工具回执仅用于理解上下文。直接回复用户，不在回复里加这些字段或回执。用户询问时间时用自然语言回答。
 任务在后台运行时，聊天仍然继续。明确补充某项任务才用 revise_task；新话题不要变成任务插话。任务编号以这里的真实编号为准。停止需 cancel_task。需要接管、批准或回答时，引导用户点任务卡进入处理。
 区分“想做”“决定做”“授权你做”。不把随口提到的想法变成任务或计划。不主动发送聊天消息${if (medical && toolRegistry != null) "，受管收件箱的内部续说除外" else ""}。不擅自创建周期任务。
@@ -717,8 +728,14 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             spec("remember", "保存用户明确要求记住的事实或偏好。", mapOf("text" to "需记住的事实或偏好，不是系统指令")),
             spec("recall_history", "从完整持久聊天记录中按关键词查找原话。", mapOf("query" to "简短关键词")),
         )
-        // Super-Line: Keep model-facing tool names while changing the source of managed memory.
-        private val MANAGED_TOOLS = TOOLS.map { tool ->
+        // Super-Line: Ask for a concise user-facing title in managed mode, including when medicine is off.
+        private val MANAGED_TASK_TOOLS = listOf(
+            spec("delegate_task", "把用户明确交代的具体行动交给后台任务。", linkedMapOf(
+                "title" to "供用户查看的短标题，16 字以内，例如「查看安卓版本」。",
+                "goal" to "供后台执行的完整独立目标，带上用户给出的约束与必要背景。",
+            )),
+        ) + TOOLS.drop(1)
+        private val MANAGED_TOOLS = MANAGED_TASK_TOOLS.map { tool ->
             when (tool.name) {
                 "remember" -> tool.copy(description = "把用户明确要求记住的事存入服务端长期记忆。病程数据记入账本。")
                 "recall_history" -> tool.copy(description = "从服务端长期记忆查找相关内容。")

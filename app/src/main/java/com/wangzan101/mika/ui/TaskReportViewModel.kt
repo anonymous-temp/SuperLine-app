@@ -34,12 +34,21 @@ data class TaskReport(
 )
 
 /** 只读运行记录，不持有工具分发器、设备端口或任务执行入口。 */
-class TaskReportViewModel(private val store: RunStore, val runId: String) {
+class TaskReportViewModel(private val store: RunStore, val runId: String,
+    private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
+) {
     fun load(): TaskReport? {
-        val timeline = RunTimelineViewModel(store, runId).load() as? TimelineUi.Ready ?: return null
+        // Super-Line: Keep the execution goal out of the user-facing report on a delegated task.
+        val task = managedTask()
+        val timeline = RunTimelineViewModel(store, runId, managedTask = { task }).load() as? TimelineUi.Ready ?: return null
         val events = store.events(runId)
-        val answer = store.summary(runId)?.answerOrReason
-            ?: events.filterIsInstance<RunEvent.TaskEnded>().lastOrNull()?.answerOrReason.orEmpty()
+        val summary = store.summary(runId)
+        val ended = events.filterIsInstance<RunEvent.TaskEnded>().lastOrNull()
+        val raw = summary?.answerOrReason ?: ended?.answerOrReason.orEmpty()
+        val answer = if (task != null && (summary?.outcome ?: ended?.outcome) == "failed") {
+            val failure = com.superline.app.personal.managedTaskFailure(raw, task.goal)
+            "${failure.summary}\n\n${failure.detail}"
+        } else raw
         val steps = playbackSteps(events)
         val all = steps.flatMapIndexed { index, step -> step.frames.map {
             ReplayFrame(index, it, step.mark.takeIf { _ -> it.after == false })

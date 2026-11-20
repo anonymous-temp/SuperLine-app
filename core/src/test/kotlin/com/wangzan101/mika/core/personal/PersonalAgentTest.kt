@@ -25,8 +25,13 @@ class PersonalAgentTest {
     }
     private class Actions : PersonalActions {
         val started = mutableListOf<Pair<String, String>>()
+        val titles = mutableListOf<String>()
         val revised = mutableListOf<Pair<String, String>>()
         override fun start(conversationId: String, goal: String) { started += conversationId to goal }
+        override fun start(conversationId: String, goal: String, title: String) {
+            titles += title
+            start(conversationId, goal)
+        }
         override fun revise(conversationId: String, instruction: String): String { revised += conversationId to instruction; return "已补充" }
         override fun cancel(conversationId: String) = "已请求停止"
         override fun remember(text: String, quote: String) = "已记住"
@@ -175,7 +180,7 @@ class PersonalAgentTest {
         assertEquals(2, store.state.value.messages.count { it.role == "system" })
         agent.send("刚才的单子处理了吗？")
         runCurrent()
-        assertTrue(systemPrompt.contains("周叔确认写入了 2 项化验"))
+        assertTrue(systemPrompt.contains("已写入 2 项化验结果"))
         assertTrue(systemPrompt.contains("没有写入"))
         assertTrue(systemPrompt.contains("入账后快照"))
         assertEquals("刚才的单子处理了吗？", flatten(history))
@@ -225,6 +230,26 @@ class PersonalAgentTest {
         assertEquals(1, store.state.value.messages.count { it.role == "assistant" && it.taskId == task.id })
         assertFalse(store.state.value.messages.single { it.role == "assistant" && it.taskId == task.id }.systemType != null)
         assertTrue(store.state.value.tasks.single().delivered)
+    }
+
+    // Super-Line: Drive a managed delegation through the model tool, store and Android port.
+    @Test fun managedDelegationKeepsTheExecutionGoalSeparateFromTheTitle() = runTest {
+        val store = Store()
+        val actions = Actions()
+        val goal = "在用户手机上打开设置，进入关于手机查看安卓版本"
+        val model = Model { history ->
+            if (history.last().role == Role.User)
+                call("c1", "delegate_task", """{"title":"$goal","goal":"$goal"}""")
+            else text("正在查看。")
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, actions, managedTasks = true)
+        agent.send("帮我查一下手机的安卓版本")
+        runCurrent()
+        val task = store.state.value.tasks.single()
+        assertEquals(goal, actions.started.single().second)
+        assertEquals("查看安卓版本", actions.titles.single())
+        assertEquals(actions.titles.single(), task.title)
+        assertEquals("查看安卓版本", store.state.value.messages.single { it.role == "task" }.text)
     }
 
     @Test fun explicitAmendmentTargetsOwnedTaskWithoutCreatingNewOne() = runTest {

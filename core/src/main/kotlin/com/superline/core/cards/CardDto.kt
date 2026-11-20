@@ -36,10 +36,14 @@ data class CardDto(
     val recovery: RecoveryCard? = null,
     val source: CardSource? = null,
     val bookingProposalId: String? = null,
+    val trialPlain: String? = null,
+    val trialFitLabel: String? = null,
 ) {
     fun plainText() = buildList {
         add(title)
         recovery?.let { add("估计"); addAll(it.summary()) }
+        trialPlain?.let(::add)
+        trialFitLabel?.let(::add)
         sections.forEach { section ->
             section.label?.let(::add)
             addAll(section.values)
@@ -82,12 +86,25 @@ data class CardDto(
                 }
                 "push.trial" -> {
                     data.text("trial_id")
-                    contents(
-                        section(null, data.text("title").takeIf { it != title }.orEmpty()),
-                        CardSection("可能适合之处", data.strings("why").ifEmpty { listOf("暂无说明") }),
-                        CardSection("待核实", data.strings("unknown").ifEmpty { listOf("暂无待核实条目") }),
-                        section("下一步", data.text("next_step")),
-                    )
+                    val match = data["match"] as? JsonObject
+                    val plain = data.optionalText("plain")?.replace(Regex("""\s+"""), " ")
+                    val fitStatus = data.optionalText("fit_status")
+                    val matchLabel = match?.optionalText("label")
+                    val blocks = match?.get("blocks")
+                    val questions = (data["open_questions"] as? JsonArray) ?: match?.get("open_questions")
+                    val v2 = listOf("plain", "fit_status", "match", "open_questions").any(data::containsKey)
+                    val sections = buildList {
+                        if (v2) {
+                            add(CardSection("主要不符合", trialRows(blocks, "label", "text", "criterion")))
+                            add(CardSection("还需要补的资料", trialRows(questions, "question", "label", "text", "needs")))
+                        } else {
+                            add(section(null, data.optionalText("title")?.takeIf { it != title }.orEmpty()))
+                            add(CardSection("可能适合之处", trialRows(data["why"])))
+                            add(CardSection("待核实", trialRows(data["unknown"])))
+                        }
+                        data.optionalText("next_step")?.let { add(section("下一步", it)) }
+                    }.filter { it.values.isNotEmpty() }
+                    CardDto(id, title, sections, trialPlain = plain, trialFitLabel = if (v2) trialFitLabel(fitStatus, matchLabel) else null)
                 }
                 "receipt" -> contents(
                     section(null, data.text("what").takeIf { it != title }.orEmpty()),
@@ -116,6 +133,23 @@ data class CardDto(
             }
         }
 
+        private fun trialFitLabel(status: String?, label: String?): String = when (status) {
+            "possible" -> "可能符合"
+            "ineligible" -> "不符合"
+            "unknown" -> "待确认"
+            else -> label?.takeIf { it in setOf("可能符合", "不符合", "待确认") } ?: "待确认"
+        }
+
+        private fun trialRows(value: JsonElement?, vararg titleKeys: String): List<String> =
+            (value as? JsonArray).orEmpty().take(512).mapNotNull { row ->
+                when (row) {
+                    is JsonObject -> listOfNotNull(titleKeys.firstNotNullOfOrNull(row::optionalText), row.optionalText("reason"))
+                        .distinct().joinToString("：").takeIf(String::isNotBlank)
+                    is JsonPrimitive -> row.takeIf { it.isString }?.content?.trim()?.takeIf(String::isNotBlank)
+                    else -> null
+                }
+            }
+
         private fun recovery(data: JsonObject): RecoveryCard {
             require(data.text("note") == "估计")
             val weeks = data.numbers("weeks")
@@ -139,6 +173,8 @@ data class CardDto(
 }
 
 private fun section(label: String?, vararg values: String) = CardSection(label, values.filter(String::isNotBlank))
+private fun JsonObject.optionalText(key: String) = (get(key) as? JsonPrimitive)
+    ?.takeIf { it.isString }?.content?.trim()?.takeIf(String::isNotBlank)
 private fun JsonObject.text(key: String, empty: Boolean = false) = (get(key) as? JsonPrimitive)
     ?.takeIf { it.isString && (empty || it.content.isNotBlank()) }?.content ?: invalid()
 private fun JsonObject.obj(key: String) = get(key) as? JsonObject ?: invalid()

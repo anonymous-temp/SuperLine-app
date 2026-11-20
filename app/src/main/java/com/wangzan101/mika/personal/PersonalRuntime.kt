@@ -77,6 +77,12 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             app.conversations.setTitle(conversationId, goal.take(50))
             TaskService.start(app, goal, conversationId)
         }
+        // Super-Line: Give the same short title to the drawer and the personal task card.
+        override fun start(conversationId: String, goal: String, title: String) {
+            if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return start(conversationId, goal)
+            app.conversations.setTitle(conversationId, title)
+            TaskService.start(app, goal, conversationId)
+        }
         override fun revise(conversationId: String, instruction: String): String {
             val run = app.taskState.run(conversationId) ?: error("任务还未就绪或已经结束，请先查看任务详情。")
             require(run.state.value !is TaskState.Terminal) { "任务已结束，请明确交代新的任务。" }
@@ -111,6 +117,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     private val readTools = managed?.readTools
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
         promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
+        managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
         // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
         onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
         logTiming = { android.util.Log.d("SuperLineTurn", it) },

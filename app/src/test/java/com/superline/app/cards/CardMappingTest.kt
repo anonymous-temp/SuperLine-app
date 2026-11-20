@@ -50,4 +50,33 @@ class CardMappingTest {
             assertEquals(if (type == "confirm.booking") "prop_abc" else null, card.bookingProposalId)
         }
     }
+
+    @Test fun rendersTrialV2AndSuppressesLegacySections() {
+        val card = trial("""{"trial_id":"NCT04972669","plain":"研究盆底肌训练。\n还需核对病历。","fit_status":"ineligible",
+            "match":{"label":"可能符合","blocks":[{"label":"排除标准","reason":"病历中已有这项记录"}]},
+            "open_questions":["最近的用药清单"],"why":["旧版理由"],"unknown":["旧版问题"]}""")
+        assertEquals("""
+            标题
+            研究盆底肌训练。 还需核对病历。
+            不符合
+            主要不符合
+            排除标准：病历中已有这项记录
+            还需要补的资料
+            最近的用药清单
+        """.trimIndent(), card.plainText())
+    }
+
+    @Test fun usesMatchLabelAndOmitsEmptyTrialSectionsForBothVersions() {
+        val v2 = trial("""{"trial_id":"SLT-0007","match":{"label":"可能符合","blocks":[]},
+            "open_questions":[],"why":["旧版理由"],"unknown":["旧版问题"]}""")
+        assertEquals("可能符合", v2.trialFitLabel)
+        assertTrue(v2.sections.isEmpty())
+        val legacy = trial("""{"trial_id":"SLT-0007","title":"标题","why":[],"unknown":[""],"next_step":"询问研究医生"}""")
+        assertNull(legacy.trialFitLabel)
+        assertEquals("标题\n下一步\n询问研究医生", legacy.plainText())
+    }
+
+    private fun trial(data: String) = CardDto.decode(id, Json.parseToJsonElement(
+        """{"card_id":"$id","type":"push.trial","title":"标题","created_at":"2026-11-20T08:30:00+08:00","data":$data}""",
+    ).jsonObject)
 }
