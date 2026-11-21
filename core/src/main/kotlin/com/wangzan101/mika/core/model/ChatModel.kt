@@ -1,7 +1,7 @@
 package com.wangzan101.mika.core.model
 
 // Super-Line: Options apply to one generation, including its transport retries.
-data class ChatRequestOptions(val function: String? = null, val thinking: Boolean? = null) {
+data class ChatRequestOptions(val function: String? = null, val thinking: Boolean? = null, val jsonObject: Boolean = false) {
     internal fun restricted(tools: List<ToolSpec>) = function?.let { name ->
         listOf(tools.single { it.name == name })
     } ?: tools

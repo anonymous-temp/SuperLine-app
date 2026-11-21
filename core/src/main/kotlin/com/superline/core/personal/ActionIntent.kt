@@ -6,8 +6,6 @@ import com.wangzan101.mika.core.model.Part
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
-import java.time.DayOfWeek
 import kotlinx.serialization.json.*
 
 /** A single authorized command. Contextual arguments are bound only after model selection. */
@@ -15,6 +13,8 @@ internal data class ActionIntent(
     val source: String, val index: Int, val tool: String, val args: JsonObject = JsonObject(emptyMap()),
     val clarification: String? = null,
     val words: String = "",
+    val force: Boolean = false,
+    val classified: Boolean = false,
     val trialCandidates: Map<String, String> = emptyMap(),
 ) {
     fun accepts(call: Part.ToolCall): Boolean {
@@ -63,10 +63,14 @@ internal object PatientActions {
     private val retry = Regex("(?:上次(?:试验)?核对失败了?[，, ]*)?再试一(?:次|下)")
     private val trialCommand = Regex("(?:逐条)?核对(?:一下)?(?:.*(?:试验|这一项|那一项|这项|那项|条件|入组|标准).*|[.…]*|\\s*(?:NCT|SLT-|ChiCTR).*)", RegexOption.IGNORE_CASE)
     private val repeatCheck = Regex("""(?:再核对|重新核对|再核|(?:还是要)?重跑|再查一遍)(?:一次|一遍|一下)?\s*(?:(?:这(?:一)?项|这个|该|上次的|刚才的)(?:试验|核对)?|(?:NCT[0-9]{8}|ChiCTR[0-9]+|SLT-[0-9]+)(?:这个试验)?)?\s*(?:[，, ]*我同意)?""", RegexOption.IGNORE_CASE)
-    fun forceTrial(words: String) = repeatCheck.matches(words) && (words.startsWith("重新核对") || words.startsWith("还是要重跑"))
-    fun repeatTrial(words: String) = retry.matches(words) || repeatCheck.matches(words)
+    private val explicitRerun = Regex("""(?:资料有更新[，, ]*请?|请)?(?:重新(?:发起(?:一次)?)?核对|(?:我)?还是要重跑|资料有更新[，, ]*请?再核对)(?:一次)?(?:这个试验|这项试验)?(?:[，, ]*我同意)?""")
+    fun forceTrial(words: String) = explicitRerun.matches(words) ||
+        repeatCheck.matches(words) && (words.startsWith("重新核对") || words.startsWith("还是要重跑"))
+    fun repeatTrial(words: String) = retry.matches(words) || repeatCheck.matches(words) || forceTrial(words)
     private val ordinal = Regex("第($number)(?:项|个)")
     private val namedPointer = Regex("""(?:核对|[，,])\s*([A-Za-z0-9一-鿿 /-]+?)(?:那一?项|这一?项)$""")
+    fun hasOrdinal(words: String) = ordinal.containsMatchIn(words) || "上面那个" in words
+
     fun trialSelection(words: String, choices: Map<String, String>): Map<String, String> {
         val indexes = ordinal.findAll(words).map { whole(it.groupValues[1]) }.toList()
         val index = if ("上面那个" in words) 1 else indexes.singleOrNull()
@@ -92,10 +96,20 @@ internal object PatientActions {
     fun conversationPart(words: String) = extraChat.find(words)?.let { words.substring(it.range.last + 1) }
     private val booking = Regex("(?:预约|约)(?:一下)?(?:[，,：:\\s]*(?:下|本|这|周|星期|礼拜|今|明|后|早|晚|午|抽|采|验|打针|注射|门诊|复诊|检查|[0-9一二三四五六七八九十]).*)?")
     private val bookingRequest = Regex("(?:请您?|麻烦你?|帮我|给我|替我|再帮我)(?:帮我)?(?:预约|约).*")
-    private val dateWords = Regex("""\d{4}-\d\d-\d\d|今天|明天|后天|(?:下周|周|星期)[一二三四五六日天]""")
-    private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?($number)(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
+    private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?\\s*($number)\\s*(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
     fun blocked(words: String) = isQuestion(words) || !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+
+    // Past-tense context and an emphatic "still" can precede a fresh request in the same turn.
+    // Remove only these contextual words when deciding whether to consult the private classifier.
+    private val pastContext = Regex("(?:记住|预约|核对|打开)(?:过|了)")
+    private val renewedRequest = Regex("请|帮我|麻烦|重新|重跑|再办|再查|再核对|还是要")
+    fun canClassifyCommand(words: String): Boolean {
+        if (!blocked(words)) return true
+        if (isQuestion(words) || !renewedRequest.containsMatchIn(words)) return false
+        val remaining = pastContext.replace(words, "").replace("还是要", "要")
+        return !negative.containsMatchIn(remaining)
+    }
 
     fun withdrawal(words: String) = Regex("先别办|先别设|先别约|先别记|算了|撤回|不用了|不要再办|取消刚才").containsMatchIn(words)
 
@@ -138,7 +152,7 @@ internal object PatientActions {
         if (blocked(answer)) return null
         val value = clean(answer)
         val fits = when (prior.tool) {
-            "booking_propose" -> hasScheduleHint(value) && Regex(
+            "booking_propose", "sched_constraints" -> hasScheduleHint(value) && Regex(
                 "(?:(?:就|选|定在|改到|下个|下|本|这|周|星期|礼拜|工作日|开诊日|今|明|后|天|早晨|早上|上午|中午|下午|晚上|早|晚|" +
                     "抽血|验血|采血|打针|复诊|门诊|注射|的|半|点|时|分|年|月|日|号|$number)|[-/:：，,\\s])+"
             ).matches(value)
@@ -190,7 +204,7 @@ internal object PatientActions {
             return listOf(ActionIntent(id, 0, "trial_match_start", words = cmd))
         }
         if (bookingRequest.matches(actionWords.trim()) || booking.matches(cmd) || Regex(".*(?:抽血|验血|采血|复诊|注射|打针).*[，, ]+(?:请)?出(?:预约)?方案").matches(cmd)) {
-            return listOf(ActionIntent(id, 0, "booking_propose", words = cmd))
+            return listOf(ActionIntent(id, 0, "booking_propose", words = cmd.replaceFirst(Regex("^(预约|约)一下"), "$1")))
         }
         if (cmd.startsWith("提醒我") || cmd == "提醒") {
             val target = cmd.removePrefix("提醒我").trim()
@@ -212,24 +226,18 @@ internal object PatientActions {
     }
 
     private fun slot(words: String, today: LocalDate?): Pair<LocalDate, String>? {
-        val day = dateWords.findAll(words).singleOrNull()?.value ?: return null
-        val date = when (day) {
-            "今天" -> today
-            "明天" -> today?.plusDays(1)
-            "后天" -> today?.plusDays(2)
-            else -> if (day.first().isDigit()) runCatching { LocalDate.parse(day) }.getOrNull() else today?.let {
-                val weekday = DayOfWeek.of("一二三四五六日天".indexOf(day.last()).coerceAtMost(6) + 1)
-                if (day.startsWith("下周")) it.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(1).plusDays(weekday.value - 1L)
-                else it.with(TemporalAdjusters.nextOrSame(weekday))
-            }
-        } ?: return null
-        val m = clockWords.findAll(words).singleOrNull() ?: return null
+        val date = ScheduleBinding.date(words, today) ?: return null
+        return date to (explicitTime(words) ?: return null)
+    }
+
+    fun explicitTime(words: String): String? {
+        val m = clockWords.findAll(ScheduleBinding.withoutDates(words)).singleOrNull() ?: return null
         val (period, hour, minutes, fraction) = m.destructured
         val h = whole(hour) ?: return null
         val min = when { minutes.isNotEmpty() -> minutes.toInt(); fraction == "半" -> 30; fraction.isEmpty() -> 0
             else -> whole(fraction.removeSuffix("分")) ?: return null }
         val hh = if (period in setOf("下午", "晚上", "晚") && h in 1..11) h + 12 else h
         val time = runCatching { LocalTime.of(hh, min) }.getOrNull() ?: return null
-        return date to time.format(DateTimeFormatter.ofPattern("HH:mm"))
+        return time.format(DateTimeFormatter.ofPattern("HH:mm"))
     }
 }

@@ -453,7 +453,9 @@ private fun MikaRoot(
         root = if (managed && personalStart) Route.Personal else Route.Chat,
     )
     val chatUi by app.chat.ui.collectAsState()
-    val medicalTasks = if (medical) app.personal.state.collectAsState().value.tasks else emptyList()
+    // Super-Line: The managed drawer uses the last accepted phone handoff and live accessibility.
+    val personalState = if (managed || medical) app.personal.state.collectAsState().value else null
+    val medicalTasks = personalState?.tasks.orEmpty().takeIf { medical }.orEmpty()
     val medicalTaskDetail = medicalTasks.any { it.conversationId == chatUi.conversationId }
     fun openRegularChat() = nav.show(Route.Chat)
     fun openPersonalChat() = nav.show(Route.Personal)
@@ -636,7 +638,10 @@ private fun MikaRoot(
                     { page -> PatientPageActivity.open(context, page) }
                 } else null,
                 patientPageTitle = installation::patientPageTitle,
-                onPhoneSetup = if (managed) ({ onFix(Fix.OpenPhoneSetup) }) else null,
+                phoneStatus = personalState?.let { com.superline.app.personal.drawerPhoneStatus(check, it) },
+                onPhoneSetup = if (managed) ({
+                    onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup)
+                }) else null,
                 onPersonalChat = if (nav.current == Route.Chat && managed) ::openPersonalChat else null,
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },

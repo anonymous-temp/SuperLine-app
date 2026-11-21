@@ -30,6 +30,8 @@ object ActionReplyPolicy {
     const val busy = "正在办…"
     private val nativeCardClaims = listOf("放在确认卡上", "放到确认卡", "在卡上确认", "确认卡已弹", "已弹出确认卡",
         "已生成确认卡", "已开始核对", "开始核对", "正在核对", "约好了", "已提交预约", "预约成功", "时段已锁定")
+    private val readPromises = listOf("我现在去查", "现在就去查", "现在帮您查", "马上帮您查", "马上帮你查",
+        "马上去查", "这就查", "这就去查", "这就帮您查", "这就帮你查", "我现在就查", "我现在查一下")
     private val claims = listOf("设好了", "设好啦", "已经设", "已设", "设好提醒", "会提醒", "后提醒您", "后提醒你", "后叫您",
         "记住了", "已记住", "记下了", "已记下", "记好了", "已保存", "正在保存", "约好了", "已经约", "已预约",
         "预约好了", "预约成功", "已提交预约", "已经提交", "时段已锁定", "在卡上确认", "卡上换时间", "确认卡已弹",
@@ -41,7 +43,7 @@ object ActionReplyPolicy {
         "已经开始核对", "正在逐条核对", "已启动核对", "已创建", "已写入", "已登记", "正在写入",
         "已在办理", "正在办理", "要重跑", "已重新提交", "已经在核对", "好了告诉您", "好了告诉你",
         "先停下", "已停下", "已停止", "已取消", "停下了", "停止了", "取消了",
-        "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理") + nativeCardClaims
+        "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理") + nativeCardClaims + readPromises
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
     private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
     private const val obsoleteFallback = "这轮没有可核实的办理结果"
@@ -134,18 +136,18 @@ object ActionReplyPolicy {
     }
 
     /** A read can establish an existing preference or run, never a new write in this turn. */
-    internal fun readAnswer(question: String, tool: String, result: Part.ToolResult): String? {
+    internal fun readAnswer(question: String, tool: String, result: Part.ToolResult, recallRequested: Boolean = false): String? {
         if (result.isError) return null
         val envelope = parseObject(result.content) ?: return null
         // The managed recall_history adapter returns server recall text in this field.
         // Local transcript search uses "history", which cannot attest to a saved preference.
-        if (tool == "recall_history" && ("记" in question || "喜欢" in question)) {
+        if (tool == "recall_history" && (recallRequested || "记" in question || "喜欢" in question)) {
             return envelope.wireString("memory")?.takeIf(String::isNotBlank)?.take(1500)
         }
         if (envelope["ok"] != JsonPrimitive(true)) return null
         val data = envelope["data"] as? JsonObject ?: return null
         if (data["truncated"] == JsonPrimitive(true)) return null
-        if (tool == "mem_recall" && ("记" in question || "喜欢" in question)) {
+        if (tool == "mem_recall" && (recallRequested || "记" in question || "喜欢" in question)) {
             return memoryRecallAnswer(envelope)
         }
         if (tool == "trial_match_result" && "核对" in question) {

@@ -1,0 +1,119 @@
+package com.superline.core.personal
+
+import com.superline.core.mcp.wireString
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+/** Only the date, service and offered times from an actual scheduling exchange survive the turn. */
+@Serializable
+data class ScheduleEvidence(val date: String, val service: String? = null, val times: List<String> = emptyList())
+
+internal object ScheduleBinding {
+    private const val digits = "[0-9零〇一二两三四五六七八九十]+"
+    private val dates = Regex("""\d{4}-\d{2}-\d{2}|(?:($digits)月)?($digits)[号日]|大后天|今天|今早|今晚|明天|明早|明晚|后天|(?:下下|下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]""")
+    private val vague = Regex("开诊日|工作日|换一天|另一天|其他日子|过几天|改天|最近几天|月底|月初|周末|下个?月|下旬|上旬|中旬|(?:周|星期|礼拜)(?![一二三四五六日天])")
+    fun withoutDates(words: String) = dates.replace(words, " ")
+    private val weekdays = "一二三四五六日天"
+    private fun number(s: String) = parseQuantity(s)?.intValueExact()
+
+    /** A mentioned but ambiguous/invalid date must never fall back to an earlier receipt. */
+    fun date(words: String, today: LocalDate?, previous: ScheduleEvidence? = null): LocalDate? {
+        if (Regex("上+(?:周|星期|礼拜)|(?:上|下|本|这)个?月|去年|明年|[0-9一二〇零三四五六七八九]年").containsMatchIn(words)) return null
+        val matches = dates.findAll(words).map { it.value }.toList()
+        if (vague.containsMatchIn(dates.replace(words, ""))) return null
+        if (matches.isEmpty()) {
+            if (previous == null) return null
+            val time = PatientActions.explicitTime(words)?.removePrefix("0")
+            val datesOffered = previous.times.filter { time != null && it.substringAfterLast(' ').removePrefix("0") == time }
+                .map { if (' ' in it) it.substringBefore(' ') else previous.date }.distinct()
+            val day = if (datesOffered.isEmpty()) previous.date else datesOffered.singleOrNull() ?: return null
+            return runCatching { LocalDate.parse(day) }.getOrNull()
+        }
+        return runCatching {
+            matches.map { day ->
+                if ('-' in day) LocalDate.parse(day) else {
+                    val anchor = today ?: return null
+                    when {
+                        day in setOf("今天", "今早", "今晚") -> anchor
+                        day in setOf("明天", "明早", "明晚") -> anchor.plusDays(1)
+                        day == "后天" -> anchor.plusDays(2)
+                        day == "大后天" -> anchor.plusDays(3)
+                        day.any { it in "周星期拜" } -> {
+                            val weekday = DayOfWeek.of(weekdays.indexOf(day.last()).coerceAtMost(6) + 1)
+                            val weeks = when {
+                                day.startsWith("下下") -> 2L
+                                day.startsWith("下") -> 1L
+                                day.startsWith("本") || day.startsWith("这") -> 0L
+                                else -> return@map anchor.with(TemporalAdjusters.nextOrSame(weekday))
+                            }
+                            anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(weeks).plusDays(weekday.value - 1L)
+                        }
+                        else -> {
+                            val parts = day.dropLast(1).split("月")
+                            val month = if (parts.size == 2) number(parts.first()) ?: return null else anchor.monthValue
+                            val result = LocalDate.of(anchor.year, month, number(parts.last()) ?: return null)
+                            if (result >= anchor) result else if (parts.size == 2) LocalDate.of(anchor.year + 1, month, result.dayOfMonth)
+                            else anchor.plusMonths(1).withDayOfMonth(result.dayOfMonth)
+                        }
+                    }
+                }
+            }.distinct().singleOrNull()
+        }.getOrNull()
+    }
+
+    private val serviceNames = mapOf(
+        "lab" to Regex("抽血|采血|验血"), "inject" to Regex("打针|注射"), "clinic" to Regex("复诊|门诊|挂号")
+    )
+    fun services(words: String, previous: ScheduleEvidence?) =
+        serviceNames.filterValues { it.containsMatchIn(words) }.keys.ifEmpty { setOfNotNull(previous?.service) }
+    private val clock = Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
+
+    fun times(data: JsonObject, date: String, service: String?): List<String> {
+        val found = linkedSetOf<String>()
+        fun visit(node: JsonElement, available: Boolean) {
+            when (node) {
+                is JsonPrimitive -> if (available && clock.matches(node.content)) found += node.content
+                is JsonArray -> node.forEach { visit(it, available) }
+                is JsonObject -> {
+                    if (node.wireString("date")?.let { it != date } == true ||
+                        service != null && node.wireString("service")?.let { it != service } == true ||
+                        node["available"] == JsonPrimitive(false) || node["open"] == JsonPrimitive(false) ||
+                        node.wireString("status") in setOf("closed", "full", "booked")) return
+                    val remaining = (node["remaining"] as? JsonPrimitive)?.intOrNull
+                    if (remaining != null && remaining <= 0) return
+                    val open = available || node["available"] == JsonPrimitive(true) || node["open"] == JsonPrimitive(true) ||
+                        node.wireString("status") in setOf("available", "open") || remaining != null
+                    node.forEach { (key, value) ->
+                        when {
+                            key in setOf("available_times", "open_times", "open_slots", "times") -> visit(value, true)
+                            open && key == "time" -> visit(value, true)
+                            key in setOf("closed", "unavailable_times", "booked") -> Unit
+                            key in setOf("lab", "inject", "clinic") && service != null && key != service -> Unit
+                            value is JsonObject || value is JsonArray -> visit(value, available)
+                        }
+                    }
+                }
+            }
+        }
+        visit(data, false)
+        return found.toList()
+    }
+
+    fun bookingArgs(args: JsonObject, date: LocalDate, time: String, services: Set<String>): JsonObject? {
+        val items = args["items"] as? JsonArray ?: return null
+        if (items.size != services.size) return null
+        if (services.size > 1 && items.map { (it as? JsonObject)?.wireString("service") }.toSet() != services) return null
+        val bound = items.map {
+            val item = it as? JsonObject ?: return null
+            JsonObject(item + buildJsonObject {
+                put("date", date.toString())
+                put("time", time)
+                services.singleOrNull()?.let { put("service", it) }
+            })
+        }
+        return JsonObject(args + ("items" to JsonArray(bound)))
+    }
+}

@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 /** Propagates the native idempotency key without adding model-controlled schema fields. */
-internal class ActionDispatch(val requestId: String, val recordActualId: (String) -> Unit) :
+internal class ActionDispatch(val requestId: String, val forcedTrial: String?, val recordActualId: (String) -> Unit) :
     AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ActionDispatch>
 }
@@ -23,6 +23,7 @@ internal class ActionDispatch(val requestId: String, val recordActualId: (String
 internal class PersonalActionTurn(
     private val store: PersonalStore, private val owner: String?, private val current: () -> Boolean,
     private val patient: PersonalMessage, private val today: LocalDate?, private val tools: List<ToolSpec>,
+    private val priorSchedule: ScheduleEvidence?,
     private val reads: ReadToolTurn?, private val memory: PersonalMemory?,
     private val choose: suspend (ActionIntent, ToolSpec, Boolean) -> ModelReply,
     private val local: suspend (Part.ToolCall, String?) -> Part.ToolResult,
@@ -32,6 +33,8 @@ internal class PersonalActionTurn(
     private val accept: (Part.ToolCall, Part.ToolResult) -> Unit,
 ) {
     var trialReferences: Map<String, String> = emptyMap()
+        private set
+    var focusedTrial: String? = null
         private set
     private var repaired = false
     private var generations = 0
@@ -62,17 +65,17 @@ internal class PersonalActionTurn(
     private suspend fun resolveTrial(original: ActionIntent): String {
         val previous = priorTrialReply()
         val screenedBefore = previous?.trialChoices.orEmpty()
-        val recommendation = previous?.text.orEmpty()
-        // Keep the displayed order when the assistant presents a subset or reorders the screen.
-        fun displayed(choices: Map<String, String>) = choices.mapNotNull { (id, title) ->
-            val position = listOf(id, title).filter(String::isNotBlank)
-                .map { recommendation.indexOf(it, ignoreCase = true) }.filter { it >= 0 }.minOrNull()
-            position?.let { (id to title) to it }
-        }.sortedBy { it.second }.map { it.first }.toMap()
-        val priorTrials = displayed(screenedBefore).ifEmpty { screenedBefore }
+        val priorTrials = previous?.displayedTrials()?.ifEmpty { screenedBefore }.orEmpty()
         val explicit = PatientActions.trialId.findAll(original.words).map { it.value }.toSet()
-        val ref = explicit.singleOrNull() ?: priorTrials.keys.singleOrNull()
+        val focus = previous?.focusedTrial?.takeIf { it in priorTrials && !PatientActions.hasOrdinal(original.words) &&
+            (PatientActions.repeatTrial(original.words) || original.force || original.tool == "trial_match_result") }
+        val ref = explicit.singleOrNull() ?: PatientActions.trialSelection(original.words, priorTrials).keys.singleOrNull() ?: focus
         val query = buildJsonObject { ref?.let { put("trial_id", it) } }
+        if (original.tool == "trial_match_result") {
+            val spec = tools.singleOrNull { it.name == original.tool } ?: return "现在取不到核对进度。"
+            // Request the named reader, then pin its reference even if the model answers with prose.
+            try { choose(original.copy(args = query), spec, false) } catch (_: ModelError) { }
+        }
         val data = readData("trial_match_result", query)
         val records = (data?.get("runs") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
         val known = records.mapNotNull { it.wireString("trial_id") }.toSet()
@@ -83,12 +86,25 @@ internal class PersonalActionTurn(
                 return "暂时查不到完整的核对记录。"
             if (retryOnly && known.isEmpty() && priorTrials.isEmpty() && explicit.isEmpty())
                 return "还查不到此前要重试的试验，请告诉我试验名称或登记号。"
-            if (known.size > 1 && explicit.isEmpty() && priorTrials.keys.intersect(known).size != 1) return "您想核对哪项试验？请告诉我登记号。"
+            if (retryOnly && known.size > 1 && explicit.isEmpty() && original.words == "再试一次")
+                return "此前有多项核对，您要重试哪一项？请告诉我登记号。"
+            if (known.size > 1 && ref == null && explicit.isEmpty() && priorTrials.keys.intersect(known).size != 1) return "您想核对哪项试验？请告诉我登记号。"
             if (original.tool == "trial_match_result") {
-                val target = priorTrials.keys.intersect(known).singleOrNull() ?: known.singleOrNull()
+                val target = ref ?: priorTrials.keys.intersect(known).singleOrNull() ?: known.singleOrNull()
                 val row = records.firstOrNull { it.wireString("trial_id") == target }
-                return row?.let { ActionReplyPolicy.sentence(original, ActionReplyPolicy.trial(it, target,
-                    it.wireString("status") == "awaiting_confirmation")) } ?: "暂时查不到这项核对的进度。"
+                if (row == null) return "暂时查不到这项核对的进度。"
+                val receipt = ActionReplyPolicy.trial(row, target, row.wireString("status") == "awaiting_confirmation")
+                val status = ActionReplyPolicy.sentence(original, receipt)
+                if (receipt.stage != "trial_done") return status
+                val result = row["result"] as? JsonObject
+                val summary = row.wireString("result_summary") ?: row.wireString("summary") ?: result?.wireString("summary")
+                    ?: when (row.wireString("verdict") ?: result?.wireString("verdict")) {
+                        "eligible", "met" -> "初步符合"
+                        "ineligible", "not_met" -> "不符合"
+                        "uncertain", "unknown" -> "待确认"
+                        else -> null
+                    }
+                return status + (summary?.let { "结果是${it.take(300).trimEnd('。')}。" } ?: "")
             }
         }
         val preferred = when {
@@ -101,10 +117,12 @@ internal class PersonalActionTurn(
         val candidates = if (preferred.isNotEmpty()) preferred.associateWith { priorTrials[it].orEmpty() } else {
             val screened = readData("trial_prescreen")?.let(::trialChoices).orEmpty()
             val verified = screened.ifEmpty { known.associateWith { "" } }
-            displayed(verified)
+            previous?.displayedTrials(verified).orEmpty()
         }
         trialReferences = candidates
-        val selection = if (explicit.size == 1) candidates else PatientActions.trialSelection(original.words, candidates)
+        val selection = PatientActions.trialSelection(original.words, candidates).let { matched ->
+            if (focus != null && matched.size > 1 && focus in matched) matched.filterKeys { it == focus } else matched
+        }
         // A model guess can never disambiguate several rows. Keep the list for the user's follow-up.
         val intent = original.copy(trialCandidates = selection.takeIf { it.size == 1 }.orEmpty())
         return perform(intent, records, canRecover = data?.completeTrialRuns() == true)
@@ -114,9 +132,13 @@ internal class PersonalActionTurn(
         val spec = tools.singleOrNull { it.name == intent.tool }
             ?: return "当前无法使用这项功能。"
         if (owner == null || !current()) return "当前无法确认这项功能的使用状态。"
+        val booking = intent.tool == "booking_propose"
+        val date = if (booking) ScheduleBinding.date(intent.words, today, priorSchedule) else null
+        val time = if (booking) PatientActions.explicitTime(intent.words) else null
+        val services = if (booking) ScheduleBinding.services(intent.words, priorSchedule) else emptySet()
         val contextual = intent.tool in setOf("booking_propose", "trial_match_start")
         val needsQuestion = when (intent.tool) {
-            "booking_propose" -> !PatientActions.hasScheduleHint(intent.words)
+            "booking_propose" -> date == null || time == null || services.isEmpty()
             "trial_match_start" -> intent.trialCandidates.isEmpty()
             else -> false
         }
@@ -140,20 +162,32 @@ internal class PersonalActionTurn(
             val args = parseObject(candidate.argsJson) ?: return null
             val businessCall = if (contextual && args.wireString("reason") != null)
                 candidate.copy(argsJson = JsonObject(args - "reason").toString()) else candidate
-            return businessCall.takeIf(intent::accepts)
+            // Force is app-owned even if a provider echoes it despite the restricted schema.
+            if (intent.tool == "trial_match_start") {
+                val target = args.wireString("trial_id")
+                if (target !in intent.trialCandidates || args.keys.any { it !in setOf("trial_id", "force", "reason") }) return null
+                return candidate.copy(argsJson = buildJsonObject { put("trial_id", target) }.toString())
+            }
+            val boundCall = if (booking) {
+                val proposed = parseObject(businessCall.argsJson) ?: return null
+                val bound = ScheduleBinding.bookingArgs(proposed, date ?: return null, time ?: return null, services) ?: return null
+                businessCall.copy(argsJson = bound.toString())
+            } else businessCall
+            return boundCall.takeIf(intent::accepts)
         }
-        val selected = if (intent.tool in setOf("reminder_set", "cancel_task")) {
+        val selected = if (!intent.classified && intent.tool in setOf("reminder_set", "cancel_task")) {
             Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, intent.args.toString())
         } else select(false) ?: if (question != null || repaired) null else {
             repaired = true
             select(true)
         }
         question?.let { return it }
-        if (selected == null && needsQuestion && intent.tool == "trial_match_start" && trialReferences.size > 1)
+        if (selected == null && needsQuestion && intent.tool == "trial_match_start")
             return "您想核对哪一项试验？请告诉我名称或登记号。"
+        if (selected == null && needsQuestion && booking) return "您想约哪一天、几点的哪个项目？"
         if (selected == null) return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
         // Force belongs to the patient's explicit instruction, never to model-generated parameters.
-        val call = if (intent.tool == "trial_match_start" && PatientActions.forceTrial(intent.words)) {
+        val call = if (intent.tool == "trial_match_start" && (intent.force || PatientActions.forceTrial(intent.words))) {
             selected.copy(argsJson = JsonObject(checkNotNull(parseObject(selected.argsJson)) + ("force" to JsonPrimitive(true))).toString())
         } else selected
         val bound = if (contextual) intent.copy(args = checkNotNull(parseObject(call.argsJson))) else intent
@@ -164,11 +198,11 @@ internal class PersonalActionTurn(
         // A finished or versioned record is context for a new command. Only an active
         // current run can satisfy a start without returning to the native consent flow.
         if (latest != null && latest["historical"] != JsonPrimitive(true) &&
-            latest.wireString("status") !in setOf("done", "failed")) {
+            latest.wireString("status") in setOf("queued", "running", "awaiting_confirmation")) {
             val stage = ActionReplyPolicy.trial(latest, target, latest.wireString("status") == "awaiting_confirmation")
             return ActionReplyPolicy.sentence(bound, stage)
         }
-        if (target != null) trialReferences = mapOf(target to intent.trialCandidates[target].orEmpty())
+        if (target != null) focusedTrial = target
         val proposed = dispatch(bound, call, latest?.wireString("job_id"), canRecover)
         if (intent.tool != "booking_propose" || proposed.stage != "proposed") return ActionReplyPolicy.sentence(bound, proposed)
         if (tools.none { it.name == "booking_submit" }) return ActionReplyPolicy.sentence(bound, proposed)
@@ -300,7 +334,8 @@ internal suspend fun journalAction(
             it.owner == owner && it.tool == op.tool) change(it) else it })
     }
     val receipt = try {
-        withContext(ActionDispatch(request) { actual -> update { it.copy(requestId = actual) } }) { send(op) }
+        val forcedTrial = intent.args.wireString("trial_id")?.takeIf { intent.tool == "trial_match_start" && intent.force }
+        withContext(ActionDispatch(request, forcedTrial) { actual -> update { it.copy(requestId = actual) } }) { send(op) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

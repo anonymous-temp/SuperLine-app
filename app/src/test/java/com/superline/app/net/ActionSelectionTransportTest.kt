@@ -16,6 +16,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ActionSelectionTransportTest {
+    @Test fun t10ClassifierJsonOptionsReachManagedProxyOnlyOnThisCall() = runBlocking {
+        localServer().use { server ->
+            val model = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).model("deepseek-flash", personal = true)
+            for (classifying in listOf(true, false)) {
+                server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}"""))
+                if (classifying) model.complete("输出 JSON", emptyList(), emptyList(), ChatRequestOptions(thinking = false, jsonObject = true))
+                else model.complete("聊天", emptyList(), emptyList())
+                val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                if (classifying) {
+                    assertEquals("disabled", body.getValue("thinking").jsonObject.getValue("type").jsonPrimitive.content)
+                    assertEquals("json_object", body.getValue("response_format").jsonObject.getValue("type").jsonPrimitive.content)
+                    assertTrue("JSON" in body.getValue("messages").toString())
+                    assertFalse("tools" in body)
+                } else assertFalse("response_format" in body)
+            }
+        }
+    }
+
     @Test fun sd19NamedChoiceSurvivesStreamCutCompatibilityAndBufferedFallback() = runBlocking {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })

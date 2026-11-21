@@ -70,10 +70,15 @@ fun interface PersonalToolRegistry {
                     ?: return@ReadToolTurn unavailableRead()
                 val properties = modelProperties(descriptor)
                 val name = descriptor.name
-                if (name == "trial_match_start" && "force" in args &&
-                    (patient == null || PatientActions.parse(patient.messageId, patient.words, patient.today).none {
+                if (name == "trial_match_start" && "force" in args) {
+                    val trial = args.wireString("trial_id") ?: return@ReadToolTurn unavailableRead()
+                    val classified = kotlin.coroutines.coroutineContext[ActionDispatch]?.forcedTrial == trial
+                    val explicit = patient != null && PatientActions.parse(patient.messageId, patient.words, patient.today).any {
                         it.tool == name && PatientActions.forceTrial(it.words)
-                    } || args["force"] != JsonPrimitive(true))) return@ReadToolTurn unavailableRead()
+                    }
+                    if (patient == null || args["force"] != JsonPrimitive(true) || !(classified || explicit))
+                        return@ReadToolTurn unavailableRead()
+                }
                 if (args.keys.any { it !in properties && it != "reason" && !(name in patientRecordTools && it == "source_text") }) {
                     return@ReadToolTurn unavailableRead()
                 }

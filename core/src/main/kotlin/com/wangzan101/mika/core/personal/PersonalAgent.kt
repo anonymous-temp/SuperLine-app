@@ -3,6 +3,10 @@ package com.wangzan101.mika.core.personal
 import com.superline.core.inbox.*
 import com.superline.core.cards.CardMarkers
 import com.superline.core.personal.ActionReplyPolicy
+import com.superline.core.personal.ActionClassifier
+import com.superline.core.personal.ScheduleBinding
+import com.superline.core.personal.ScheduleEvidence
+import com.superline.core.personal.displayedTrials
 import com.superline.core.personal.ActionIntent
 import com.superline.core.personal.ActionReceipt
 import com.superline.core.personal.PatientActions
@@ -69,6 +73,10 @@ data class PersonalMessage(
     val clarifiesMessage: String? = null,
     // Super-Line: An immediate answer to the stop question refers only to this task.
     val stopQuestionTaskId: String? = null,
+    // Super-Line: Retain the checked schedule for a time-only reply.
+    val schedule: ScheduleEvidence? = null,
+    val clarifiesTool: String? = null,
+    val focusedTrial: String? = null,
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
     fun conversationText(): String = if (role == "assistant") stripReplyMetadata(text) else text
@@ -470,7 +478,7 @@ class PersonalAgent(
                 // Super-Line: Give separately queued action messages their own source and result.
                 val scoped = if (actionOwner == null || candidates.size <= 1) candidates else {
                     val firstAction = candidates.indexOfFirst {
-                        PatientActions.memoryQuestion(it.text) || PatientActions.parse(it.id, it.text, serverTime?.today).isNotEmpty()
+                        ActionClassifier.candidate(it.text) || PatientActions.parse(it.id, it.text, serverTime?.today).isNotEmpty()
                     }
                     when {
                         firstAction < 0 -> candidates
@@ -501,7 +509,7 @@ class PersonalAgent(
                 val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text, serverTime?.today)
                 val readNames = reads?.specs.orEmpty().map { it.name }.toSet() - reads?.writes.orEmpty() + "recall_history"
                 val blocked = actionOwner != null && batch.any { PatientActions.blocked(it.text) }
-                val intents = if (actionOwner == null || blocked) emptyList() else {
+                val ruleIntents = if (actionOwner == null || blocked) emptyList() else {
                     PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today).ifEmpty {
                         val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()
                         val stopTarget = previous?.stopQuestionTaskId?.takeIf { previous.role == "assistant" &&
@@ -509,7 +517,13 @@ class PersonalAgent(
                         if (stopTarget != null) return@ifEmpty listOf(ActionIntent(latestPatient.id, 0, "cancel_task",
                             buildJsonObject { put("task_id", stopTarget) }))
                         val request = previous?.clarifiesMessage?.let { id -> snapshot.messages.find { it.id == id && it.role == "user" } }
-                        val prior = request?.let { PatientActions.parse(it.id, it.text, serverTime?.today).singleOrNull() }
+                        val prior = request?.let {
+                            PatientActions.parse(it.id, it.text, serverTime?.today).singleOrNull()
+                                ?: previous?.clarifiesTool?.let { name -> ActionIntent(it.id, 0, name, words = it.text) }
+                        }
+                        if (previous?.schedule != null && PatientActions.explicitTime(latestPatient.text) != null &&
+                            prior?.tool == "booking_propose" && PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, prior) != null)
+                            return@ifEmpty listOf(prior.copy(source = latestPatient.id, words = latestPatient.text))
                         listOfNotNull(prior?.let { PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, it) })
                     }
                 }
@@ -524,14 +538,41 @@ class PersonalAgent(
                     return ActionReplyPolicy.phoneAdvice(draft, active.size)
                 }
                 var clarifiesMessage: String? = null
+                var clarifiesTool: String? = null
                 val question = latestPatient.text.takeIf { actionOwner != null && PatientActions.isQuestion(it) }
-                val progressQuery = actionOwner != null && PatientActions.progressQuery(latestPatient.text)
-                // Super-Line: Keep the last refusal's verified slots available to its immediate follow-up.
-                var readAnswer = if (question != null && "时段" in question && "约" in question) {
-                    snapshot.operations.lastOrNull { it.owner == ownerAtStart && it.source == priorPatient?.id &&
-                        it.tool == "booking_propose" }?.receipt?.availableTimes?.takeIf { it.isNotEmpty() }
-                        ?.joinToString("、", prefix = "刚才返回的可约时段是 ", postfix = "。")
-                } else null
+                val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }
+                    .lastOrNull { it.role == "assistant" && it.handled }
+                val priorSchedule = previous?.schedule
+                val today = serverTime?.serverAt?.atZoneSameInstant(ZoneId.of("Asia/Shanghai"))?.toLocalDate() ?: serverTime?.today
+                suspend fun priorTrialReply(): PersonalMessage? {
+                    var textOnly: PersonalMessage? = null
+                    for (message in snapshot.messages.asReversed().asSequence().filter { it.handled && it.role == "assistant" }.take(HISTORY_LIMIT)) {
+                        val references = message.trialChoices.ifEmpty {
+                            (message.cardIds + listOfNotNull(message.cardId)).distinct().mapNotNull { cardTrial(it) }.toMap()
+                        }
+                        if (references.isNotEmpty()) return message.copy(trialChoices = references)
+                        if (textOnly == null && (PatientActions.trialId.containsMatchIn(message.text) || "试验" in message.text)) textOnly = message
+                    }
+                    return textOnly
+                }
+                val readTool = if (medical && actionOwner != null && batch.size == 1) ActionClassifier.readTool(latestPatient.text) else null
+                val intents = when {
+                    ruleIntents.isNotEmpty() -> ruleIntents
+                    readTool != null -> listOf(ActionIntent(latestPatient.id, 0, readTool, words = latestPatient.text))
+                    medical && actionOwner != null && batch.size == 1 && deniedApp == null &&
+                        (PatientActions.canClassifyCommand(latestPatient.text) || question != null && !PatientActions.withdrawal(latestPatient.text)) &&
+                        ActionClassifier.candidate(latestPatient.text) &&
+                        PatientActions.otherWrites.none { PatientActions.otherToolAllowed(it, latestPatient.text) } -> {
+                        val prior = priorTrialReply()
+                        val choices = prior?.displayedTrials()?.ifEmpty { prior.trialChoices }.orEmpty()
+                        listOfNotNull(ActionClassifier.classify(requireModel(), latestPatient, previous?.text, choices, prior?.focusedTrial, priorSchedule,
+                            snapshot.tasks.filterNot { it.terminal }.map { it.id }, today, logTiming)?.copy(classified = true))
+                    }
+                    else -> emptyList()
+                }
+                var nextSchedule: ScheduleEvidence? = null
+                var readAnswer: String? = null
+                var focusedTrial: String? = null
                 val screened = mutableMapOf<String, String>()
                 val tools = if (actionOwner == null) catalogue else catalogue.filter {
                     it.name in readNames || !blocked && PatientActions.otherToolAllowed(it.name, latestPatient.text)
@@ -543,7 +584,14 @@ class PersonalAgent(
                 fun sameSession() = actionOwner?.invoke() == ownerAtStart &&
                     promptContext?.medicalEnabled?.invoke() == scopeAtStart
 
-                suspend fun toolResult(call: Part.ToolCall, local: Boolean = false): Part.ToolResult {
+                suspend fun toolResult(requested: Part.ToolCall, local: Boolean = false, boundDay: LocalDate? = null): Part.ToolResult {
+                    // Super-Line: The date also applies to a read selected in the ordinary chat loop.
+                    val call = if (requested.name == "sched_constraints" && actionOwner != null) {
+                        val date = boundDay ?: ScheduleBinding.date(latestPatient.text, today, priorSchedule)
+                            ?: return Part.ToolResult(requested.id, jsonResult("error", "请先确定要查询的日期。"), true)
+                        val args = parseObject(requested.argsJson) ?: return Part.ToolResult(requested.id, "参数无效", true)
+                        requested.copy(argsJson = JsonObject(args + ("date" to JsonPrimitive(date.toString()))).toString())
+                    } else requested
                     val key = call.name to call.argsJson
                     return receipts.getOrPut(key) {
                         toolCount.incrementAndGet()
@@ -595,7 +643,7 @@ class PersonalAgent(
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = if (text.isNotBlank() || cards.isNotEmpty()) {
                         entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList(), trialChoices = screened.toMap(),
-                            clarifiesMessage = clarifiesMessage, stopQuestionTaskId = stopQuestionTaskId)
+                            clarifiesMessage = clarifiesMessage, stopQuestionTaskId = stopQuestionTaskId, schedule = nextSchedule, clarifiesTool = clarifiesTool, focusedTrial = focusedTrial)
                     } else null
                     val owner = turnOwner().takeIf { actionOwner == null || actionOwner.invoke() == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null) }
@@ -609,14 +657,56 @@ class PersonalAgent(
                     else client.complete(prompt, history, listOf(spec), options)
                 }
                 // Super-Line: Bind each selected function to verified arguments before dispatch.
-                if (intents.isNotEmpty() || progressQuery) {
-                    if (!progressQuery) _preview.value = ActionReplyPolicy.busy
+                val single = intents.singleOrNull()
+                if (single?.tool == "sched_constraints") {
+                    val date = ScheduleBinding.date(single.words, today, priorSchedule)
+                    if (date == null) {
+                        clarifiesMessage = latestPatient.id
+                        clarifiesTool = single.tool
+                        finish("您想查哪一天的可约时段？")
+                        return@withTimeout
+                    }
+                    val spec = reads?.specs?.singleOrNull { it.name == single.tool }
+                    if (spec == null || !sameSession()) {
+                        finish("现在取不到可约时段。")
+                        return@withTimeout
+                    }
+                    // Both accepted arguments are bound locally even if the named selection returns only prose.
+                    try { selectNamed("$system\n查询 $date 的可约时段。", spec) } catch (_: ModelError) { }
+                    val boundServices = ScheduleBinding.services(single.words, priorSchedule)
+                    val service = boundServices.singleOrNull()
+                    val args = buildJsonObject {
+                        put("date", date.toString())
+                        if (boundServices.isNotEmpty()) putJsonArray("services") { boundServices.forEach { add(it) } }
+                    }
+                    val call = Part.ToolCall("read_" + UUID.randomUUID(), spec.name, args.toString())
+                    val result = if (sameSession()) toolResult(call, boundDay = date) else null
+                    val envelope = result?.takeUnless { it.isError }?.let { parseObject(it.content) }
+                    val data = envelope?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject
+                    if (data == null || !sameSession() || data.wireString("date")?.let { it != date.toString() } == true) {
+                        finish("现在取不到这一天的可约时段。")
+                    } else {
+                        val times = ScheduleBinding.times(data, date.toString(), service)
+                        nextSchedule = ScheduleEvidence(date.toString(), service, times)
+                        val answer = if (times.isNotEmpty()) "${date} 可约时段有 ${times.joinToString("、")}。" else {
+                            // The live service may return a calendar grouped by department. Answer from this receipt alone.
+                            val prompt = "只依据这条排期回执回答 ${date} 的可约时段。资料不足就说明，不要承诺稍后查询。"
+                            val replyText = requireModel().complete(prompt, listOf(Message(Role.User, listOf(Part.Text(
+                                latestPatient.text + "\n" + envelope.toString())), Author.User)), emptyList())
+                            publication.finish(replyText.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }, single.words)
+                        }
+                        finish(answer)
+                    }
+                    return@withTimeout
+                }
+                if (intents.isNotEmpty() && single?.tool != "recall") {
+                    _preview.value = ActionReplyPolicy.busy
                     activeIntents = intents
                     activeBatch = batch
                     val turn = PersonalActionTurn(store, ownerAtStart, {
                         sameSession() && store.state.value.messages.none { it.role == "user" && !it.handled && it.id !in attemptedIds &&
                                 PatientActions.withdrawal(it.text) }
-                    }, latestPatient, serverTime?.today, catalogue, reads, turnMemory, choose = { intent, spec, repair ->
+                    }, latestPatient, today, catalogue, priorSchedule, reads, turnMemory, choose = { intent, spec, repair ->
                         val parameters = when (spec.name) {
                             "booking_propose" -> "依据当前上海时间、星期、对话和此项原话填写预约项目和时段，不擅自换时段。"
                             "trial_match_start" -> "把此项原话对应到上轮推荐、初筛和已有记录中的试验，候选登记号及标题为" +
@@ -636,27 +726,20 @@ class PersonalAgent(
                             Part.ToolResult(call.id, jsonResult("error", "操作未完成"), true)
                         }
                     },
-                        priorTrialReply = {
-                            snapshot.messages.asReversed().asSequence().filter { it.handled }.take(HISTORY_LIMIT)
-                                .filter { it.role == "assistant" }.firstNotNullOfOrNull { message ->
-                                    val references = message.trialChoices.ifEmpty {
-                                        (message.cardIds + listOfNotNull(message.cardId)).distinct().mapNotNull { cardTrial(it) }.toMap()
-                                    }
-                                    when {
-                                        references.isNotEmpty() -> message.copy(trialChoices = references)
-                                        PatientActions.trialId.containsMatchIn(message.text) || "试验" in message.text -> message
-                                        else -> null
-                                    }
-                                }
-                        },
+                        priorTrialReply = ::priorTrialReply,
                         confirmationPending = confirmationPending, onDispatch = { toolCount.incrementAndGet() }, accept = { call, result ->
                         attachCards(result)
+                        if (call.name == "booking_propose" && result.isError) {
+                            val args = parseObject(call.argsJson)
+                            val item = (args?.get("items") as? JsonArray)?.singleOrNull() as? JsonObject
+                            val date = item?.wireString("date")
+                            if (args != null && date != null) {
+                                val receipt = ActionReplyPolicy.fromResult(ActionIntent(latestPatient.id, 0, call.name, args), result)
+                                if (receipt.stage == "failed") nextSchedule = ScheduleEvidence(date, item.wireString("service"), receipt.availableTimes)
+                            }
+                        }
                         recordBooking(latestPatient.id, call, result, null)
                     })
-                    if (progressQuery) {
-                        finish(turn.run(ActionIntent(latestPatient.id, 0, "trial_match_result")))
-                        return@withTimeout
-                    }
                     val answers = intents.map { intent ->
                         try { turn.run(intent) }
                         catch (e: CancellationException) { throw e }
@@ -666,9 +749,11 @@ class PersonalAgent(
                         }
                     }
                     screened.putAll(turn.trialReferences)
+                    focusedTrial = turn.focusedTrial
                     if (intents.singleOrNull()?.tool in setOf("booking_propose", "trial_match_start") &&
                         answers.singleOrNull()?.let { it.endsWith("？") || it.endsWith("?") } == true) {
                         clarifiesMessage = latestPatient.id
+                        clarifiesTool = single?.tool
                     }
                     promptContext?.snapshot?.invalidate()
                     val extra = PatientActions.conversationPart(latestPatient.text)?.let { question ->
@@ -685,7 +770,8 @@ class PersonalAgent(
                 }
                 val client = requireModel()
                 // Super-Line: A question about saved memory must consult an offered memory reader once.
-                if (question != null && PatientActions.memoryQuestion(question)) {
+                if (single?.tool == "recall") {
+                    val memoryQuestion = latestPatient.text
                     val reader = if (turnMemory != null) localTools.singleOrNull { it.name == "recall_history" }
                         else reads?.specs?.singleOrNull { it.name == "mem_recall" }
                     if (reader != null && sameSession()) {
@@ -696,13 +782,15 @@ class PersonalAgent(
                         val selected = selection?.parts?.filterIsInstance<Part.ToolCall>()?.singleOrNull()
                             ?.takeIf { it.name == reader.name }
                         val term = selected?.let { parseObject(it.argsJson)?.wireString("query") }?.trim()
-                            ?.takeIf { it.isNotEmpty() && it.length <= 120 } ?: question.take(120)
+                            ?.takeIf { it.isNotEmpty() && it.length <= 120 } ?: memoryQuestion.take(120)
                         val call = Part.ToolCall("read_" + UUID.randomUUID(), reader.name, jsonResult("query", term))
                         val result = if (sameSession()) toolResult(call, reader.name == "recall_history") else null
-                        val answer = if (sameSession() && result != null) ActionReplyPolicy.readAnswer(question, reader.name, result) else null
+                        val answer = if (sameSession() && result != null) ActionReplyPolicy.readAnswer(memoryQuestion, reader.name, result, recallRequested = true) else null
                         finish(answer ?: "现在取不到相关的记忆，请稍后再试。")
                         return@withTimeout
                     }
+                    finish("现在取不到相关的记忆，请稍后再试。")
+                    return@withTimeout
                 }
                 // Super-Line: Even an unfamiliar paraphrase cannot close a recognized command with
                 // model prose until a corresponding write in this turn returns a business receipt.
@@ -797,6 +885,15 @@ class PersonalAgent(
                             }
                             if (question != null && sameSession()) {
                                 ActionReplyPolicy.readAnswer(question, call.name, result)?.let { readAnswer = it }
+                            }
+                            if (actionOwner != null && call.name == "sched_constraints" && !result.isError) {
+                                val day = ScheduleBinding.date(latestPatient.text, today, priorSchedule)?.toString()
+                                val root = parseObject(result.content)
+                                val data = root?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject
+                                if (day != null && data != null && data.wireString("date") in setOf(null, day)) {
+                                    val service = ScheduleBinding.services(latestPatient.text, priorSchedule).singleOrNull()
+                                    nextSchedule = ScheduleEvidence(day, service, ScheduleBinding.times(data, day, service))
+                                }
                             }
                             if (call.name == "trial_prescreen" && !result.isError) {
                                 val root = parseObject(result.content)

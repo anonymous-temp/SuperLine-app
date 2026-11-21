@@ -121,6 +121,11 @@ class OpenAiCompatModel(
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
             val thinking = options.thinking ?: thinkingEnabled
+            // Super-Line: A private classification has no tools and a bounded JSON response.
+            if (options.jsonObject) {
+                putJsonObject("response_format") { put("type", "json_object") }
+                put("max_tokens", 180)
+            }
             options.function?.let { name ->
                 require(thinking != true && tools.any { it.name == name })
                 putJsonObject("tool_choice") {

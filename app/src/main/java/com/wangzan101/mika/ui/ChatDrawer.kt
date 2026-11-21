@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import com.wangzan101.mika.chat.ConversationHit
 import com.wangzan101.mika.chat.ConversationSearch
 import com.wangzan101.mika.chat.ConversationSummary
+import com.superline.app.personal.DrawerPhoneStatus
 import com.wangzan101.mika.settings.Prerequisites
 import com.wangzan101.mika.ui.components.GlassBlurSupported
 import com.wangzan101.mika.ui.components.KeyboardDismissArea
@@ -348,9 +349,13 @@ fun archivedAgo(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Str
 }
 
 /** 侧栏顶上 Mika 名字下面那行状态,和它是不是好的(绿点)还是要处理(橙点)。 */
-fun readiness(check: Prerequisites.Check, managed: Boolean = false): Pair<String, Boolean> = when {
+fun readiness(check: Prerequisites.Check, phone: DrawerPhoneStatus? = null): Pair<String, Boolean> = when {
+    // Super-Line: Show the capability independently of wireless helper setup.
+    phone == DrawerPhoneStatus.Available -> tr(R.string.superline_phone_available) to true
+    phone == DrawerPhoneStatus.AccessibilityReady -> tr(R.string.superline_accessibility_ready) to false
+    phone == DrawerPhoneStatus.EnableAccessibility -> tr(R.string.superline_accessibility_off) to false
     !check.canStartTask -> tr(R.string.chat_cannot_start) to false
-    !check.phoneReady -> tr(if (managed) R.string.superline_phone_setup_status else R.string.drawer_phone_not_ready) to false
+    !check.phoneReady -> tr(R.string.drawer_phone_not_ready) to false
     else -> tr(R.string.all_ready) to true
 }
 
@@ -414,6 +419,7 @@ fun ChatDrawer(
     // Super-Line: These destinations are independent of the conversation list.
     onPatientPage: ((PatientPage) -> Unit)? = null,
     patientPageTitle: (PatientPage) -> String? = { it.title },
+    phoneStatus: DrawerPhoneStatus? = null,
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
 ) {
@@ -432,7 +438,7 @@ fun ChatDrawer(
             .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.navigationBars))
             .testTag("drawer"),
     ) {
-        val (state, ok) = readiness(check, managed = onPhoneSetup != null)
+        val (state, ok) = readiness(check, phoneStatus)
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -442,14 +448,14 @@ fun ChatDrawer(
             Column(Modifier.weight(1f)) {
                 Text(Product.NAME, style = MikaType.Title, color = c.ink)
                 // Super-Line: Show phone readiness and open the native guide directly.
-                val setup = onPhoneSetup?.takeIf { !check.phoneReady && check.canStartTask }
+                val setup = onPhoneSetup?.takeIf { phoneStatus == DrawerPhoneStatus.EnableAccessibility || phoneStatus != DrawerPhoneStatus.Available && !check.phoneReady && check.canStartTask }
                 Row(
                     modifier = if (setup == null) Modifier else Modifier.clickable(role = Role.Button, onClick = setup),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
                     Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
-                    if (setup != null) Text(stringResource(R.string.superline_phone_setup), style = MikaType.Hint, color = c.accent)
+                    if (setup != null) Text(stringResource(if (phoneStatus == DrawerPhoneStatus.EnableAccessibility) R.string.superline_phone_enable else R.string.superline_phone_setup), style = MikaType.Hint, color = c.accent)
                 }
             }
             // 多选从长按菜单进;进去以后这里换成「取消」,返回键同样能退出
@@ -1074,6 +1080,7 @@ fun ChatWithDrawer(
     // Super-Line: Optional managed patient pages are shared by both chat routes.
     onPatientPage: ((PatientPage) -> Unit)? = null,
     patientPageTitle: (PatientPage) -> String? = { it.title },
+    phoneStatus: DrawerPhoneStatus? = null,
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
@@ -1378,6 +1385,7 @@ fun ChatWithDrawer(
                     // Super-Line: Open the patient page while retaining the chat composition.
                     onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
                     patientPageTitle = patientPageTitle,
+                    phoneStatus = phoneStatus,
                     onPhoneSetup = onPhoneSetup?.let { open -> { leave(open) } },
                     onPersonalChat = onPersonalChat?.let { open -> { close(open) } },
                     onScreens = { leave(onScreens) },

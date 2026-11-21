@@ -28,7 +28,8 @@ class ManagedProxyModel(private val delegate: StreamingChatModel, private val ta
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
-        val reply = retryStep { delegate.complete(prompt, history, specs, options) }
+        suspend fun generate() = delegate.complete(prompt, history, specs, options)
+        val reply = if (options.jsonObject) generate() else retryStep { generate() }
         return reply.copy(parts = reply.parts.map { outputPart(it, medicalRequest) })
     }
 
