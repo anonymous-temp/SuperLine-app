@@ -353,6 +353,7 @@ fun readiness(check: Prerequisites.Check, phone: DrawerPhoneStatus? = null): Pai
     // Super-Line: Show the capability independently of wireless helper setup.
     phone == DrawerPhoneStatus.Available -> tr(R.string.superline_phone_available) to true
     phone == DrawerPhoneStatus.AccessibilityReady -> tr(R.string.superline_accessibility_ready) to false
+    phone == DrawerPhoneStatus.ReconnectAccessibility -> tr(R.string.superline_accessibility_disconnected) to false
     phone == DrawerPhoneStatus.EnableAccessibility -> tr(R.string.superline_accessibility_off) to false
     !check.canStartTask -> tr(R.string.chat_cannot_start) to false
     !check.phoneReady -> tr(R.string.drawer_phone_not_ready) to false
@@ -455,7 +456,11 @@ fun ChatDrawer(
                 ) {
                     Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
                     Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
-                    if (setup != null) Text(stringResource(if (phoneStatus == DrawerPhoneStatus.EnableAccessibility) R.string.superline_phone_enable else R.string.superline_phone_setup), style = MikaType.Hint, color = c.accent)
+                    if (setup != null) Text(stringResource(when (phoneStatus) {
+                        DrawerPhoneStatus.EnableAccessibility -> R.string.superline_phone_enable
+                        DrawerPhoneStatus.ReconnectAccessibility -> R.string.superline_phone_check
+                        else -> R.string.superline_phone_setup
+                    }), style = MikaType.Hint, color = c.accent)
                 }
             }
             // 多选从长按菜单进;进去以后这里换成「取消」,返回键同样能退出

@@ -196,7 +196,7 @@ private fun parseWriteResult(result: McpResult, name: String): McpResult {
 }
 
 private fun trialSummary(row: JsonObject): JsonObject = buildJsonObject {
-    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "completed_at", "finished_at", "truncated")) {
+    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "started_at", "completed_at", "finished_at", "truncated")) {
         row[key]?.let { put(key, it) }
     }
     for (key in listOf("summary", "result_summary")) row.wireString(key)?.let { put(key, it.take(300)) }
@@ -253,6 +253,13 @@ private fun parseReadResult(result: McpResult, name: String): McpResult {
                 put("truncated", true)
                 put("runs_complete", true)
                 put("runs", compact)
+                val trial = original["trial"] as? JsonObject
+                trial?.wireString("trial_id")?.let { id ->
+                    putJsonObject("trial") {
+                        put("trial_id", id)
+                        trial.wireString("title_zh")?.let { put("title_zh", it.take(120)) }
+                    }
+                }
             }))
             if (projection.toString().length <= RESULT_LIMIT) return McpResult(projection.toString())
         }

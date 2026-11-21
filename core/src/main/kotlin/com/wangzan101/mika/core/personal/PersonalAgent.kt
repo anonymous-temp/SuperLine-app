@@ -551,13 +551,22 @@ class PersonalAgent(
                             (message.cardIds + listOfNotNull(message.cardId)).distinct().mapNotNull { cardTrial(it) }.toMap()
                         }
                         if (references.isNotEmpty()) return message.copy(trialChoices = references)
-                        if (textOnly == null && (PatientActions.trialId.containsMatchIn(message.text) || "试验" in message.text)) textOnly = message
+                        // Super-Line: A newer recommendation from recalled prose needs fresh verification.
+                        if (PatientActions.trialId.containsMatchIn(message.text)) return message
+                        if (textOnly == null && "试验" in message.text) textOnly = message
                     }
                     return textOnly
                 }
                 val readTool = if (medical && actionOwner != null && batch.size == 1) ActionClassifier.readTool(latestPatient.text) else null
                 val intents = when {
                     ruleIntents.isNotEmpty() -> ruleIntents
+                    // Super-Line: A short selection applies only to the immediately preceding trial recommendation.
+                    medical && !blocked && actionOwner != null && batch.size == 1 && PatientActions.trialPointer(latestPatient.text) &&
+                        previous != null && previous.focusedTrial == null && (
+                            previous.trialChoices.isNotEmpty() || PatientActions.trialId.containsMatchIn(previous.text) ||
+                                (previous.cardId != null || previous.cardIds.isNotEmpty()) && priorTrialReply()?.id == previous.id
+                        ) ->
+                        listOf(ActionIntent(latestPatient.id, 0, "trial_match_start", words = latestPatient.text))
                     readTool != null -> listOf(ActionIntent(latestPatient.id, 0, readTool, words = latestPatient.text))
                     medical && actionOwner != null && batch.size == 1 && deniedApp == null &&
                         (PatientActions.canClassifyCommand(latestPatient.text) || question != null && !PatientActions.withdrawal(latestPatient.text)) &&

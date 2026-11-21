@@ -68,6 +68,10 @@ internal object PatientActions {
         repeatCheck.matches(words) && (words.startsWith("重新核对") || words.startsWith("还是要重跑"))
     fun repeatTrial(words: String) = retry.matches(words) || repeatCheck.matches(words) || forceTrial(words)
     private val ordinal = Regex("第($number)(?:项|个)")
+    private val pointer = Regex("(?:第$number(?:项|个)|这(?:一)?[项个]|那(?:一)?[项个])")
+    fun trialPointer(words: String) = pointer.matches(command(words))
+    private val pointedReview = Regex("(?:逐条)?核对(?:一下)?\\s*" + pointer.pattern)
+
     private val namedPointer = Regex("""(?:核对|[，,])\s*([A-Za-z0-9一-鿿 /-]+?)(?:那一?项|这一?项)$""")
     fun hasOrdinal(words: String) = ordinal.containsMatchIn(words) || "上面那个" in words
 
@@ -199,7 +203,7 @@ internal object PatientActions {
         if (preference != null) return listOf(ActionIntent(id, 0, "remember", field("text", preference.trim())))
         if ((phone.matches(cmd) || nativeCommand.matches(clean(actionWords)) || webOrFile.matches(clean(actionWords))) &&
             (!medicalCommand.containsMatchIn(cmd) || "闹钟" in cmd)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", clean(actionWords))))
-        if (repeatTrial(cmd) || trialCommand.matches(cmd) ||
+        if (repeatTrial(cmd) || pointedReview.matches(cmd) || trialCommand.matches(cmd) ||
             cmd.startsWith("核对") && (ordinal.containsMatchIn(cmd) || "上面那个" in cmd || namedPointer.containsMatchIn(cmd))) {
             return listOf(ActionIntent(id, 0, "trial_match_start", words = cmd))
         }

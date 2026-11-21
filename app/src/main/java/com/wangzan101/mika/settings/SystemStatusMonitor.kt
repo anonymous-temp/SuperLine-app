@@ -1,5 +1,8 @@
 package com.wangzan101.mika.settings
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
+import com.superline.app.personal.accessibilityServiceState
 import android.app.AppOpsManager
 import android.app.NotificationManager
 import com.wangzan101.mika.task.TaskService
@@ -36,6 +39,10 @@ private const val OP_RESTRICTED_SETTINGS = "android:access_restricted_settings"
 class SystemStatusMonitor(context: Context, private val shell: BuiltinShellControl) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
+    // Super-Line: Some devices finish binding after the activity returns from system settings.
+    private val accessibilityManager = app.getSystemService(AccessibilityManager::class.java)
+    private val servicesListener = if (Build.VERSION.SDK_INT >= 33)
+        AccessibilityManager.AccessibilityServicesStateChangeListener { refresh() } else null
     private val _status = MutableStateFlow(read())
     val status: StateFlow<SystemStatus> = _status.asStateFlow()
 
@@ -50,6 +57,7 @@ class SystemStatusMonitor(context: Context, private val shell: BuiltinShellContr
         app.contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, a11ySetting,
         )
+        if (Build.VERSION.SDK_INT >= 33) servicesListener?.let { accessibilityManager.addAccessibilityServicesStateChangeListener(it) }
         ScreenAccessibility.instance.onEach { refresh() }.launchIn(s)
         // 引导页要实时跟着系统开关走:用户在系统设置里打开后,回来就看到下一步
         app.contentResolver.registerContentObserver(DeveloperSettings.developerOptionsUri, false, a11ySetting)
@@ -60,6 +68,7 @@ class SystemStatusMonitor(context: Context, private val shell: BuiltinShellContr
     }
 
     fun stop() {
+        if (Build.VERSION.SDK_INT >= 33) servicesListener?.let { accessibilityManager.removeAccessibilityServicesStateChangeListener(it) }
         scope?.cancel()
         scope = null
         app.contentResolver.unregisterContentObserver(a11ySetting)
@@ -112,11 +121,13 @@ class SystemStatusMonitor(context: Context, private val shell: BuiltinShellContr
     }
 
     private fun accessibilityState(): AccessibilityState {
-        if (ScreenAccessibility.instance.value != null) return AccessibilityState.On
+        // Super-Line: Query Android's bound services as well as this process's connection callback.
+        val connected = ScreenAccessibility.instance.value != null
+        val bound = if (connected) emptyList() else accessibilityManager
+            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).mapNotNull { it.id }
         val enabled = Settings.Secure.getString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            .orEmpty().split(':').mapNotNull { ComponentName.unflattenFromString(it.trim()) }
-        val me = ComponentName(app, MikaAccessibilityService::class.java)
-        return if (me in enabled) AccessibilityState.EnabledNotRunning else AccessibilityState.Off
+        val component = ComponentName(app, MikaAccessibilityService::class.java).flattenToString()
+        return accessibilityServiceState(component, connected, bound, enabled)
     }
 
     /** 开机后还没解锁过一次:这时无障碍服务绑不上是系统行为,不是故障。 */

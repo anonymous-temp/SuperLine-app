@@ -3,6 +3,8 @@
     <string translatable="false" name="superline_phone_available">手机操作可用</string>
     <string translatable="false" name="superline_accessibility_ready">无障碍服务已开启</string>
     <string translatable="false" name="superline_accessibility_off">手机操作需开启无障碍</string>
+    <string translatable="false" name="superline_accessibility_disconnected">无障碍已开启，服务尚未连接</string>
+    <string translatable="false" name="superline_phone_check">查看设置</string>
     <string translatable="false" name="superline_phone_enable">去开启</string>
     <string translatable="false" name="superline_phone_setup">手机操作设置引导</string>
     <string translatable="false" name="superline_medical_layer">医学助手</string>

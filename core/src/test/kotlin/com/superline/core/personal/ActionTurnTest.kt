@@ -1,7 +1,14 @@
 package com.superline.core.personal
 
+import com.superline.core.mcp.ConfirmGrant
+import com.superline.core.mcp.ConfirmOperation
+import com.superline.core.mcp.ConfirmRun
+import com.superline.core.mcp.GuardedMcpEndpoint
+import com.superline.core.mcp.withManagedInvocation
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.wireString
+import com.wangzan101.mika.core.action.Origin
+import com.wangzan101.mika.core.cap.mcp.McpEndpoint
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.cap.mcp.McpToolDescriptor
 import com.wangzan101.mika.core.cap.mcp.McpAnnotations
@@ -49,6 +56,7 @@ class ActionTurnTest {
     }
     private fun TestScope.agent(
         store: Store, registry: PersonalToolRegistry? = null, memory: PersonalMemory? = null,
+        cardTrial: suspend (String) -> Pair<String, String>? = { null },
         reply: suspend (List<ToolSpec>, (String) -> Unit) -> ModelReply = { _, _ -> error("Unexpected generation") },
     ): PersonalAgent {
         val client = object : StreamingChatModel {
@@ -73,7 +81,7 @@ class ActionTurnTest {
             }
         }
         return PersonalAgent(store, backgroundScope, { client }, actions, promptContext = context,
-            toolRegistry = registry, serverMemory = memory, actionOwner = { "subject" }, logTiming = timing::add)
+            toolRegistry = registry, serverMemory = memory, cardTrial = cardTrial, actionOwner = { "subject" }, logTiming = timing::add)
     }
 
     @Test fun sd01Sd02Sd03Sd16BindMinutesSourceAndIndividualReceipts() = runTest {
@@ -743,11 +751,11 @@ class ActionTurnTest {
             specs.singleOrNull()?.name == "trial_match_start" -> call("trial_match_start", """{"trial_id":"$first"}""")
             else -> text("花脸用脸谱表现人物性格。")
         } }
-        agent.send("请逐条核对第一项"); runCurrent()
+        agent.send("帮我逐个过一遍第一项的条件"); runCurrent()
         val input = classifications.single()
         assertFalse("不能放进判别" in input.toString())
         assertEquals(first, input.getValue("trials").jsonArray.first().jsonObject.wireString("id"))
-        assertEquals("请逐条核对第一项", input.wireString("request"))
+        assertEquals("帮我逐个过一遍第一项的条件", input.wireString("request"))
         assertEquals(listOf(first), writes)
         assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
         assertEquals(listOf(ChatRequestOptions("trial_match_start", false)), options)
@@ -755,6 +763,167 @@ class ActionTurnTest {
         assertEquals(1, classifications.size)
         assertEquals(1, timing.count { it.matches(Regex("action_classifier_ms=[0-9]+")) })
         assertEquals("花脸用脸谱表现人物性格。", store.state.value.messages.last().text)
+    }
+
+    private val t11Id = "NCT06723665"
+    private val t11Title = "18F-PSMA-1007 PET/CT"
+    private val recommendationCard = "card_0123456789ab"
+    private val consentCard = "card_abcdef123456"
+    private val trialRow get() = """{"trial_id":"$t11Id","title_zh":"$t11Title","title":"$t11Title","registry":"clinicaltrials.gov","fit_status":"possible","key_criteria":{"inclusion":["尚需研究医生确认"]}}"""
+
+    private fun trialRegistry(
+        onConsent: suspend (ConfirmOperation) -> ConfirmGrant = { error("Unexpected consent request") },
+        execute: (String, JsonObject) -> McpResult,
+    ) = PersonalToolRegistry {
+        val descriptors = listOf("trial_prescreen", "trial_match_result", "trial_match_start").map { name ->
+            val properties = when (name) {
+                "trial_prescreen" -> """{"limit":{"type":"integer"}}"""
+                "trial_match_result" -> """{"trial_id":{"type":"string"}}"""
+                else -> """{"trial_id":{"type":"string"},"force":{"type":"boolean"},"request_id":{"type":"string"}}"""
+            }
+            val schema = parseObject("""{"type":"object","properties":$properties}""")!!
+            val annotations = if (name == "trial_match_start") McpAnnotations(superlineConfirm = true)
+                else McpAnnotations(readOnlyHint = true)
+            McpToolDescriptor(name, "", schema, annotations)
+        }
+        val raw = object : McpEndpoint {
+            override val serverId = "superline"
+            override fun tools() = descriptors
+            override suspend fun call(name: String, arguments: JsonObject) = execute(name, arguments)
+        }
+        val endpoint = GuardedMcpEndpoint(raw) { _, operation -> onConsent(operation) }
+        PersonalToolRegistry.snapshot(endpoint.serverId, endpoint.tools(), emptySet(), null, true) { _, name, args ->
+            withManagedInvocation(ConfirmRun("test-run", "personal"), Origin.Model(0)) { endpoint.call(name, args) }
+        }
+    }
+
+    private fun trialEnvelope(data: String, card: String? = null, observed: OffsetDateTime = time): McpResult {
+        val body = buildJsonObject {
+            put("ok", true)
+            put("server_time", observed.toString())
+            put("today", observed.toLocalDate().toString())
+            put("as_of", observed.toString())
+            put("data", parseObject(data)!!)
+            card?.let { put("card", it) }
+        }
+        return McpResult("", structuredContent = body)
+    }
+
+    @Test fun t11PrescreenRecommendationResolvesPoliteOrdinalAndSinglePointers() = runTest {
+        for (request in listOf("请逐条核对第一项", "核对这一项", "核对这个", "第一项", "这一项", "这个")) {
+            val store = Store()
+            val calls = mutableListOf<String>()
+            val otherId = "NCT07658573"
+            val rankedList = request == "请逐条核对第一项"
+            val trials = if (rankedList) """{"trial_id":"$otherId","title_zh":"另一项"},$trialRow""" else trialRow
+            val count = if (rankedList) 2 else 1
+            val prompts = mutableListOf<String>()
+            val decision = CompletableDeferred<ConfirmGrant>()
+            val registry = trialRegistry(onConsent = { prompts += it.ref; decision.await() }) { name, args ->
+                calls += name
+                when (name) {
+                    "trial_prescreen" -> trialEnvelope("""{"trials":[$trials],"counts":{"possible":$count,"ineligible":0,"unknown":0},"total_trials":$count,"notice":"仅供初筛"}""", recommendationCard)
+                    "trial_match_result" -> trialEnvelope("""{"runs":[],"trial":$trialRow}""", recommendationCard)
+                    else -> {
+                        assertEquals(t11Id, args.wireString("trial_id"))
+                        assertEquals(setOf("trial_id", "request_id"), args.keys)
+                        trialEnvelope("""{"trial_id":"$t11Id","status":"awaiting_confirmation"}""", consentCard)
+                    }
+                }
+            }
+            val agent = agent(store, registry) { specs, _ -> when {
+                specs.singleOrNull()?.name == "trial_match_start" -> call("trial_match_start", """{"trial_id":"$t11Id"}""")
+                calls.isEmpty() -> call("trial_prescreen", "{}")
+                rankedList -> text("第一项是$t11Title 试验（登记号 $t11Id），第二项是另一项（$otherId）。")
+                else -> text("有一项$t11Title 试验（登记号 $t11Id），需要逐条核对吗？")
+            } }
+            agent.send("有没有适合我的临床试验"); runCurrent()
+            val recommendation = store.state.value.messages.last()
+            assertEquals(count, recommendation.trialChoices.size)
+            assertEquals(t11Title, recommendation.trialChoices[t11Id])
+            assertEquals(listOf(recommendationCard), recommendation.cardIds)
+            agent.send(request); runCurrent()
+            val expectedCalls = listOf("trial_prescreen", "trial_match_result", "trial_match_start")
+            assertEquals(request, expectedCalls, calls)
+            assertEquals(listOf(t11Id), prompts)
+            assertTrue(classifications.isEmpty())
+            decision.complete(ConfirmGrant.Declined)
+            runCurrent()
+            assertEquals(expectedCalls, calls)
+        }
+    }
+
+    @Test fun t11RecalledRecommendationUsesVerifiedIdAndNativeCardCanSupplyTheOnlyReference() = runTest {
+        for (fromCard in listOf(false, true)) {
+            val store = Store()
+            val calls = mutableListOf<String>()
+            val prompts = mutableListOf<String>()
+            val registry = trialRegistry(onConsent = { prompts += it.ref; ConfirmGrant.Declined }) { name, args ->
+                calls += name
+                assertEquals(t11Id, args.wireString("trial_id"))
+                when (name) {
+                    "trial_match_result" -> trialEnvelope("""{"runs":[],"trial":${trialRow.dropLast(1)},"plain":"${"长".repeat(3600)}"}}""", recommendationCard)
+                    "trial_match_start" -> trialEnvelope("""{"trial_id":"$t11Id","status":"awaiting_confirmation"}""", consentCard)
+                    else -> error("Unexpected reader $name")
+                }
+            }
+            var recalls = 0
+            val memory = object : PersonalMemory {
+                override suspend fun open() = ""
+                override suspend fun recall(query: String): String {
+                    recalls++
+                    return "之前的记忆里有“$t11Title（$t11Id）”。本次查询使用的是本机记录。"
+                }
+                override suspend fun remember(text: String, users: List<PersonalMessage>) = error("Unexpected write")
+            }
+            val agent = agent(store, registry, memory, cardTrial = { id ->
+                if (id == recommendationCard) t11Id to t11Title else null
+            }) { specs, _ -> when {
+                specs.singleOrNull()?.name == "trial_match_start" -> call("trial_match_start", """{"trial_id":"$t11Id"}""")
+                recalls == 0 -> call("recall_history", """{"query":"临床试验"}""")
+                else -> text("有一项$t11Title 试验（登记号 $t11Id）。")
+            } }
+            if (fromCard) {
+                store.update { it.copy(messages = listOf(PersonalMessage("push", "assistant", "有一项试验可了解。", 0, cardId = recommendationCard))) }
+            } else {
+                agent.send("有没有适合我的临床试验"); runCurrent()
+                assertEquals(1, recalls)
+                assertTrue(store.state.value.messages.last().trialChoices.isEmpty())
+            }
+            agent.send("请逐条核对第一项"); runCurrent()
+            assertEquals(listOf("trial_match_result", "trial_match_start"), calls)
+            assertEquals(listOf(t11Id), prompts)
+            assertTrue(classifications.isEmpty())
+        }
+    }
+
+    @Test fun t11RerunUsesOnlyActiveReviewAndElapsedMinutesFromTheReadReceipt() = runTest {
+        val observed = OffsetDateTime.parse("2026-11-21T17:53:56+08:00")
+        for ((status, start, elapsed) in listOf(
+            Triple("running", observed.minusMinutes(23).toString(), "（已 23 分钟）"),
+            Triple("queued", observed.minusMinutes(1).toString(), "（已 1 分钟）"),
+            Triple("running", "unknown", ""),
+        )) {
+            val store = Store()
+            store.update { it.copy(messages = listOf(PersonalMessage("prior", "assistant", "有两项试验可了解。", 0,
+                trialChoices = linkedMapOf("NCT07658573" to "另一项", t11Id to t11Title)))) }
+            val calls = mutableListOf<String>()
+            val registry = trialRegistry { name, _ ->
+                calls += name
+                assertEquals("trial_match_result", name)
+                // Trigger the production projection of a long trial/card payload.
+                trialEnvelope("""{"runs":[{"trial_id":"$t11Id","job_id":"tm_aee6bc0d591e","title":"$t11Title","status":"$status","started_at":"$start","progress":"平台正在逐条核对","plain":"${"长".repeat(4000)}"}],"notice":"最终由研究医生判断"}""", observed = observed)
+            }
+            val agent = agent(store, registry)
+            agent.send("资料有更新，请重新发起一次核对，我同意"); runCurrent()
+            assertEquals(listOf("trial_match_result"), calls)
+            val message = store.state.value.messages.last()
+            assertEquals("这项核对还在进行$elapsed，出结果后如需重新核对再跟我说。", message.text)
+            assertEquals(t11Id, message.focusedTrial)
+            assertTrue(message.cardIds.isEmpty())
+            assertTrue(store.state.value.operations.isEmpty())
+            assertTrue(classifications.isEmpty() && options.isEmpty())
+        }
     }
 
     @Test fun t10ClassifierClarifiesUncertainOrAmbiguousTargetsWithNoWrite() = runTest {
