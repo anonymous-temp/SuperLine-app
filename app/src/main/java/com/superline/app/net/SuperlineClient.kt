@@ -208,7 +208,7 @@ class SuperlineClient(
     fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase, personal: Boolean = false) = ManagedProxyModel(OpenAiCompatModel(
         endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
         thinkingEnabled = if (name == "deepseek-flash") !personal else null,
-    ))
+    ), taskChat = !personal)
 
     suspend fun listModels(main: String): ModelListResult {
         val models = ModelCatalog(apiHttp).openAiCompat(modelBase, token())

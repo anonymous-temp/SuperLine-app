@@ -58,14 +58,16 @@ fun MarkdownText(markdown: String, style: TextStyle, modifier: Modifier = Modifi
 @Composable
 internal fun MarkdownDocument(markdown: String, streaming: Boolean = false, reportStyle: Boolean = false, content: @Composable (List<MdBlock>) -> Unit) {
     // 流式片段更新频繁，在后台解析；上一帧保留到新片段准备好，避免主线程卡顿和文字闪空。
+    // Super-Line: Historical replies can still contain a raw MCP function name.
+    val visible = remember(markdown, streaming) { com.superline.core.mcp.visibleToolText(markdown, streaming) }
     val colors = MikaTheme.colors
     val styles = remember(colors, reportStyle) { MarkdownModel.Styles.of(colors, if (reportStyle) FontWeight.Bold else FontWeight.SemiBold) }
     val blocks = if (streaming) {
-        val parsed by produceState<List<MdBlock>>(emptyList(), markdown, styles) {
-            value = withContext(Dispatchers.Default) { MarkdownModel.parseStreaming(markdown, styles) }
+        val parsed by produceState<List<MdBlock>>(emptyList(), visible, styles) {
+            value = withContext(Dispatchers.Default) { MarkdownModel.parseStreaming(visible, styles) }
         }
         parsed
-    } else remember(markdown, styles) { MarkdownModel.parse(markdown, styles) }
+    } else remember(visible, styles) { MarkdownModel.parse(visible, styles) }
     val context = LocalContext.current
     val uriHandler = remember(context) {
         object : UriHandler {

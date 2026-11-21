@@ -234,7 +234,8 @@ class McpServerStore(
         // Super-Line: Bind managed tools to the layer state captured at the beginning of the run.
         includeManaged: Boolean = true,
     ): McpConnections = owner.acquire(Dispatchers.IO, { c: McpConnections -> c.close() }) {
-        connections(resultStore, workspace, budgetMs, includeManaged)
+        // Super-Line: TaskRun owns this connection and has no personal medical card host.
+        connections(resultStore, workspace, budgetMs, includeManaged, taskChat = true)
     }
 
     /**
@@ -246,6 +247,7 @@ class McpServerStore(
         workspace: String = SETTINGS_WORKSPACE,
         budgetMs: Long = CONNECT_BUDGET_MS,
         includeManaged: Boolean = true,
+        taskChat: Boolean = false,
     ): McpConnections {
         // Super-Line: An inactive medical layer never opens the provisioned MCP route.
         val enabled = enabledServers().filter { includeManaged || !isManagedServer(it) }
@@ -253,7 +255,7 @@ class McpServerStore(
         try {
             withTimeoutOrNull(budgetMs) {
                 coroutineScope {
-                    enabled.map { config -> async { done[config.id] = attempt(config, resultStore, workspace) } }.awaitAll()
+                    enabled.map { config -> async { done[config.id] = attempt(config, resultStore, workspace, taskChat) } }.awaitAll()
                 }
             }
         } catch (e: Throwable) {
@@ -284,9 +286,10 @@ class McpServerStore(
         config: McpServerConfig,
         resultStore: com.wangzan101.mika.core.cap.mcp.McpResultStore?,
         workspace: String,
+        taskChat: Boolean,
     ): Result<McpConnection> {
         val result = try {
-            open(config, if (config.transport == "stdio") emptyMap() else authHeaders(config), workspace)
+            open(config, if (config.transport == "stdio") emptyMap() else authHeaders(config), workspace, taskChat = taskChat)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -354,6 +357,7 @@ class McpServerStore(
         workspace: String,
         internalMemory: Boolean = false,
         patientRecordWrites: Boolean = false,
+        taskChat: Boolean = false,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
         // Super-Line: Match the authenticated destination even under a different settings ID.
         if (isManagedServer(config)) {
@@ -370,7 +374,10 @@ class McpServerStore(
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
                     managedLayerEnabled() && (managedSession == null || managedSession.invoke() == session) &&
                         (internalMemory || config.allowedTools == null || name in config.allowedTools) &&
+                        // Super-Line: Stock chats have no patient confirmation card host.
                         (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
+                        (!taskChat || com.superline.app.confirm.availableInTaskChat(name,
+                            endpoint.tools().firstOrNull { it.name == name }?.annotations?.superlineConfirm)) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&
                             (internalMemory || name !in setOf("mem_remember", "mem_forget")))
                 }, afterWrite = managedWrite, onResult = managedReminder, approve = managedConfirm)

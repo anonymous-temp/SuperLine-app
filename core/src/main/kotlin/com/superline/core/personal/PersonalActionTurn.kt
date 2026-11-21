@@ -26,10 +26,13 @@ internal class PersonalActionTurn(
     private val reads: ReadToolTurn?, private val memory: PersonalMemory?,
     private val choose: suspend (ActionIntent, ToolSpec, Boolean) -> ModelReply,
     private val local: suspend (Part.ToolCall, String?) -> Part.ToolResult,
+    private val priorTrialReply: PersonalMessage?,
     private val confirmationPending: () -> Boolean,
     private val onDispatch: () -> Unit,
     private val accept: (Part.ToolCall, Part.ToolResult) -> Unit,
 ) {
+    var trialReferences: Map<String, String> = emptyMap()
+        private set
     private var repaired = false
     private var generations = 0
 
@@ -40,53 +43,110 @@ internal class PersonalActionTurn(
         return perform(intent)
     }
 
-    private suspend fun resolveTrial(original: ActionIntent): String {
-        if (!current() || tools.none { it.name == "trial_match_result" }) return "暂时查不到此前的核对状态。"
-        val filter = original.args.wireString("trial_id")
-        val query = Part.ToolCall("read_" + UUID.randomUUID(), "trial_match_result", original.args.toString())
+    private suspend fun readData(name: String, args: JsonObject = JsonObject(emptyMap())): JsonObject? {
+        if (!current() || tools.none { it.name == name }) return null
         onDispatch()
-        val result = reads?.call(query)
+        val result = reads?.call(Part.ToolCall("read_" + UUID.randomUUID(), name, args.toString()))
         val root = result?.takeUnless { it.isError }?.let { parseObject(it.text) }
-        val data = root?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject
-        val runs = data?.get("runs") as? JsonArray ?: return "暂时查不到此前的核对状态。"
-        if (data["truncated"] == JsonPrimitive(true)) return "核对记录不完整，请告诉我试验登记号。"
-        val records = runs.map { it as? JsonObject ?: return "暂时无法确认核对记录。" }
-            .filter { filter == null || it.wireString("trial_id") == filter }
-        val targets = records.map { it.wireString("trial_id") }.distinct()
-        if (targets.size > 1) return "您想核对哪项试验？请告诉我登记号。"
-        val target = filter ?: targets.singleOrNull() ?: return "您想核对哪项试验？请告诉我登记号。"
-        val intent = original.copy(args = buildJsonObject { put("trial_id", target) })
-        // Results are newest first. Any live run blocks another start.
-        val active = records.firstOrNull { it.wireString("status") in setOf("queued", "running", "awaiting_confirmation") }
-        val latest = active ?: records.firstOrNull()
-        val receipt = latest?.let { ActionReplyPolicy.trial(it, target, it.wireString("status") == "awaiting_confirmation") }
-        if (original.tool == "trial_match_result" || active != null || receipt != null && receipt.stage != "trial_failed") {
-            return receipt?.let { ActionReplyPolicy.sentence(intent, it) } ?: "暂时查不到这项核对的进度。"
-        }
-        if (latest?.get("historical") == JsonPrimitive(true)) return "只有历史核对记录，请先核对当前试验和资料。"
-        if (latest == null && (filter == null || "再试" in patient.text)) return "暂时查不到这项核对的失败记录。"
-        return perform(intent, latest?.wireString("job_id"))
+        return root?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject
     }
 
-    private suspend fun perform(intent: ActionIntent, previousJob: String? = null): String {
+    private suspend fun resolveTrial(original: ActionIntent): String {
+        val previous = priorTrialReply
+        val screenedBefore = previous?.trialChoices.orEmpty()
+        val recommendation = previous?.text.orEmpty()
+        val mentioned = PatientActions.trialId.findAll(recommendation).map { it.value }.toSet() +
+            screenedBefore.filterValues { it.isNotBlank() && it in recommendation }.keys
+        val priorTrials = mentioned.ifEmpty { screenedBefore.keys }.associateWith { screenedBefore[it].orEmpty() }
+        val explicit = PatientActions.trialId.findAll(original.words).map { it.value }.toSet()
+        val query = buildJsonObject { explicit.singleOrNull()?.let { put("trial_id", it) } }
+        val data = readData("trial_match_result", query)
+        val records = (data?.get("runs") as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        val known = records.mapNotNull { it.wireString("trial_id") }.toSet()
+        val retryOnly = PatientActions.bareTrialRetry(original.words)
+        if (original.tool == "trial_match_result" || retryOnly) {
+            if (data == null || data["runs"] !is JsonArray || data["truncated"] == JsonPrimitive(true))
+                return "暂时查不到完整的核对记录。"
+            if (retryOnly && known.isEmpty() && priorTrials.isEmpty() && previous == null)
+                return "还查不到此前要重试的试验，请告诉我试验名称或登记号。"
+            if (known.size > 1 && priorTrials.keys.intersect(known).size != 1) return "您想核对哪项试验？请告诉我登记号。"
+            if (original.tool == "trial_match_result") {
+                val target = priorTrials.keys.intersect(known).singleOrNull() ?: known.singleOrNull()
+                val row = records.firstOrNull { it.wireString("trial_id") == target }
+                return row?.let { ActionReplyPolicy.sentence(original, ActionReplyPolicy.trial(it, target,
+                    it.wireString("status") == "awaiting_confirmation")) } ?: "暂时查不到这项核对的进度。"
+            }
+        }
+        val preferred = when {
+            explicit.isNotEmpty() -> explicit
+            priorTrials.isNotEmpty() -> priorTrials.keys
+            retryOnly -> known
+            else -> emptySet()
+        }
+        // When the previous recommendation used only a title, retrieve IDs and titles together.
+        val candidates = if (preferred.isNotEmpty()) preferred.associateWith { priorTrials[it].orEmpty() } else {
+            val screened = readData("trial_prescreen")?.let(::trialChoices).orEmpty()
+            screened.ifEmpty { known.associateWith { "" } }
+        }
+        trialReferences = candidates
+        val ambiguous = mentioned.size > 1 && PatientActions.unresolvedTrialPointer(original.words)
+        val intent = original.copy(trialCandidates = if (ambiguous) emptyMap() else candidates)
+        return perform(intent, records, canRecover = data?.get("runs") is JsonArray && data["truncated"] != JsonPrimitive(true))
+    }
+
+    private suspend fun perform(intent: ActionIntent, records: List<JsonObject> = emptyList(), canRecover: Boolean = false): String {
         val spec = tools.singleOrNull { it.name == intent.tool }
             ?: return "当前无法使用这项功能。"
         if (owner == null || !current()) return "当前无法确认这项功能的使用状态。"
+        val contextual = intent.tool in setOf("booking_propose", "trial_match_start")
+        val needsQuestion = when (intent.tool) {
+            "booking_propose" -> !PatientActions.hasScheduleHint(intent.words)
+            "trial_match_start" -> intent.trialCandidates.isEmpty()
+            else -> false
+        }
+        val canAsk = needsQuestion || intent.tool == "trial_match_start" && intent.trialCandidates.size > 1
+        val offered = if (canAsk) clarificationChoice(spec, needsQuestion) else spec
+        var question: String? = null
+        suspend fun select(repair: Boolean): Part.ToolCall? {
+            if (++generations > 8) return null
+            val reply = choose(intent, offered, repair)
+            if (reply.stopReason == StopReason.MaxTokens) return null
+            val calls = reply.parts.filterIsInstance<Part.ToolCall>()
+            val candidate = calls.singleOrNull()?.takeIf { it.name == spec.name }
+            if (canAsk) {
+                val args = candidate?.let { parseObject(it.argsJson) }
+                val words = if (calls.isEmpty()) reply.parts.filterIsInstance<Part.Text>().singleOrNull()?.text
+                    else args?.takeIf { it.keys == setOf("clarification") }?.wireString("clarification")
+                question = words?.trim()?.takeIf { it.length in 2..160 && (it.endsWith("？") || it.endsWith("?")) &&
+                    ActionReplyPolicy.safeTitle(it).isNotBlank() }
+            }
+            if (needsQuestion || candidate == null) return null
+            // Some compatible providers include a display reason alongside the selected business fields.
+            val args = parseObject(candidate.argsJson) ?: return null
+            val businessCall = if (contextual && args.wireString("reason") != null)
+                candidate.copy(argsJson = JsonObject(args - "reason").toString()) else candidate
+            return businessCall.takeIf(intent::accepts)
+        }
         val call = if (intent.tool == "reminder_set") {
             Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, intent.args.toString())
-        } else {
-            suspend fun select(repair: Boolean): Part.ToolCall? {
-                if (++generations > 8) return null
-                val reply = choose(intent, spec, repair)
-                if (reply.stopReason == StopReason.MaxTokens) return null
-                return reply.parts.filterIsInstance<Part.ToolCall>().singleOrNull()?.takeIf { intent.accepts(it) }
-            }
-            select(false) ?: if (repaired) null else {
-                repaired = true
-                select(true)
-            }
-        } ?: return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
-        val proposed = dispatch(intent, call, previousJob)
+        } else select(false) ?: if (question != null || repaired) null else {
+            repaired = true
+            select(true)
+        }
+        question?.let { return it }
+        if (call == null) return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
+        val bound = if (contextual) intent.copy(args = checkNotNull(parseObject(call.argsJson))) else intent
+        val target = bound.args.wireString("trial_id")
+        val matching = records.filter { it.wireString("trial_id") == target }
+        val latest = matching.firstOrNull { it.wireString("status") in setOf("queued", "running", "awaiting_confirmation") }
+            ?: matching.firstOrNull()
+        if (latest != null) {
+            if (latest["historical"] == JsonPrimitive(true)) return "只有历史核对记录，请先核对当前试验和资料。"
+            val stage = ActionReplyPolicy.trial(latest, target, latest.wireString("status") == "awaiting_confirmation")
+            if (stage.stage != "trial_failed") return ActionReplyPolicy.sentence(bound, stage)
+        }
+        if (target != null) trialReferences = mapOf(target to intent.trialCandidates[target].orEmpty())
+        val proposed = dispatch(bound, call, latest?.wireString("job_id"), canRecover)
         if (intent.tool != "booking_propose" || proposed.stage != "proposed") return ActionReplyPolicy.sentence(intent, proposed)
         if (tools.none { it.name == "booking_submit" }) return ActionReplyPolicy.sentence(intent, proposed)
         val submit = intent.copy(tool = "booking_submit", args = buildJsonObject { put("proposal_id", proposed.ref) })
@@ -94,7 +154,7 @@ internal class PersonalActionTurn(
         return ActionReplyPolicy.sentence(submit, result)
     }
 
-    private suspend fun dispatch(intent: ActionIntent, call: Part.ToolCall, previousJob: String? = null): ActionReceipt {
+    private suspend fun dispatch(intent: ActionIntent, call: Part.ToolCall, previousJob: String? = null, canRecover: Boolean = false): ActionReceipt {
         if (!current()) return ActionReceipt("missing")
         return journalAction(store, checkNotNull(owner), intent, call) { op ->
             if (!current()) return@journalAction ActionReceipt("missing")
@@ -125,7 +185,7 @@ internal class PersonalActionTurn(
                     val part = Part.ToolResult(call.id, result.text, result.isError)
                     val observed = ActionReplyPolicy.fromResult(intent, part)
                     // A broken submission can have committed. Look up only the same trial; never start again.
-                    val fact = if (intent.tool == "trial_match_start" && observed.stage == "unknown" && current()) {
+                    val fact = if (canRecover && intent.tool == "trial_match_start" && observed.stage == "unknown" && current()) {
                         recoverTrial(intent, previousJob) ?: observed
                     } else observed
                     if (current()) accept(call, part)
@@ -147,6 +207,42 @@ internal class PersonalActionTurn(
         if (latest.wireString("job_id") == previousJob || latest["historical"] == JsonPrimitive(true)) return null
         return ActionReplyPolicy.trial(latest, id)
     }
+}
+
+/** The clarification alternative exists only on the model-facing schema. It is never dispatched. */
+private fun clarificationChoice(spec: ToolSpec, onlyQuestion: Boolean): ToolSpec {
+    val schema = parseObject(spec.parametersJsonSchema) ?: JsonObject(emptyMap())
+    val properties = buildJsonObject {
+        if (!onlyQuestion) (schema["properties"] as? JsonObject)?.let { for ((k, v) in it) put(k, v) }
+        putJsonObject("clarification") {
+            put("type", "string")
+            put("description", "缺少预约时段或无法确定所指试验时，只填一句中文追问。")
+        }
+    }
+    val shape = buildJsonObject {
+        put("type", "object")
+        put("properties", properties)
+        put("additionalProperties", false)
+        if (onlyQuestion) putJsonArray("required") { add("clarification") }
+    }
+    return spec.copy(parametersJsonSchema = shape.toString())
+}
+
+/** Compact candidate references survive size limits on long prescreen descriptions. */
+internal fun trialChoices(data: JsonObject): Map<String, String> = buildMap {
+    fun visit(value: JsonElement) {
+        when (value) {
+            is JsonObject -> {
+                val id = value.wireString("trial_id")
+                if (id != null && com.superline.core.mcp.ConfirmKind.Trial.refPattern.matches(id)) {
+                    put(id, (value.wireString("title_zh") ?: value.wireString("title")).orEmpty().take(120))
+                } else value.values.forEach(::visit)
+            }
+            is JsonArray -> value.forEach(::visit)
+            else -> Unit
+        }
+    }
+    visit(data)
 }
 
 /** Reserve a logical action atomically. Process loss or duplicate calls reuse only its recorded evidence. */

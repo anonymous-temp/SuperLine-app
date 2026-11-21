@@ -2383,6 +2383,7 @@ class ToolLabels(
 ) {
     fun label(tool: String): String {
         // Super-Line: Do not expose an unresolved model name or an old hash.
+        if (tool.startsWith("mcp_")) return patientTitles.label(tool) ?: PatientProgressText.WORKING
         if (patientFacing) patientTitles.label(tool)?.let { return it }
         val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
             ?: return if (patientFacing) PatientProgressText.WORKING else tool

@@ -75,7 +75,7 @@ fun interface PersonalToolRegistry {
                 }
                 if (!writes(name)) {
                     val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
-                    return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
+                    return@ReadToolTurn parseReadResult(execute(serverId, name, clean), name)
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
                 if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args))
@@ -185,7 +185,7 @@ private const val RESULT_LIMIT = 3500
 
 fun unavailableRead() = McpResult("""{"error":"现在取不到查询结果，请稍后再试。"}""", isError = true)
 
-private fun parseReadResult(result: McpResult): McpResult {
+private fun parseReadResult(result: McpResult, name: String): McpResult {
     val envelope = result.structuredContent ?: parseObject(result.text)
         ?: return unavailableRead()
     val ok = envelope.flag("ok") ?: return unavailableRead()
@@ -219,9 +219,17 @@ private fun parseReadResult(result: McpResult): McpResult {
     if (full.length <= RESULT_LIMIT) return McpResult(full)
     val limited = base.filterKeys { it !in setOf("data", "warnings", "say") }.toMutableMap()
     val data = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
+    if (name == "trial_prescreen") {
+        val choices = (envelope["data"] as? JsonObject)?.let(::trialChoices).orEmpty()
+        data["candidates"] = buildJsonArray {
+            choices.entries.take(10).forEach { (id, title) ->
+                add(buildJsonObject { put("trial_id", id); put("title", title) })
+            }
+        }
+    }
     limited["data"] = JsonObject(data)
     for ((key, value) in (envelope["data"] as? JsonObject).orEmpty()) {
-        if (key == "truncated") continue
+        if (key in data) continue
         data[key] = value
         if (JsonObject(limited).toString().length > RESULT_LIMIT) data.remove(key)
     }

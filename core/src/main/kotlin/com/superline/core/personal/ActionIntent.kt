@@ -10,15 +10,35 @@ import java.time.temporal.TemporalAdjusters
 import java.time.DayOfWeek
 import kotlinx.serialization.json.*
 
-/** Only patient words and authenticated read results can supply expected business arguments. */
+/** A single authorized command. Contextual arguments are bound only after model selection. */
 internal data class ActionIntent(
     val source: String, val index: Int, val tool: String, val args: JsonObject = JsonObject(emptyMap()),
     val clarification: String? = null,
+    val words: String = "",
+    val trialCandidates: Map<String, String> = emptyMap(),
 ) {
     fun accepts(call: Part.ToolCall): Boolean {
         if (call.name != tool || clarification != null) return false
         val actual = parseObject(call.argsJson) ?: return false
         val business = if (tool == "delegate_task") actual - "title" else actual
+        if (tool == "booking_propose") {
+            val items = actual["items"] as? JsonArray ?: return false
+            if (!PatientActions.hasScheduleHint(words) || actual.keys != setOf("items") || items.size !in 1..6) return false
+            return items.all { element ->
+                val item = element as? JsonObject ?: return@all false
+                val date = item.wireString("date") ?: return@all false
+                val time = item.wireString("time") ?: return@all false
+                item.keys.all { it in setOf("service", "date", "time", "dept") } &&
+                    item.wireString("service") in setOf("lab", "clinic", "inject") &&
+                    runCatching { LocalDate.parse(date) }.isSuccess &&
+                    Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(time) &&
+                    !(Regex("上午|早晨|早上|早[0-9一二三四五六七八九十]").containsMatchIn(words) && time >= "12:00")
+            }
+        }
+        if (tool == "trial_match_start") {
+            val id = actual.wireString("trial_id")
+            return actual.keys == setOf("trial_id") && id != null && id in trialCandidates
+        }
         return business == args && (tool != "delegate_task" || actual.wireString("title") != null)
     }
 }
@@ -28,21 +48,31 @@ internal object PatientActions {
     private val prefix = Regex("^(?:请您?|麻烦你?|帮我|给我|替我|再帮我)\\s*")
     private val reminder = Regex("($number)\\s*(分钟|个?小时)(?:以|之)?后\\s*提醒(?:我|一下我?)?\\s*(.*)")
     private val splitReminder = Regex("[，,；;。\\n、]|(?:并且|然后|同时|以及|还有|和|再|也)(?=(?:请|帮我)?$number\\s*(?:分钟|个?小时))")
-    private val nextCommand = Regex("(?:[，,；;。\\n、]\\s*|然后|并且|同时)(?:然后|并且|再|也)?(?=(?:请|帮我|给我)?(?:打开|记住.+|预约|约(?:周|明|今|下|抽血)|核对|$number\\s*(?:分钟|个?小时)))")
-    private val negative = Regex("先别|暂时别|别(?:再|帮我|给我)?(?:办|设|约|提醒|记住|打开|核对|试)|(?:不用|不要|无需|不必)(?:再|帮我|给我)?(?:办|设|约|提醒|记|打开|核对|试)|取消刚才|撤回|算了|算啦|不用了|不必了|举例|举个例|比如|例如|只是转述|如果|假如|假设|要是|只是问|想了解|想知道|或者|或是|还是|大约|大概|曾经|听说|据说|假定|讨论|怎么|如何|是不是|是否|[？?]|[吗么]$|[“”「」『』‘’\"']|(?:他|她|医生|有人|朋友|我)(?:刚才)?说")
+    private val nextCommand = Regex("(?:[，,；;。、\\n]\\s*|然后|并且|同时|再帮我)(?:然后|并且|再|也)?(?=(?:请|帮我|给我|替我|麻烦你?)?(?:打开|记住|记一下|预约|约|逐条核对|核对|$number\\s*(?:分钟|个?小时)))")
+    private val question = Regex("怎么|如何|有没有|是不是|是否|能不能|可不可以|为什么|[？?]|[吗呢么](?:[，,。！!\\s]|$)|核对到哪")
+    fun isQuestion(words: String) = question.containsMatchIn(words) || progressQuery(words)
+    private val negative = Regex("(?:记住|预约|核对|打开)(?:过|了)|先别|暂时别|别(?:再|帮我|给我)?(?:办|设|约|提醒|记住|打开|核对|试)|(?:不用|不要|无需|不必)(?:再|帮我|给我)?(?:办|设|约|提醒|记|打开|核对|试)|取消刚才|撤回|算了|算啦|不用了|不必了|举例|举个例|比如|例如|只是转述|如果|假如|假设|要是|只是问|想了解|想知道|或者|或是|还是|大约|大概|曾经|听说|据说|假定|讨论|怎么|如何|是不是|是否|[？?]|[吗么]$|[“”「」『』‘’\"']|(?:他|她|医生|有人|朋友|我)(?:刚才)?说")
     private val memory = Regex("(?:记住|记一下|记下来)[，,：:\\s]*(.+)")
     private val phone = Regex("打开[^，,。；;]{1,60}(?:看|查).+")
-    private val trialId = Regex("(?:NCT[0-9]{8}|SLT-[0-9]+|ChiCTR[0-9]+)", RegexOption.IGNORE_CASE)
+    val trialId = Regex("(?:NCT[0-9]{8}|SLT-[0-9]+|ChiCTR[0-9]+)", RegexOption.IGNORE_CASE)
     private val retry = Regex("(?:上次(?:试验)?核对失败了?[，, ]*)?再试一(?:次|下)")
-    private val service = mapOf("抽血" to "lab", "验血" to "lab", "采血" to "lab", "打针" to "inject", "复诊" to "clinic")
+    fun bareTrialRetry(words: String) = retry.matches(words)
+    private val trialPointer = Regex("(?:逐条)?核对(?:一下)?(?:这|那)(?:一)?(?:项|个)(?:试验)?")
+    fun unresolvedTrialPointer(words: String) = trialPointer.matches(words)
+    private val trialCommand = Regex("(?:逐条)?核对(?:一下)?(?:.*(?:试验|这一项|那一项|这项|那项|条件|入组|标准).*|[.…]*|\\s*(?:NCT|SLT-|ChiCTR).*)", RegexOption.IGNORE_CASE)
+    private val preamble = Regex("^(?:好的?|行|可以|再试一(?:次|下))[，,、\\s]+")
+    private val scheduleHint = Regex("[0-9〇零一二两三四五六七八九十]+\\s*(?:[:：月日号点时])|周|星期|礼拜|今天|明天|后天|今早|明早|明晚|月底|月初|下个|开诊日|工作日|早|上午|下午|中午|晚上|上次的时间|那个时段|这个时段")
+    fun hasScheduleHint(words: String) = scheduleHint.containsMatchIn(words)
+
     private val padRecord = Regex("(?:记住|记录|记一下|记下来|记)[，, ]*(今天|昨天|前天)?(?:我)?(?:用了?|换了?)($number)片(?:尿垫|垫子|垫)")
     private val extraChat = Regex("[，,；;。]\\s*(?:另外|顺便|然后|也)?(?:再)?(?=聊聊|讲讲|解释一下|说说)")
     fun conversationPart(words: String) = extraChat.find(words)?.let { words.substring(it.range.last + 1) }
-    private val booking = Regex("(?:预约|约)(?:一下)?(.*)")
+    private val booking = Regex("(?:预约|约)(?:一下)?(?:[，,：:\\s]*(?:下|本|这|周|星期|礼拜|今|明|后|早|晚|午|抽|采|验|打针|注射|门诊|复诊|检查|[0-9一二三四五六七八九十]).*)?")
+    private val bookingRequest = Regex("(?:请您?|麻烦你?|帮我|给我|替我|再帮我)(?:帮我)?(?:预约|约).*")
     private val dateWords = Regex("""\d{4}-\d\d-\d\d|今天|明天|后天|(?:下周|周|星期)[一二三四五六日天]""")
     private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?($number)(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
-    fun blocked(words: String) = negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+    fun blocked(words: String) = isQuestion(words) || negative.containsMatchIn(words.trimEnd('。', '！', ' '))
 
     fun withdrawal(words: String) = Regex("先别办|先别设|先别约|先别记|算了|撤回|不用了|不要再办|取消刚才").containsMatchIn(words)
 
@@ -53,12 +83,12 @@ internal object PatientActions {
 
     /** Existing record bindings still verify the date, measured value and source on dispatch. */
     fun otherToolAllowed(name: String, words: String): Boolean = when (name) {
-        "checkin", "ledger_add" -> Regex("打卡|记(?:录|一下|账)|用了|起夜|片垫|PSA|睾酮|化验", RegexOption.IGNORE_CASE).containsMatchIn(words)
-        "ledger_correct" -> Regex("更正|改正|纠正").containsMatchIn(words)
-        "scale_submit" -> Regex("提交.{0,8}(?:量表|问卷)").containsMatchIn(words)
+        "checkin", "ledger_add" -> Regex("^(?:今天|昨天|本次)?(?:打卡|记录|记一下|记账|记入病程)").containsMatchIn(command(words))
+        "ledger_correct" -> Regex("^(?:更正|改正|纠正)").containsMatchIn(command(words))
+        "scale_submit" -> Regex("^提交.{0,8}(?:量表|问卷)").containsMatchIn(command(words))
         "news_feedback" -> Regex("不感兴趣|少推|多推|不想看").containsMatchIn(words)
-        "revise_task" -> Regex("补充|更改任务|修改任务|改一下任务").containsMatchIn(words)
-        "cancel_task" -> Regex("取消任务|停止任务|停下任务").containsMatchIn(words)
+        "revise_task" -> Regex("^(?:补充|更改任务|修改任务|改一下任务)").containsMatchIn(command(words))
+        "cancel_task" -> Regex("^(?:取消|停止|停下)(?:这项|这个)?任务").containsMatchIn(command(words))
         else -> false
     }
 
@@ -68,13 +98,30 @@ internal object PatientActions {
 
     fun parse(id: String, words: String, today: LocalDate?): List<ActionIntent> {
         val actionWords = extraChat.find(words)?.let { words.take(it.range.first) } ?: words
-        if (progressQuery(words)) return listOf(ActionIntent(id, 0, "trial_match_result"))
         if (blocked(words)) return emptyList()
-        val segments = nextCommand.split(actionWords)
-        val result = segments.map { parseCommand(id, it, today) }
-        if (segments.size > 1 && result.any { it.isEmpty() })
-            return listOf(ActionIntent(id, 0, "", clarification = "请把要我办理的几件事分开说。"))
-        return result.flatten().mapIndexed { index, intent -> intent.copy(index = index) }
+        // Acknowledgements and retry qualifiers introduce the following command.
+        val body = preamble.replaceFirst(actionWords.trim(), "")
+        val segments = nextCommand.split(body)
+        if (segments.size == 1) return parseCommand(id, body, today)
+        val parsed = segments.map { parseCommand(id, it, today) }
+        val actions = if (parsed.all { it.isNotEmpty() }) parsed.flatten()
+            else parseCommand(id, body, today)
+        return actions.mapIndexed { index, intent -> intent.copy(index = index) }
+    }
+
+    /** Only a short answer to the immediately preceding clarification inherits its command. */
+    fun clarificationAnswer(id: String, answer: String, prior: ActionIntent): ActionIntent? {
+        if (blocked(answer)) return null
+        val value = clean(answer)
+        val fits = when (prior.tool) {
+            "booking_propose" -> hasScheduleHint(value) && Regex(
+                "(?:(?:就|选|定在|改到|下个|下|本|这|周|星期|礼拜|工作日|开诊日|今|明|后|天|早晨|早上|上午|中午|下午|晚上|早|晚|" +
+                    "抽血|验血|采血|打针|复诊|门诊|注射|的|半|点|时|分|年|月|日|号|$number)|[-/:：，,\\s])+"
+            ).matches(value)
+            "trial_match_start" -> trialId.matches(value) || Regex("(?:第$number|这|那)(?:个|项|个试验|项试验)").matches(value)
+            else -> false
+        }
+        return if (fits) prior.copy(source = id, index = 0, words = prior.words + "，" + value) else null
     }
 
     private fun parseCommand(id: String, actionWords: String, today: LocalDate?): List<ActionIntent> {
@@ -113,20 +160,13 @@ internal object PatientActions {
         if (preference != null) return listOf(ActionIntent(id, 0, "remember", field("text", preference.trim())))
         if ((phone.matches(cmd) || nativeCommand.matches(clean(actionWords)) || webOrFile.matches(clean(actionWords))) &&
             (!medicalCommand.containsMatchIn(cmd) || "闹钟" in cmd)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", clean(actionWords))))
-        if (retry.matches(cmd) || cmd.startsWith("核对") && trialId.findAll(cmd).count() == 1) {
-            return listOf(ActionIntent(id, 0, "trial_match_start",
-                trialId.find(cmd)?.let { field("trial_id", it.value) } ?: JsonObject(emptyMap())))
+        if (retry.matches(cmd) || trialCommand.matches(cmd)) {
+            return listOf(ActionIntent(id, 0, "trial_match_start", words = cmd))
         }
-        if (booking.matches(cmd)) {
-            val remainder = clockWords.replace(dateWords.replace(cmd.removePrefix("预约").removePrefix("约"), ""), "")
-            val type = service.filterKeys { it in cmd }.values.distinct().singleOrNull()
-            val slot = slot(cmd, today)
-            if (type == null || slot == null || remainder.trim() !in service) return listOf(ActionIntent(id, 0, "booking_propose", clarification =
-                if (type == null) "您要预约哪项检查或复诊？" else "您想约哪一天、几点？"))
-            val item = buildJsonObject { put("service", type); put("date", slot.first.toString()); put("time", slot.second) }
-            return listOf(ActionIntent(id, 0, "booking_propose", buildJsonObject { put("items", JsonArray(listOf(item))) }))
+        if (bookingRequest.matches(actionWords.trim()) || booking.matches(cmd) || Regex(".*(?:抽血|验血|采血|复诊|注射|打针).*[，, ]+(?:请)?出(?:预约)?方案").matches(cmd)) {
+            return listOf(ActionIntent(id, 0, "booking_propose", words = cmd))
         }
-        if (cmd.startsWith("提醒") || "后提醒" in cmd) {
+        if (cmd.startsWith("提醒我") || cmd == "提醒") {
             val target = cmd.removePrefix("提醒我").trim()
             val slot = slot(target, today)
             val body = clockWords.find(target)?.let { target.substring(it.range.last + 1).trim() }.orEmpty()

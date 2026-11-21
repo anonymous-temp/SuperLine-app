@@ -9,6 +9,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConfirmationPrivacyTest {
+    @Test fun taskChatHidesToolNamesAndUnsupportedCardClaimsInFinalAndStream() = runBlocking {
+        val name = "mcp_superline__booking_propose"
+        val fake = "方案已经放在确认卡上"
+        val delegate = object : StreamingChatModel {
+            override val capabilities = Capabilities(true, false, 4096, false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) =
+                ModelReply(listOf(Part.Text("$name $fake")), StopReason.EndTurn, null)
+            override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>,
+                onText: (String) -> Unit): ModelReply {
+                for (i in 1..name.length) onText(name.take(i))
+                onText("$name $fake")
+                return complete(system, messages, tools)
+            }
+        }
+        val seen = mutableListOf<String>()
+        val model = ManagedProxyModel(delegate, taskChat = true)
+        val reply = model.completeStreaming("", emptyList(), emptyList()) { seen += it }
+        seen += reply.parts.filterIsInstance<Part.Text>().single().text
+        seen += model.complete("", emptyList(), emptyList()).parts.filterIsInstance<Part.Text>().single().text
+        assertTrue(seen.all { "mcp_" !in it && fake !in it })
+    }
+
     @Test fun modelAndPersistablePartsContainNeitherForgedArgumentsNorEchoedCredentials() = runBlocking {
         val token = "cfm_" + "F".repeat(32)
         val args = """{"confirm_token":"forged-value","proposal_id":"prop_123456789abc","reason":"$token"}"""

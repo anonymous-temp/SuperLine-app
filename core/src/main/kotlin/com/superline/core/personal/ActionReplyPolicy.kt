@@ -23,8 +23,10 @@ data class PersonalOperation(
     val receipt: ActionReceipt = ActionReceipt("dispatching"), val taskId: String? = null,
 )
 
-internal object ActionReplyPolicy {
+object ActionReplyPolicy {
     const val busy = "正在办…"
+    private val nativeCardClaims = listOf("放在确认卡上", "放到确认卡", "在卡上确认", "确认卡已弹", "已弹出确认卡",
+        "已生成确认卡", "已开始核对", "开始核对", "正在核对", "约好了", "已提交预约", "预约成功", "时段已锁定")
     private val claims = listOf("设好了", "设好啦", "已经设", "已设", "设好提醒", "会提醒", "后提醒您", "后提醒你", "后叫您",
         "记住了", "已记住", "记下了", "已记下", "记好了", "已保存", "正在保存", "约好了", "已经约", "已预约",
         "预约好了", "预约成功", "已提交预约", "已经提交", "时段已锁定", "在卡上确认", "卡上换时间", "确认卡已弹",
@@ -32,23 +34,41 @@ internal object ActionReplyPolicy {
         "又试过", "核对已", "正在核对", "已交给手机任务", "已设好", "我来提醒", "我会提醒", "我马上去办",
         "提醒已经", "已经设定", "这次还是没成功", "正在为您预约", "已入账", "已经记入", "已记入",
         "已经替您约", "已为您设", "已经帮您设", "帮您设好了", "已帮您约", "这就去试", "马上帮您打开",
-        "已排上", "正在帮您预约", "正在帮您设置", "已经办好", "我现在去办", "已安排提醒")
+        "已排上", "正在帮您预约", "正在帮您设置", "已经办好", "我现在去办", "已安排", "已经安排", "已提交", "已为您", "已经帮您", "已经为您", "已为你",
+        "已经开始核对", "正在逐条核对", "已启动核对", "已创建", "已写入", "已登记", "正在写入",
+        "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理") + nativeCardClaims
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
+    private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
     private val prefixes = claims.flatMap { word -> (1 until word.length).map(word::take) }
         .distinct().sortedByDescending(String::length)
     private val quotes = Regex("""“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*" """.trimEnd())
     private val clauses = Regex("[，,。！？!?；;\\n]")
-    private fun claim(text: String): Boolean = clauses.split(quotes.replace(text, "")).any { clause ->
-        claimWords.findAll(clause).any { match ->
+    private fun claim(text: String, pattern: Regex = claimWords): Boolean = clauses.split(quotes.replace(text, "")).any { clause ->
+        pattern.findAll(clause).any { match ->
             val before = clause.take(match.range.first).trim()
-            !(before.startsWith("如果") || before.startsWith("假如") || before.endsWith("没有") ||
-                before.endsWith("并未") || before.endsWith("不能说") || before.endsWith("例如") || before.endsWith("比如"))
+            val after = clause.drop(match.range.last + 1).trim()
+            !(after.startsWith("吗") || after.startsWith("呢") ||
+                (match.value in setOf("已为您", "已经帮您", "已经为您", "已为你") &&
+                    (after.startsWith("查到") || after.startsWith("找到"))) || before.startsWith("如果") || before.startsWith("假如") || before.endsWith("没有") ||
+                before.endsWith("并未") || before.endsWith("未") || before.endsWith("没") || before.endsWith("还没") ||
+                before.endsWith("是否") || before.endsWith("要不要") || before.endsWith("可以") || before.endsWith("才能") ||
+                before.endsWith("不能说") || before.endsWith("例如") || before.endsWith("比如"))
         }
     }
 
-    fun safeTitle(title: String) = title.takeUnless(::claim).orEmpty()
+    internal fun safeTitle(title: String) = title.takeUnless { claim(it) }.orEmpty()
 
-    class Publication {
+    /** Stock task chat has no native card surface for these medical operations. */
+    fun stockCardText(text: String, medicalRequest: Boolean): String {
+        val medical = medicalRequest || medicalContext.containsMatchIn(text)
+        val unsupported = if (medical) claim(text) else "卡" in text && claim(text, cardWords)
+        return if (unsupported) "请在小茵对话里办理预约或试验核对。" else text
+    }
+
+    private val medicalContext = Regex("临床试验|试验|入组|入选|抽血|采血|验血|复诊|注射|打针|医院|就诊")
+    fun medicalCardRequest(text: String): Boolean = medicalContext.containsMatchIn(text)
+
+    internal class Publication {
         private var held = false
         fun preview(text: String): String {
             if (held) return busy
@@ -61,10 +81,53 @@ internal object ActionReplyPolicy {
             return if (suffix == null) text else text.dropLast(suffix.length)
         }
         fun progress(status: String) = if (held) busy else status
-        fun finish(text: String): String = if (claim(text)) "这轮没有可核实的办理结果。" else text
+        fun finish(text: String, question: String? = null, readAnswer: String? = null): String {
+            val unsupported = claim(text) || question != null && "这轮没有可核实的办理结果" in text
+            if (!unsupported) return text
+            if (question == null) return "这轮没有可核实的办理结果。"
+            if (!readAnswer.isNullOrBlank()) return readAnswer
+            // Only an independent memory answer can survive removal of an unsupported write claim.
+            // Other clauses may depend on it (for example, instructions to attend a nonexistent booking).
+            if ("记" in question || "喜欢" in question) {
+                val preference = Regex("(?:^|[，,。！!；;\\n])\\s*((?:您|你)(?:喜欢|爱听|平时喜欢)[^，,。！？!?；;\\n]+)")
+                    .findAll(text).map { it.groupValues[1] }.firstOrNull { !claim(it) }
+                if (preference != null) return "$preference。"
+            }
+            return if ("记" in question) "目前我无法确认之前的保存状态。" else "目前查不到可以确认这件事的记录。"
+        }
     }
 
-    fun fromResult(intent: ActionIntent, result: Part.ToolResult): ActionReceipt {
+    /** A read can establish an existing preference or run, never a new write in this turn. */
+    internal fun readAnswer(question: String, tool: String, result: Part.ToolResult): String? {
+        if (result.isError) return null
+        val envelope = parseObject(result.content) ?: return null
+        // The managed recall_history adapter returns server recall text in this field.
+        // Local transcript search uses "history", which cannot attest to a saved preference.
+        if (tool == "recall_history" && ("记" in question || "喜欢" in question)) {
+            return envelope.wireString("memory")?.takeIf(String::isNotBlank)?.let { "此前的记忆查询结果是“${it.take(600).trimEnd('。')}”。" }
+        }
+        if (envelope["ok"] != JsonPrimitive(true)) return null
+        val data = envelope["data"] as? JsonObject ?: return null
+        if (data["truncated"] == JsonPrimitive(true)) return null
+        if (tool == "mem_recall" && ("记" in question || "喜欢" in question)) {
+            val items = (data["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                .mapNotNull { it.wireString("text") }.filter(String::isNotBlank)
+            if (items.isNotEmpty()) return "之前的记忆里有" + items.take(3).joinToString("、") { "“${it.take(200).trimEnd('。')}”" } + "。"
+        }
+        if (tool == "trial_match_result" && "核对" in question) {
+            val rows = (data["runs"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            val id = rows.map { it.wireString("trial_id") }.distinct().singleOrNull() ?: return null
+            val asked = PatientActions.trialId.findAll(question).map { it.value }.toSet()
+            if (asked.isNotEmpty() && asked != setOf(id)) return null
+            val latest = rows.first()
+            if (latest["historical"] == JsonPrimitive(true)) return null
+            val stage = trial(latest, id)
+            if (stage.stage.startsWith("trial_")) return sentence(ActionIntent("", 0, tool), stage)
+        }
+        return null
+    }
+
+    internal fun fromResult(intent: ActionIntent, result: Part.ToolResult): ActionReceipt {
         val envelope = parseObject(result.content) ?: return ActionReceipt("unknown")
         val data = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
         val status = data.wireString("status")
@@ -111,7 +174,14 @@ internal object ActionReplyPolicy {
                 }
             }
             "booking_propose" -> data.wireString("proposal_id")?.takeIf(ConfirmKind.Proposal.refPattern::matches)
-                ?.let { ActionReceipt("proposed", it) } ?: ActionReceipt("unknown")
+                ?.let { ref ->
+                    when (status) {
+                        null, "held", "awaiting_confirmation" -> ActionReceipt("proposed", ref)
+                        "declined", "cancelled" -> ActionReceipt("declined", ref)
+                        "expired" -> ActionReceipt("failed", ref)
+                        else -> ActionReceipt("unknown")
+                    }
+                } ?: ActionReceipt("unknown")
             "booking_submit" -> {
                 val ids = data["booking_ids"] as? JsonArray
                 if (status == "submitted" && data.wireString("proposal_id") == intent.args.wireString("proposal_id") &&
@@ -123,7 +193,7 @@ internal object ActionReplyPolicy {
         }
     }
 
-    fun trial(data: JsonObject, expected: String?, card: Boolean = false): ActionReceipt {
+    internal fun trial(data: JsonObject, expected: String?, card: Boolean = false): ActionReceipt {
         val status = data.wireString("status")
         if (expected == null || data.wireString("trial_id") != expected) return ActionReceipt("unknown")
         if (status == "awaiting_confirmation" && card) return ActionReceipt(status, expected)
@@ -131,7 +201,7 @@ internal object ActionReplyPolicy {
         return if (status in listOf("queued", "running", "done", "failed")) ActionReceipt("trial_$status", job) else ActionReceipt("unknown")
     }
 
-    fun sentence(intent: ActionIntent, receipt: ActionReceipt): String {
+    internal fun sentence(intent: ActionIntent, receipt: ActionReceipt): String {
         val target = intent.args.wireString("text").orEmpty()
         return when (receipt.stage) {
             "set", "existing" -> {

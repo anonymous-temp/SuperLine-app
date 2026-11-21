@@ -1,11 +1,14 @@
 package com.superline.app.net
 
 import com.wangzan101.mika.core.model.ChatRequestOptions
+import com.superline.core.mcp.visibleToolText
+import com.superline.core.personal.ActionReplyPolicy
 import com.superline.app.Product
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationJson
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.withoutConfirmationSchema
+import com.wangzan101.mika.core.model.Role
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelError
 import com.wangzan101.mika.core.model.ModelReply
@@ -15,17 +18,18 @@ import com.wangzan101.mika.core.model.ToolSpec
 import kotlinx.coroutines.delay
 
 /** Protect managed model input, visible streaming output and the parts handed to task persistence. */
-class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingChatModel by delegate {
+class ManagedProxyModel(private val delegate: StreamingChatModel, private val taskChat: Boolean = false) : StreamingChatModel by delegate {
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         complete(system, messages, tools, ChatRequestOptions())
 
     // Super-Line: Keep per-request policy across all fallback paths.
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply {
+        val medicalRequest = medicalRequest(messages)
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
         val reply = retryStep { delegate.complete(prompt, history, specs, options) }
-        return reply.copy(parts = reply.parts.map(::safePart))
+        return reply.copy(parts = reply.parts.map { outputPart(it, medicalRequest) })
     }
 
     override suspend fun completeStreaming(
@@ -35,16 +39,32 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions, onText: (String) -> Unit,
     ): ModelReply {
+        val medicalRequest = medicalRequest(messages)
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
         val reply = retryStep(onRetry = { onText("") }) {
             delegate.completeStreaming(prompt, history, specs, options) { text ->
                 val clean = safeConfirmationText(text)
-                onText(partialToken.replace(clean, ""))
+                onText(visible(partialToken.replace(clean, ""), medicalRequest, streaming = true))
             }
         }
-        return reply.copy(parts = reply.parts.map(::safePart))
+        return reply.copy(parts = reply.parts.map { outputPart(it, medicalRequest) })
+    }
+
+    private fun medicalRequest(messages: List<Message>) = taskChat &&
+        messages.lastOrNull { it.role == Role.User }?.parts.orEmpty().filterIsInstance<Part.Text>()
+            .any { ActionReplyPolicy.medicalCardRequest(it.text) }
+
+    private fun visible(text: String, medicalRequest: Boolean, streaming: Boolean = false): String {
+        val clean = visibleToolText(text, streaming)
+        return if (taskChat) ActionReplyPolicy.stockCardText(clean, medicalRequest) else clean
+    }
+
+    private fun outputPart(part: Part, medicalRequest: Boolean): Part = when (val safe = safePart(part)) {
+        is Part.Text -> safe.copy(text = visible(safe.text, medicalRequest))
+        is Part.Thinking -> safe.copy(text = visibleToolText(safe.text))
+        else -> safe
     }
 
     private suspend fun retryStep(onRetry: () -> Unit = {}, generate: suspend () -> ModelReply): ModelReply =

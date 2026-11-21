@@ -70,7 +70,7 @@ internal fun rememberReplyPlayback(): ReplyPlayback {
 
 internal fun redactReply(text: String, token: String): String =
     com.superline.core.mcp.safeConfirmationText(
-        if (token.isBlank()) text else text.replace(token, "[凭证已隐藏]"),
+        com.superline.core.mcp.visibleToolText(if (token.isBlank()) text else text.replace(token, "[凭证已隐藏]")),
     )
 
 @Composable

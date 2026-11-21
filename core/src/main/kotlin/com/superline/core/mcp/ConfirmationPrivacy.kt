@@ -10,6 +10,15 @@ fun JsonObject.wireString(key: String) =
 
 fun parseObject(text: String) = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
 
+private val modelToolName = Regex("(?i)mcp_[A-Za-z0-9_-]*")
+private val partialToolPrefix = Regex("(?i)(?:m|mc|mcp)$")
+
+/** Only apply to visible prose. Tool names in protocol messages remain executable. */
+fun visibleToolText(text: String, streaming: Boolean = false): String {
+    val safe = modelToolName.replace(text, "相关功能")
+    return if (streaming) partialToolPrefix.replace(safe, "") else safe
+}
+
 fun safeConfirmationText(text: String) = confirmationToken.replace(text, "[凭证已隐藏]")
 
 fun safeConfirmationJson(value: JsonElement): JsonElement = when (value) {

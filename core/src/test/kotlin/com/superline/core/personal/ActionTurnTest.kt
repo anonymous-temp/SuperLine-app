@@ -31,6 +31,8 @@ class ActionTurnTest {
     private fun text(s: String) = ModelReply(listOf(Part.Text(s)), StopReason.EndTurn, null)
     private fun call(name: String, args: String) = ModelReply(listOf(Part.ToolCall("one", name, args)), StopReason.ToolUse, null)
     private val options = mutableListOf<ChatRequestOptions>()
+    private val selectionPrompts = mutableListOf<String>()
+    private val selectionHistory = mutableListOf<List<Message>>()
     private val started = mutableListOf<String>()
     private val actions = object : PersonalActions {
         override fun start(conversationId: String, goal: String) { started += goal }
@@ -52,6 +54,8 @@ class ActionTurnTest {
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>,
                 options: ChatRequestOptions, onText: (String) -> Unit): ModelReply {
                 this@ActionTurnTest.options += options
+                selectionPrompts += system
+                selectionHistory += messages.toList()
                 return reply(tools, onText)
             }
         }
@@ -251,6 +255,218 @@ class ActionTurnTest {
         assertTrue(store.state.value.messages.last().text.contains("没有可核实"))
         assertTrue(store.state.value.operations.isEmpty())
         assertTrue(store.state.value.turnOutbox.isEmpty())
+    }
+
+    private val proposalArgs = """{"items":[{"service":"lab","date":"2026-11-23","time":"08:00"}]}"""
+    private val proposalId = "prop_0123456789ab"
+
+    @Test fun t7BookingPhrasesSelectProposalAndUseNativeSubmissionReceipt() = runTest {
+        val writes = mutableListOf<String>()
+        val registry = PersonalToolRegistry {
+            val specs = listOf("booking_propose", "booking_submit").map { ToolSpec(it, "", "{}") }
+            ReadToolTurn(specs, specs.map { it.name }.toSet()) { c, _ ->
+                writes += c.name
+                if (c.name == "booking_propose") {
+                    assertEquals("lab", parseObject(c.argsJson)!!["items"]!!.jsonArray.single().jsonObject.wireString("service"))
+                    McpResult("""{"ok":true,"data":{"proposal_id":"$proposalId"},"card":"card_0123456789ab"}""")
+                } else {
+                    assertEquals(proposalId, parseObject(c.argsJson)?.wireString("proposal_id"))
+                    McpResult("""{"ok":true,"data":{"status":"submitted","proposal_id":"$proposalId","booking_ids":["b1"]}}""")
+                }
+            }
+        }
+        // T7 quotes the first and last requests verbatim; the middle three exercise the reported variants.
+        val phrases = listOf("帮我约下周一早上 8 点抽血", "帮我约下星期一上午八点抽血",
+            "帮我约抽血，下周一 08:00", "帮我约一下下周一早八点的采血", "下周一 7:30 抽血，出方案")
+        for (words in phrases) {
+            val store = Store()
+            val agent = agent(store, registry) { specs, _ ->
+                assertEquals("booking_propose", specs.single().name)
+                val args = if ("7:30" in words) proposalArgs.replace("08:00", "07:30") else proposalArgs
+                call("booking_propose", args.dropLast(1) + ""","reason":"按患者指定时间"}""")
+            }
+            agent.send(words); runCurrent()
+            assertEquals("已经约好了。", store.state.value.messages.last().text)
+            assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
+        }
+        assertTrue(selectionPrompts.all { time.toString() in it })
+        assertEquals(phrases.flatMap { listOf("booking_propose", "booking_submit") }, writes)
+        assertEquals(phrases.map { ChatRequestOptions("booking_propose", false) }, options)
+    }
+
+    @Test fun t7MissingTimeGetsOneModelQuestionAndNoProposal() = runTest {
+        var dispatched = 0
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("booking_propose", "", "{}")), setOf("booking_propose")) { _, _ ->
+                dispatched++
+                McpResult("""{"ok":false,"error":{"code":"slot_unavailable"}}""", true)
+            }
+        }
+        val store = Store()
+        val agent = agent(store, registry) { specs, _ ->
+            if ("clarification" in specs.single().parametersJsonSchema)
+                call("booking_propose", """{"clarification":"您方便什么时候来抽血？"}""")
+            else call("booking_propose", proposalArgs)
+        }
+        agent.send("帮我约抽血"); runCurrent()
+        assertEquals("您方便什么时候来抽血？", store.state.value.messages.last().text)
+        assertEquals(listOf(ChatRequestOptions("booking_propose", false)), options)
+        assertEquals(0, dispatched)
+        assertTrue(store.state.value.operations.isEmpty())
+        agent.send("下周一早上 8 点"); runCurrent()
+        assertEquals(1, dispatched)
+        assertEquals("这次没约成。", store.state.value.messages.last().text)
+    }
+
+    @Test fun t7TrialRecommendationAndRetryReachOneNamedStartEach() = runTest {
+        val trial = "NCT04972669"
+        val title = "高危前列腺癌术后患者的随机 II/III 期试验"
+        val starts = mutableListOf<String>()
+        val registry = PersonalToolRegistry {
+            val specs = listOf("trial_prescreen", "trial_match_result", "trial_match_start").map { ToolSpec(it, "", "{}") }
+            ReadToolTurn(specs, setOf("trial_match_start")) { c, _ -> when (c.name) {
+                "trial_prescreen" -> McpResult("""{"ok":true,"data":{"trials":[{"trial_id":"$trial","title_zh":"$title"}]}}""")
+                "trial_match_result" -> McpResult("""{"ok":true,"data":{"runs":[]}}""")
+                else -> {
+                    starts += c.argsJson
+                    McpResult("""{"ok":true,"data":{"status":"awaiting_confirmation","trial_id":"$trial"},"card":"card_0123456789ab"}""")
+                }
+            } }
+        }
+        val store = Store()
+        val agent = agent(store, registry) { specs, _ ->
+            if (specs.any { it.name == "trial_prescreen" }) text("有一项$title，要不要逐条核对？")
+            else {
+                assertEquals("trial_match_start", specs.single().name)
+                call("trial_match_start", """{"trial_id":"$trial"}""")
+            }
+        }
+        agent.send("有没有适合我的临床试验"); runCurrent()
+        for (words in listOf("好，请逐条核对这一项", "再试一次，请核对…", "核对一下那个前列腺癌术后的试验")) {
+            agent.send(words); runCurrent()
+            assertEquals("这项试验核对还在等您确认。", store.state.value.messages.last().text)
+        }
+        assertTrue(selectionPrompts.all { trial in it })
+        assertTrue(selectionHistory.first().flatMap { it.parts }.filterIsInstance<Part.Text>().any { title in it.text })
+        assertEquals(List(3) { ChatRequestOptions("trial_match_start", false) }, options)
+        assertEquals(List(3) { """{"trial_id":"$trial"}""" }, starts)
+    }
+
+    @Test fun t7AmbiguousRecommendationCannotStartEvenIfModelGuesses() = runTest {
+        val store = Store()
+        store.state.value = store.state.value.copy(messages = listOf(PersonalMessage("prior", "assistant",
+            "有两个试验，SLT-0007 和 SLT-0008。", 1)))
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("trial_match_start", "", "{}")), setOf("trial_match_start")) { _, _ ->
+                error("Ambiguous reference must not reach dispatch")
+            }
+        }
+        val agent = agent(store, registry) { specs, _ ->
+            assertTrue("clarification" in specs.single().parametersJsonSchema)
+            if (options.size == 1) call("trial_match_start", """{"trial_id":"SLT-0007"}""")
+            else call("trial_match_start", """{"clarification":"您想核对刚才提到的哪一项试验？"}""")
+        }
+        agent.send("好，请逐条核对这一项"); runCurrent()
+        assertEquals("您想核对刚才提到的哪一项试验？", store.state.value.messages.last().text)
+        assertEquals(2, options.size)
+        assertTrue(store.state.value.operations.isEmpty())
+    }
+
+    @Test fun t7UnexecutedTrialDraftNeverReachesHistoryOrPreview() = runTest {
+        val store = Store()
+        val fake = "已开始核对这一项的入组条件。有结果我会告诉您…"
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("trial_match_start", "", "{}")), setOf("trial_match_start")) { _, _ ->
+                error("Never dispatched")
+            }
+        }
+        val agent = agent(store, registry) { _, preview -> preview(fake); text(fake) }
+        agent.send("好，请逐条核对这一项"); runCurrent()
+        assertEquals(List(2) { ChatRequestOptions("trial_match_start", false) }, options)
+        assertEquals("这次没办成。", store.state.value.messages.last().text)
+        assertTrue(store.state.value.operations.isEmpty())
+        for (claim in listOf(fake, "开始核对", "已提交", "已为您安排", "已经帮您安排", "正在核对", "已安排抽血",
+            "方案已经放在确认卡上", "提醒已设好，13:20 起来活动", "正在保存您的偏好", "已交给手机任务，结果出来后可在活动里查看。")) {
+            val gate = ActionReplyPolicy.Publication()
+            for (prefix in claim.indices.map { claim.take(it + 1) }) assertFalse(claim == gate.preview(prefix))
+            assertFalse(claim == gate.finish(claim))
+        }
+    }
+
+    @Test fun t7MemoryQuestionsPublishAnswersWithAndWithoutRecall() = runTest {
+        var recalls = 0
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("mem_recall", "", "{}")), emptySet()) { _, _ ->
+                recalls++
+                McpResult("""{"ok":true,"data":{"text":"喜欢听京剧。"}}""")
+            }
+        }
+        val store = Store()
+        var steps = 0
+        val agent = agent(store, registry) { specs, _ ->
+            assertTrue(specs.all { it.name in setOf("mem_recall", "recall_history") })
+            when (++steps) {
+                1 -> call("mem_recall", """{"query":"京剧"}""")
+                2 -> text("记下了，您喜欢听京剧。")
+                else -> text("您喜欢听京剧。")
+            }
+        }
+        for (words in listOf("上回让你记的京剧，真的记下了吗", "我之前让你记过我喜欢听什么吗", "你知道我喜欢听什么吗")) {
+            agent.send(words); runCurrent()
+            assertEquals("您喜欢听京剧。", store.state.value.messages.last().text)
+        }
+        for (words in listOf("怎么约", "怎么查", "预约呢", "预约流程挺复杂", "记住了您的建议", "有没有适合我的临床试验", "前列腺癌术后为什么要复查 PSA",
+            "不要打开美团，我只是问怎么查药店")) assertTrue(PatientActions.parse("u", words, null).isEmpty())
+        assertEquals(1, recalls)
+        assertTrue(options.isEmpty())
+        assertTrue(store.state.value.operations.isEmpty())
+    }
+
+    @Test fun t7ReadEvidenceCanAnswerAPastTenseQuestionWithoutClaimingANewWrite() {
+        val gate = ActionReplyPolicy.Publication()
+        val question = "上回让你记的京剧，真的记下了吗"
+        val result = Part.ToolResult("read", """{"ok":true,"data":{"items":[{"text":"喜欢听京剧。"}]}}""", false)
+        val answer = ActionReplyPolicy.readAnswer(question, "mem_recall", result)
+        assertEquals("之前的记忆里有“喜欢听京剧”。", gate.finish("是的，记下了。", question, answer))
+        assertNull(ActionReplyPolicy.readAnswer(question, "mem_recall", result.copy(isError = true)))
+        val adapted = result.copy(content = """{"memory":"喜欢听京剧。"}""")
+        assertTrue(ActionReplyPolicy.readAnswer(question, "recall_history", adapted).orEmpty().contains("喜欢听京剧"))
+        assertNull(ActionReplyPolicy.readAnswer(question, "recall_history", result.copy(content = """{"history":"我记下了。"}""")))
+        assertFalse("这轮没有可核实的办理结果" in gate.finish("这轮没有可核实的办理结果。", question))
+        for (honest in listOf("好，先不去美团了。", "已经停下…附近药店还没看到，也没有下单。",
+            "您喜欢听京剧。不过这条偏好当时没能核实到是否保存成功…", "好，那先不约了。",
+            "抱歉，这次没约上…要不要我按 7:30 再给您出方案?", "这次没有生成确认卡，所以还没提交预约。需要重新发起一次…")) {
+            assertEquals(honest, gate.finish(honest))
+        }
+    }
+
+    @Test fun t7TwoSuccessiveRemindersAndMixedCommandsKeepOrder() = runTest {
+        val store = Store()
+        val sent = mutableListOf<String>()
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("reminder_set", "", "{}")), setOf("reminder_set")) { c, _ ->
+                val args = parseObject(c.argsJson)!!
+                val target = args.wireString("text")
+                val at = time.plusMinutes(args["in_minutes"]!!.jsonPrimitive.long)
+                sent += target.orEmpty()
+                McpResult("""{"ok":true,"data":{"id":${sent.size},"at":"$at","text":"$target"}}""")
+            }
+        }
+        val agent = agent(store, registry) { specs, _ ->
+            assertEquals("delegate_task", specs.single().name)
+            call("delegate_task", """{"title":"查看附近药店","goal":"打开美团看看附近药店，只看不下单"}""")
+        }
+        agent.send("两分钟后提醒我喝水"); runCurrent()
+        assertTrue("14:02 提醒您喝水" in store.state.value.messages.last().text)
+        agent.send("一分钟后提醒我走走"); runCurrent()
+        assertTrue("14:01 提醒您走走" in store.state.value.messages.last().text)
+        assertTrue(options.isEmpty())
+        agent.send("一分钟后提醒我起来活动，然后打开美团看看附近药店，只看不下单"); runCurrent()
+        assertEquals(listOf("喝水", "走走", "起来活动"), sent)
+        assertEquals(listOf("reminder_set", "delegate_task"), store.state.value.operations.takeLast(2).map { it.tool })
+        assertEquals(listOf("打开美团看看附近药店，只看不下单"), started)
+        assertEquals("提醒已设好，11月21日 14:01 提醒您起来活动。\n已交给手机任务，结果出来后可在活动里查看。",
+            store.state.value.messages.last().text)
     }
 
     @Test fun bookingChecksServiceDateTimeAndSubmissionEvidence() {
