@@ -3,6 +3,8 @@ package com.superline.app.memory
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
+import com.superline.core.personal.MemoryStage
+import com.superline.core.personal.MemoryWrite
 import com.superline.core.personal.PersonalMemory
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.personal.PersonalMessage
@@ -35,35 +37,68 @@ internal class ServerPersonalMemory(
         }.joinToString("\n").let { bounded(it, 3000) }
     }
 
-    override suspend fun remember(text: String, users: List<PersonalMessage>): String {
-        if (!enabled()) return disabled
-        val identity = owner() ?: return unavailable
+    override suspend fun remember(text: String, users: List<PersonalMessage>): String = write(text, users).message
+
+    override suspend fun write(text: String, users: List<PersonalMessage>, requestId: String?): MemoryWrite {
+        if (!enabled()) return MemoryWrite(MemoryStage.Disabled, disabled)
+        val identity = owner() ?: return MemoryWrite(MemoryStage.Unavailable, unavailable)
         val content = bounded(text.trim(), 200)
-        if (content.isBlank()) return "要记的内容不能为空。"
-        val source = memorySource(users) ?: return "请明确告诉我要记住哪一项。"
+        if (content.isBlank()) return MemoryWrite(MemoryStage.Clarify, "要记的内容不能为空。")
+        val source = memorySource(users) ?: return MemoryWrite(MemoryStage.Clarify, "请明确告诉我要记住哪一项。")
         val quote = safeConfirmationText(source.text)
-        if (quote.codePointCount(0, quote.length) > 200) return "要记的这句话太长。请单独说一下最想记住的那一项。"
+        if (quote.codePointCount(0, quote.length) > 200) return MemoryWrite(MemoryStage.Clarify, "要记的这句话太长。请单独说一下最想记住的那一项。")
         val actual = preference(quote)
         val requested = preference(content)
-        if (!related(actual, requested)) return "待记内容与您说的那件事无关。请确认要记住的是哪一项。"
+        if (!related(actual, requested)) return MemoryWrite(MemoryStage.Clarify, "待记内容与您说的那件事无关。请确认要记住的是哪一项。")
         if (negation.containsMatchIn(actual) != negation.containsMatchIn(requested)) {
-            return "待记内容把您说的要做和不要做弄反了，意思相反。请确认要记住的内容。"
+            return MemoryWrite(MemoryStage.Clarify, "待记内容把您说的要做和不要做弄反了，意思相反。请确认要记住的内容。")
         }
         if (conflictingSchedule(actual, requested)) {
-            return "待记的时段或号次与您说的安排相反。请确认要记住的时间。"
+            return MemoryWrite(MemoryStage.Clarify, "待记的时段或号次与您说的安排相反。请确认要记住的时间。")
         }
-        val requestId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
-        val data = invoke("mem_remember", buildJsonObject {
+        val legacyId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
+        if (!enabled() || owner() != identity) return MemoryWrite(MemoryStage.Unavailable, unavailable)
+        val arguments = buildJsonObject {
             put("text", content)
             put("source_text", quote)
-            put("request_id", "memory-$requestId")
-        }) ?: return unavailable
+            put("request_id", requestId ?: "memory-$legacyId")
+        }
+        val result = try {
+            call("mem_remember", arguments)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val envelope = result?.let { it.structuredContent ?: parseObject(it.text) }
+        val data = envelope?.get("data") as? JsonObject
+        if (owner() != identity || result == null || result.transportFailure || envelope == null)
+            return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+        if (result.isError || envelope["ok"] != JsonPrimitive(true)) return MemoryWrite(MemoryStage.Unavailable, unavailable)
+        if (data == null) return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
         return when (data.wireString("status")) {
-            "remembered" -> data.wireString("line_id")?.takeIf { it.startsWith("mem:") }
-                // The line ID is internal; a "pending" ID read as a failure made the model save twice.
-                ?.let { "已记住，稍后会出现在“我的记忆”里。" } ?: unavailable
-            "not_remembered" -> "这条病程记录需写入账本。请按流程记入账本。"
-            else -> unavailable
+            "saving" -> MemoryWrite(MemoryStage.Saving, "正在保存您的偏好。")
+            "remembered" -> {
+                val ref = data.wireString("line_id")?.takeIf { it.startsWith("mem:") && it.length > 4 }
+                    ?: return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+                when {
+                    data["pending"] == JsonPrimitive(true) || "pending" in ref ->
+                        MemoryWrite(MemoryStage.PendingSync, "已接收您的偏好，正在等待同步。", ref)
+                    data["readable"] == JsonPrimitive(true) || requestId != null && owner() == identity &&
+                        confirmedReadable(ref, content) ->
+                        MemoryWrite(MemoryStage.Readable, "已记住，可以在“我的记忆”里查看。", ref)
+                    else -> MemoryWrite(MemoryStage.Accepted, "已记住您的偏好。", ref)
+                }
+            }
+            "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这条属于病程记录，本次没有存为偏好。")
+            else -> MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+        }
+    }
+
+    private suspend fun confirmedReadable(ref: String, text: String): Boolean {
+        val data = invoke("mem_recall", buildJsonObject { put("query", text.take(120)); put("limit", 8) })
+        return (data?.get("items") as? JsonArray).orEmpty().any {
+            it is JsonObject && it.wireString("line_id") == ref && it.wireString("text") == text
         }
     }
 

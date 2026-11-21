@@ -60,12 +60,16 @@ class OpenAiCompatModel(
         const val STREAM_DONE = "[DONE]"
     }
 
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
-        return completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        complete(system, messages, tools, ChatRequestOptions())
+
+    // Super-Line: Keep per-request policy across all fallback paths.
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply {
+        return completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools, options)
     }
 
-    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>): ModelReply {
-        val response = HttpSupport.execute(http, request(wire, tools, stream = false))
+    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply {
+        val response = HttpSupport.execute(http, request(wire, tools, options, stream = false))
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
         // 有的兼容端点不守 OpenAI 的默认值:没让流式也照样回 SSE(本地、局域网上的自建服务常见)。按流读完再拼,别把 `data:` 当成坏 JSON。
@@ -77,19 +81,23 @@ class OpenAiCompatModel(
 
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
+    ): ModelReply = completeStreaming(system, messages, tools, ChatRequestOptions(), onText)
+
+    override suspend fun completeStreaming(
+        system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions, onText: (String) -> Unit,
     ): ModelReply {
         val wire = wireMessages(system, messages, tools.isNotEmpty())
         var stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-        var response = HttpSupport.stream(http, request(wire, tools, stream = true), stream::accept)
+        var response = HttpSupport.stream(http, request(wire, tools, options, stream = true), stream::accept)
         if (response.status == 400 && response.body.contains("stream_options")) {
             // 一些兼容端点能流式生成，却没有用量选项。
             stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-            response = HttpSupport.stream(http, request(wire, tools, stream = true, includeUsage = false), stream::accept)
+            response = HttpSupport.stream(http, request(wire, tools, options, stream = true, includeUsage = false), stream::accept)
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) {
             // 不支持流式传输的兼容端点仍可按原接口完成任务。
-            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(wire, tools).also {
+            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(wire, tools, options).also {
                 it.parts.filterIsInstance<Part.Text>().joinToString("") { part -> part.text }.takeIf(String::isNotEmpty)?.let(onText)
             }
             throw mapError(status, retryAfter, text)
@@ -108,11 +116,19 @@ class OpenAiCompatModel(
         return if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(repaired) else repaired
     }
 
-    private suspend fun request(wire: List<JsonObject>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true): Request {
+    private suspend fun request(wire: List<JsonObject>, tools: List<ToolSpec>, options: ChatRequestOptions, stream: Boolean, includeUsage: Boolean = true): Request {
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
-            thinkingEnabled?.let { putJsonObject("thinking") { put("type", if (it) "enabled" else "disabled") } }
+            val thinking = options.thinking ?: thinkingEnabled
+            options.function?.let { name ->
+                require(thinking != true && tools.any { it.name == name })
+                putJsonObject("tool_choice") {
+                    put("type", "function")
+                    putJsonObject("function") { put("name", name) }
+                }
+            }
+            thinking?.let { putJsonObject("thinking") { put("type", if (it) "enabled" else "disabled") } }
             put("messages", JsonArray(wire))
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
             if (stream) {

@@ -1,5 +1,6 @@
 package com.superline.app.net
 
+import com.wangzan101.mika.core.model.ChatRequestOptions
 import com.superline.app.Product
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationJson
@@ -15,22 +16,30 @@ import kotlinx.coroutines.delay
 
 /** Protect managed model input, visible streaming output and the parts handed to task persistence. */
 class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingChatModel by delegate {
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        complete(system, messages, tools, ChatRequestOptions())
+
+    // Super-Line: Keep per-request policy across all fallback paths.
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply {
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
-        val reply = retryStep { delegate.complete(prompt, history, specs) }
+        val reply = retryStep { delegate.complete(prompt, history, specs, options) }
         return reply.copy(parts = reply.parts.map(::safePart))
     }
 
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
+    ): ModelReply = completeStreaming(system, messages, tools, ChatRequestOptions(), onText)
+
+    override suspend fun completeStreaming(
+        system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions, onText: (String) -> Unit,
     ): ModelReply {
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
         val reply = retryStep(onRetry = { onText("") }) {
-            delegate.completeStreaming(prompt, history, specs) { text ->
+            delegate.completeStreaming(prompt, history, specs, options) { text ->
                 val clean = safeConfirmationText(text)
                 onText(partialToken.replace(clean, ""))
             }

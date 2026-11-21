@@ -64,10 +64,24 @@ class SuperlineClient(
             // The upstream error body may quote prompt or credential data.
             if (response.isSuccessful) response
             else {
+                // Retain only a fixed protocol hint. Raw error details must never reach model traces.
+                val hint = if (response.code == 400) streamCompatibilityHint(response.peekBody(8192).string()) else ""
                 response.body?.close()
-                response.newBuilder().body("".toResponseBody()).build()
+                response.newBuilder().body(hint.toResponseBody()).build()
             }
         }.build()
+
+    private fun streamCompatibilityHint(body: String): String {
+        val error = body.lowercase()
+        if ("tool_choice" in error || "thinking" in error) return ""
+        if (listOf("unsupported", "not supported", "does not support", "unknown", "unrecognized", "unexpected")
+                .none { it in error }) return ""
+        return when {
+            "stream_options" in error -> "unsupported stream_options"
+            Regex("""\bstream(?:ing)?\b""").containsMatchIn(error) -> "unsupported stream"
+            else -> ""
+        }
+    }
 
     suspend fun bootstrap(): BootstrapConfig {
         val root = get("/app/v1/bootstrap")

@@ -89,7 +89,7 @@ fun interface PersonalToolRegistry {
                 } else args
                 val business = canonicalJson(if (name == "ledger_correct") verified else JsonObject(verified - "reason")) as JsonObject
                 val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
-                val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
+                val requestId = kotlin.coroutines.coroutineContext[ActionDispatch]?.requestId ?: ("pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8)))
                 val noted = if (name == "ledger_correct") business
                     else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
@@ -121,7 +121,7 @@ class ReadToolTurn internal constructor(
     }
 }
 
-private fun canonicalJson(value: JsonElement): JsonElement = when (value) {
+internal fun canonicalJson(value: JsonElement): JsonElement = when (value) {
     is JsonObject -> JsonObject(value.toSortedMap().mapValues { canonicalJson(it.value) })
     is JsonArray -> JsonArray(value.map(::canonicalJson))
     is JsonPrimitive -> value

@@ -139,7 +139,7 @@ private fun quantityMatches(expected: BigDecimal, clauses: List<String>, allowZe
     return quantities.isNotEmpty() && quantities.all { it.compareTo(expected) == 0 }
 }
 
-private fun parseQuantity(raw: String): BigDecimal? {
+internal fun parseQuantity(raw: String): BigDecimal? {
     raw.toBigDecimalOrNull()?.let { return it }
     if (raw == "半") return BigDecimal("0.5")
     val digits = mapOf('零' to 0, '〇' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4,

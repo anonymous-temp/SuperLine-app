@@ -1,0 +1,174 @@
+package com.superline.core.personal
+
+import com.superline.core.mcp.ConfirmFeedback
+import com.superline.core.mcp.ConfirmKind
+import com.superline.core.mcp.parseObject
+import com.superline.core.mcp.wireString
+import com.superline.core.cards.CardMarkers
+import com.wangzan101.mika.core.model.Part
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+/** The journal contains source keys, business identifiers and evidence, never model prose or credentials. */
+@Serializable
+data class ActionReceipt(val stage: String, val ref: String? = null, val at: String? = null, val value: Int? = null)
+
+@Serializable
+data class PersonalOperation(
+    val owner: String, val source: String, val index: Int, val tool: String,
+    val fingerprint: String, val requestId: String, val callId: String,
+    val receipt: ActionReceipt = ActionReceipt("dispatching"), val taskId: String? = null,
+)
+
+internal object ActionReplyPolicy {
+    const val busy = "正在办…"
+    private val claims = listOf("设好了", "设好啦", "已经设", "已设", "设好提醒", "会提醒", "后提醒您", "后提醒你", "后叫您",
+        "记住了", "已记住", "记下了", "已记下", "记好了", "已保存", "正在保存", "约好了", "已经约", "已预约",
+        "预约好了", "预约成功", "已提交预约", "已经提交", "时段已锁定", "在卡上确认", "卡上换时间", "确认卡已弹",
+        "这就打开", "我来打开", "我这就去", "我去打开", "已经打开", "已打开", "正在打开", "我再去试", "我再试",
+        "又试过", "核对已", "正在核对", "已交给手机任务", "已设好", "我来提醒", "我会提醒", "我马上去办",
+        "提醒已经", "已经设定", "这次还是没成功", "正在为您预约", "已入账", "已经记入", "已记入",
+        "已经替您约", "已为您设", "已经帮您设", "帮您设好了", "已帮您约", "这就去试", "马上帮您打开",
+        "已排上", "正在帮您预约", "正在帮您设置", "已经办好", "我现在去办", "已安排提醒")
+    private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
+    private val prefixes = claims.flatMap { word -> (1 until word.length).map(word::take) }
+        .distinct().sortedByDescending(String::length)
+    private val quotes = Regex("""“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*" """.trimEnd())
+    private val clauses = Regex("[，,。！？!?；;\\n]")
+    private fun claim(text: String): Boolean = clauses.split(quotes.replace(text, "")).any { clause ->
+        claimWords.findAll(clause).any { match ->
+            val before = clause.take(match.range.first).trim()
+            !(before.startsWith("如果") || before.startsWith("假如") || before.endsWith("没有") ||
+                before.endsWith("并未") || before.endsWith("不能说") || before.endsWith("例如") || before.endsWith("比如"))
+        }
+    }
+
+    fun safeTitle(title: String) = title.takeUnless(::claim).orEmpty()
+
+    class Publication {
+        private var held = false
+        fun preview(text: String): String {
+            if (held) return busy
+            if (claim(text)) {
+                held = true
+                return busy
+            }
+            // Hold only a suffix that could become a claim in the next SSE fragment.
+            val suffix = prefixes.firstOrNull { text.endsWith(it) }
+            return if (suffix == null) text else text.dropLast(suffix.length)
+        }
+        fun progress(status: String) = if (held) busy else status
+        fun finish(text: String): String = if (claim(text)) "这轮没有可核实的办理结果。" else text
+    }
+
+    fun fromResult(intent: ActionIntent, result: Part.ToolResult): ActionReceipt {
+        val envelope = parseObject(result.content) ?: return ActionReceipt("unknown")
+        val data = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
+        val status = data.wireString("status")
+        if (envelope["ok"] != JsonPrimitive(true) || result.isError) {
+            val error = envelope["error"] as? JsonObject
+            if (intent.tool == "booking_submit" && error?.wireString("code") == "booking_cancelled" &&
+                data.wireString("proposal_id") == intent.args.wireString("proposal_id") ||
+                intent.tool == "trial_match_start" && error?.wireString("message") == ConfirmFeedback.declined(ConfirmKind.Trial)) return ActionReceipt("declined")
+            val failed = error?.wireString("code") in setOf("invalid_argument", "slot_unavailable", "closed", "not_found", "conflict", "unavailable_slot") ||
+                error?.wireString("message") in listOf(ConfirmFeedback.Invalid, ConfirmFeedback.NotAccepted, ConfirmFeedback.NoCard)
+            return ActionReceipt(if (failed) "failed" else "unknown")
+        }
+        if (data["truncated"] == JsonPrimitive(true)) return ActionReceipt("unknown")
+        return when (intent.tool) {
+            "reminder_set" -> {
+                val id = (data["id"] as? JsonPrimitive)?.takeIf {
+                    it.isString && it.content.isNotBlank() || (it.longOrNull ?: 0) > 0
+                }?.contentOrNull
+                val at = data.wireString("at")?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
+                val absolute = intent.args.wireString("at")
+                val minutes = (intent.args["in_minutes"] as? JsonPrimitive)?.longOrNull
+                val created = data.wireString("created_at") ?: envelope.wireString("server_time")?.takeUnless {
+                    status == "already_set" || envelope["duplicate"] == JsonPrimitive(true)
+                }
+                val origin = created?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
+                val wrongDelay = minutes != null && at != null && origin != null &&
+                    kotlin.math.abs(java.time.Duration.between(origin.plusMinutes(minutes), at).seconds) > 5
+                if (wrongDelay || id == null || at == null || data.wireString("text") != intent.args.wireString("text") ||
+                    absolute != null && at.toInstant() != OffsetDateTime.parse(absolute).toInstant()) ActionReceipt("unknown")
+                else ActionReceipt(if (status == "already_set") "existing" else "set", id, at.toString())
+            }
+            "checkin" -> {
+                val rows = (data["facts"] as? JsonArray).orEmpty() + (data["items"] as? JsonArray).orEmpty() + data
+                val fact = rows.filterIsInstance<JsonObject>().firstOrNull { row ->
+                    row.wireString("point") == "x_pads" && row.wireString("fact_id") != null &&
+                        row.wireString("observed_at") == intent.args.wireString("observed_at")
+                }
+                val value = (fact?.get("value") as? JsonPrimitive)?.intOrNull
+                when {
+                    value == null || fact == null -> ActionReceipt("unknown")
+                    status == "already_recorded" -> ActionReceipt("already_recorded", fact.wireString("fact_id"), value = value)
+                    fact["value"] == intent.args["pads"] -> ActionReceipt("recorded", fact.wireString("fact_id"), value = value)
+                    else -> ActionReceipt("unknown")
+                }
+            }
+            "booking_propose" -> data.wireString("proposal_id")?.takeIf(ConfirmKind.Proposal.refPattern::matches)
+                ?.let { ActionReceipt("proposed", it) } ?: ActionReceipt("unknown")
+            "booking_submit" -> {
+                val ids = data["booking_ids"] as? JsonArray
+                if (status == "submitted" && data.wireString("proposal_id") == intent.args.wireString("proposal_id") &&
+                    !ids.isNullOrEmpty() && ids.all { it is JsonPrimitive && it.isString && it.content.isNotBlank() })
+                    ActionReceipt("booked", data.wireString("proposal_id")) else ActionReceipt("unknown")
+            }
+            "trial_match_start" -> trial(data, intent.args.wireString("trial_id"), CardMarkers.fromTool(envelope).isNotEmpty())
+            else -> ActionReceipt("unknown")
+        }
+    }
+
+    fun trial(data: JsonObject, expected: String?, card: Boolean = false): ActionReceipt {
+        val status = data.wireString("status")
+        if (expected == null || data.wireString("trial_id") != expected) return ActionReceipt("unknown")
+        if (status == "awaiting_confirmation" && card) return ActionReceipt(status, expected)
+        val job = data.wireString("job_id")?.takeIf(String::isNotBlank) ?: return ActionReceipt("unknown")
+        return if (status in listOf("queued", "running", "done", "failed")) ActionReceipt("trial_$status", job) else ActionReceipt("unknown")
+    }
+
+    fun sentence(intent: ActionIntent, receipt: ActionReceipt): String {
+        val target = intent.args.wireString("text").orEmpty()
+        return when (receipt.stage) {
+            "set", "existing" -> {
+                val due = receipt.at?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
+                    ?: return "暂时无法确认提醒时间。"
+                val time = due.withOffsetSameInstant(ZoneOffset.ofHours(8))
+                    .format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
+                val label = if (receipt.stage == "existing") "已有提醒" else "提醒已设好"
+                "$label，$time 提醒您$target。"
+            }
+            "already_recorded" -> "这天已有记录，用了${receipt.value}片垫子。"
+            "recorded" -> "已记入病程，这天用了${receipt.value}片垫子。"
+            "proposed" -> "预约方案已生成，尚未确认提交。"
+            "booked" -> "已经约好了。"
+            "declined" -> if (intent.tool.startsWith("booking")) "好，那先不约了。" else "好，那先不核对了。"
+            "handed_off" -> "已交给手机任务，结果出来后可在活动里查看。"
+            "awaiting_confirmation" -> "这项试验核对还在等您确认。"
+            "trial_queued" -> "这项试验核对已排队。"
+            "trial_running" -> "这项试验正在核对。"
+            "trial_done" -> "这项试验的核对已完成。"
+            "trial_failed" -> "这项试验的核对失败了。"
+            "Saving" -> "正在保存您的偏好。"
+            "PendingSync" -> "已接收您的偏好，正在等待同步。"
+            "Disabled" -> "长期记忆已关闭，可在记忆与技能里开启。"
+            "Accepted" -> "已接收您的偏好。"
+            "Readable" -> "已记住，可以在“我的记忆”里查看。"
+            "NotRemembered" -> "这条属于病程记录，本次没有存为偏好。"
+            "Clarify" -> "请明确告诉我要记住哪一项。"
+            "Unavailable" -> "长期记忆当前不可用。"
+            "missing", "failed" -> when (intent.tool) {
+                "reminder_set" -> "这次没设上“$target”的提醒。"
+                "remember" -> "这次没能保存这条偏好。"
+                "delegate_task" -> "这次没能启动手机任务。"
+                "booking_propose", "booking_submit" -> "这次没约成。"
+                else -> "这次没办成。"
+            }
+            else -> if (target.isNotBlank()) "暂时无法确认“$target”的办理结果。" else "暂时无法确认这项请求的办理结果。"
+        }
+    }
+}

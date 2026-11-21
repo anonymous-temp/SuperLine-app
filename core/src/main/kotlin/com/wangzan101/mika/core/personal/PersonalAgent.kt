@@ -2,6 +2,14 @@ package com.wangzan101.mika.core.personal
 
 import com.superline.core.inbox.*
 import com.superline.core.cards.CardMarkers
+import com.superline.core.personal.ActionReplyPolicy
+import com.superline.core.personal.ActionIntent
+import com.superline.core.personal.ActionReceipt
+import com.superline.core.personal.PatientActions
+import com.superline.core.personal.PersonalActionTurn
+import com.superline.core.personal.journalAction
+import com.superline.core.personal.PersonalOperation
+import com.superline.core.personal.MemoryStage
 import com.superline.core.personal.dispatchPersonalTools
 import com.superline.core.personal.personalToolProgress
 import com.superline.core.mcp.parseObject
@@ -111,6 +119,8 @@ data class PersonalState(
     val turnOutbox: List<com.superline.core.personal.PersonalOutboxTurn> = emptyList(),
     // Super-Line: Delivery lives in the same atomic record as the conversation.
     val inbox: InboxJournal = InboxJournal(),
+    // Super-Line: Persist dispatch before transport and record business evidence separately from chat.
+    val operations: List<PersonalOperation> = emptyList(),
 )
 /** Recover placeholders only when the persisted fields prove they predate system type markers. */
 fun decodePersonalState(json: Json, text: String): PersonalState {
@@ -164,6 +174,9 @@ class PersonalAgent(
     private val logTiming: (String) -> Unit = {},
     private val onCard: (String) -> Unit = {},
     private val managedTasks: Boolean = false,
+    // Super-Line: Supplied by the provisioned runtime independently of automatic memory delivery.
+    private val actionOwner: (() -> String?)? = null,
+    private val confirmationPending: () -> Boolean = { false },
 ) {
     // Super-Line: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
@@ -202,7 +215,19 @@ class PersonalAgent(
         // Do not replay a possibly executed action after a process death.
         store.update { s ->
             if (s.messages.none { it.role == "user" && !it.handled }) s
-            else s.copy(messages = s.messages.map { it.copy(handled = true) } +
+            else if (actionOwner != null && s.operations.any { op ->
+                op.owner == actionOwner.invoke() && s.messages.any { it.id == op.source && !it.handled }
+            }) {
+                val pending = s.messages.filter { it.role == "user" && !it.handled }
+                val evidence = pending.flatMap { m ->
+                    val date = m.serverTime?.let { runCatching { OffsetDateTime.parse(it).toLocalDate() }.getOrNull() }
+                    PatientActions.parse(m.id, m.text, date).map { intent ->
+                        val op = s.operations.lastOrNull { it.owner == actionOwner.invoke() && it.source == m.id && it.index == intent.index }
+                        ActionReplyPolicy.sentence(intent, op?.receipt ?: ActionReceipt("missing"))
+                    }
+                }.joinToString("\n")
+                completePersonalTurn(s, pending, entry("assistant", evidence.ifBlank { "暂时无法确认上次的办理结果。" }), null)
+            } else s.copy(messages = s.messages.map { it.copy(handled = true) } +
                 entry("assistant", "上次的回复中断了。聊天记录已保留，你可以接着说；已有任务可在活动里查看。", error = true, systemType = "interrupted"))
         }
         scope.launch {
@@ -315,13 +340,14 @@ class PersonalAgent(
         if (!claimed) return
         _busy.value = true
         var serverTime: PersonalServerTime? = null
+        val publication = ActionReplyPolicy.Publication()
         try {
             val pending = state.value
             val cards = linkedSetOf<String>()
             val text = withTimeoutOrNull(90_000) {
                 val client = model() ?: return@withTimeoutOrNull null
                 generateInboxReply(client, pending, followup, toolRegistry, promptContext, onPreview = {
-                    _preview.value = stripReplyMetadata(it)
+                    _preview.value = publication.preview(stripReplyMetadata(it))
                 }, onCards = { ids ->
                     ids.filter(cards::add).forEach(onCard)
                     _pendingCards.value = cards.toList()
@@ -334,7 +360,7 @@ class PersonalAgent(
             else store.update { s ->
                 val next = s.copy(inbox = s.inbox.copy(followups = s.inbox.followups.filterNot { it.id == followup.id }))
                 if (s.messages.any { it.id == followup.replyId }) next else {
-                    val reply = PersonalMessage(followup.replyId, "assistant", safeConfirmationText(text), clock(),
+                    val reply = PersonalMessage(followup.replyId, "assistant", publication.finish(safeConfirmationText(text)), clock(),
                         serverTime = serverTime.stamp(), cardIds = cards.toList())
                     completePersonalTurn(next, emptyList(), reply, turnOwner())
                 }
@@ -369,12 +395,35 @@ class PersonalAgent(
         var actionAttempted = false
         var completed = false
         var serverTime: PersonalServerTime? = null
+        var activeIntents = emptyList<ActionIntent>()
+        var activeBatch = emptyList<PersonalMessage>()
+        val ownerAtStart = actionOwner?.invoke()
+        val scopeAtStart = promptContext?.medicalEnabled?.invoke()
+        val publication = ActionReplyPolicy.Publication()
+        val actionQueued = actionOwner != null && waiting.any { PatientActions.parse(it.id, it.text, null).isNotEmpty() }
+        if (actionQueued) {
+            _preview.value = ActionReplyPolicy.busy
+        }
+        fun finishInterrupted(): Boolean {
+            if (activeIntents.isEmpty()) return false
+            val reply = activeIntents.joinToString("\n") { intent ->
+                val op = store.state.value.operations.lastOrNull {
+                    it.owner == ownerAtStart && it.source == intent.source && it.index == intent.index
+                }
+                intent.clarification ?: ActionReplyPolicy.sentence(intent, op?.receipt ?: ActionReceipt("missing"))
+            }
+            val answer = entry("assistant", reply, serverTime = serverTime).copy(cardIds = _pendingCards.value)
+            store.update { completePersonalTurn(it, activeBatch, answer, turnOwner().takeIf { actionOwner?.invoke() == ownerAtStart }, requireServerTime = promptContext != null) }
+            completed = true
+            return true
+        }
         try {
             // The managed path includes time for a native confirmation and a status lookup.
             withTimeout(if (toolRegistry == null) 150_000L else 230_000L) {
-                val client = model() ?: throw PersonalSystemException("no_model", "请先在设置里选择主模型，再回来接着聊。")
+                val availableModel = model()
+                fun requireModel() = availableModel ?: throw PersonalSystemException("no_model", "请先在设置里选择主模型，再回来接着聊。")
                 val dateRequest = async(start = CoroutineStart.UNDISPATCHED) { promptContext?.serverTime() }
-                compact(client)
+                if (!actionQueued) compact(requireModel())
                 val snapshot = state.value
                 // Super-Line: Resolve memory once at opening and refresh after an explicit write.
                 val medical = promptContext?.medicalEnabled?.invoke() != false
@@ -391,14 +440,14 @@ class PersonalAgent(
                     managedTasks -> MANAGED_TASK_TOOLS
                     else -> TOOLS
                 }
-                val tools = localTools + reads?.specs.orEmpty()
+                val catalogue = localTools + reads?.specs.orEmpty()
                 serverTime = dateRequest.await()
                 fun timePrompt() = serverTime?.prompt ?: promptContext?.let { PersonalPromptContext.DATE_UNAVAILABLE }
                 val stamp = serverTime.stamp()
                 val waitingWithDates = if (stamp == null) waiting else waiting.map { it.copy(serverTime = it.serverTime ?: stamp) }
                 val system = system(snapshot, memory, waitingWithDates.last(), timePrompt())
-                var remaining = (client.capabilities.contextTokens - TokenEstimate.of(system)
-                    - tools.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2000).coerceAtLeast(1200)
+                var remaining = ((availableModel?.capabilities?.contextTokens ?: 32_768) - TokenEstimate.of(system)
+                    - catalogue.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2000).coerceAtLeast(1200)
                 fun fits(text: String): Boolean {
                     val cost = TokenEstimate.of(text)
                     if (cost > remaining) return false
@@ -406,7 +455,18 @@ class PersonalAgent(
                     return true
                 }
                 // Reserve space for the oldest pending messages first. The rest stay queued.
-                val batch = (if (serverMemory == null) waitingWithDates else managedTurnBatch(waitingWithDates)).takeWhile { fits(it.text) }
+                val candidates = if (serverMemory == null) waitingWithDates else managedTurnBatch(waitingWithDates)
+                // Super-Line: Give separately queued action messages their own source and result.
+                val scoped = if (actionOwner == null || candidates.size <= 1) candidates else {
+                    val firstAction = candidates.indexOfFirst { PatientActions.parse(it.id, it.text, serverTime?.today).isNotEmpty() }
+                    when {
+                        firstAction < 0 -> candidates
+                        firstAction > 0 -> candidates.take(firstAction)
+                        candidates.drop(1).any { PatientActions.withdrawal(it.text) } -> candidates
+                        else -> candidates.take(1)
+                    }
+                }
+                val batch = scoped.takeWhile { fits(it.text) }
                 attemptedIds = batch.ifEmpty { waiting.take(1) }.mapTo(mutableSetOf()) { it.id }
                 if (batch.isEmpty()) throw PersonalSystemException("context_long", "这条消息超出了当前模型的上下文，请分成几段发送。")
                 if (stamp != null) store.update { stampMessages(it, attemptedIds, stamp) }
@@ -426,19 +486,46 @@ class PersonalAgent(
                 val memorySources = (listOfNotNull(priorPatient) + batch).takeLast(2)
                 val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text, serverTime?.today)
                 val readNames = reads?.specs.orEmpty().map { it.name }.toSet() - reads?.writes.orEmpty() + "recall_history"
+                val blocked = actionOwner != null && batch.any { PatientActions.blocked(it.text) && !PatientActions.progressQuery(it.text) }
+                val intents = if (actionOwner == null || blocked) emptyList() else
+                    PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today)
+                val tools = if (actionOwner == null) catalogue else catalogue.filter {
+                    it.name in readNames || !blocked && PatientActions.otherToolAllowed(it.name, latestPatient.text)
+                }
                 val receipts = ConcurrentHashMap<Pair<String, String>, Part.ToolResult>()
                 val cards = linkedSetOf<String>()
                 val bookingProposals = mutableSetOf<String>()
                 var memoryResult: Part.ToolResult? = null
+                fun sameSession() = actionOwner?.invoke() == ownerAtStart &&
+                    promptContext?.medicalEnabled?.invoke() == scopeAtStart
+
                 suspend fun toolResult(call: Part.ToolCall, local: Boolean = false): Part.ToolResult {
                     val key = call.name to call.argsJson
                     return receipts.getOrPut(key) {
                         toolCount.incrementAndGet()
-                        if (promptContext != null) _preview.value = personalToolProgress(call.name)
+                        if (promptContext != null) _preview.value = if (actionOwner != null && call.name !in readNames)
+                            ActionReplyPolicy.busy else publication.progress(personalToolProgress(call.name))
                         try {
-                            if (local) Part.ToolResult(call.id, execute(call, source, memorySources, turnMemory), false)
-                            else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
-                                ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
+                            suspend fun invoke() = if (local) Part.ToolResult(call.id, execute(call, source, memorySources, turnMemory), false)
+                                else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
+                                    ?: Part.ToolResult(call.id, jsonResult("error", "未知工具"), true)
+                            if (actionOwner == null || call.name in readNames) invoke() else {
+                                val args = parseObject(call.argsJson)
+                                if (args == null || ownerAtStart == null || !sameSession()) {
+                                    Part.ToolResult(call.id, jsonResult("error", "当前无法确认这项操作。"), true)
+                                } else {
+                                    val business = if (call.name == "ledger_correct") args else JsonObject(args - "reason" - "source_text")
+                                    val intent = ActionIntent(latestPatient.id, 0, call.name, business)
+                                    var dispatched: Part.ToolResult? = null
+                                    val evidence = journalAction(store, ownerAtStart, intent, call) {
+                                        if (!sameSession()) return@journalAction ActionReceipt("missing")
+                                        val result = invoke()
+                                        dispatched = result
+                                        ActionReplyPolicy.fromResult(intent, result)
+                                    }
+                                    dispatched ?: Part.ToolResult(call.id, jsonResult("result", ActionReplyPolicy.sentence(intent, evidence)), true)
+                                }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -453,17 +540,70 @@ class PersonalAgent(
                     }
                 }
                 suspend fun finish(raw: String) {
-                    val clean = if (promptContext != null || toolRegistry != null) CardMarkers.strip(raw) else raw
+                    val sameOwner = actionOwner == null || actionOwner.invoke() == ownerAtStart
+                    val clean = when {
+                        !sameOwner -> "使用者已更换，本轮办理结果暂时无法确认。"
+                        promptContext != null || toolRegistry != null -> CardMarkers.strip(raw)
+                        else -> raw
+                    }
                     if (clean.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
                     val text = stripReplyMetadata(clean).trim()
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = if (text.isNotBlank() || cards.isNotEmpty()) {
                         entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList())
                     } else null
-                    val owner = turnOwner()
+                    val owner = turnOwner().takeIf { actionOwner == null || actionOwner.invoke() == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null) }
                     completed = true
                 }
+                // Super-Line: Bind each selected function to verified arguments before dispatch.
+                if (intents.isNotEmpty()) {
+                    _preview.value = ActionReplyPolicy.busy
+                    activeIntents = intents
+                    activeBatch = batch
+                    val turn = PersonalActionTurn(store, ownerAtStart, {
+                        sameSession() && store.state.value.messages.none { it.role == "user" && !it.handled && it.id !in attemptedIds &&
+                                PatientActions.withdrawal(it.text) }
+                    }, latestPatient, serverTime?.today, catalogue, reads, turnMemory, choose = { intent, spec, repair ->
+                        val instruction = system + "\n本轮只调用 " + spec.name + "，业务参数须与下列原话核对结果完全一致：" +
+                            intent.args + if (repair) "。上一请求没有有效调用；仍无法办理就如实说明。" else "。"
+                        val options = ChatRequestOptions(spec.name, thinking = false)
+                        val client = requireModel()
+                        if (client is StreamingChatModel) client.completeStreaming(instruction, history, listOf(spec), options) { }
+                        else client.complete(instruction, history, listOf(spec), options)
+                    }, local = { call, taskId ->
+                        actionAttempted = true
+                        try {
+                            Part.ToolResult(call.id, execute(call, latestPatient, listOf(latestPatient), turnMemory, taskId), false)
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                            Part.ToolResult(call.id, jsonResult("error", "操作未完成"), true)
+                        }
+                    }, confirmationPending = confirmationPending, onDispatch = { toolCount.incrementAndGet() }, accept = { call, result ->
+                        attachCards(result)
+                        recordBooking(latestPatient.id, call, result, null)
+                    })
+                    val answers = intents.map { intent ->
+                        try { turn.run(intent) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: ModelError) {
+                            logTiming("action_selection_error=${e.javaClass.simpleName} http_status=${(e as? ModelError.Server)?.status ?: 0}")
+                            ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
+                        }
+                    }
+                    promptContext?.snapshot?.invalidate()
+                    val extra = PatientActions.conversationPart(latestPatient.text)?.let { question ->
+                        try {
+                            val chat = requireModel().complete(system + "\n仅回答另一个聊天问题。", listOf(
+                                Message(Role.User, listOf(Part.Text(question)), Author.User)
+                            ), emptyList())
+                            val freeText = chat.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+                            ActionReplyPolicy.Publication().finish(freeText).trim().takeIf(String::isNotEmpty)
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                    }
+                    finish((answers + listOfNotNull(extra)).joinToString("\n"))
+                    return@withTimeout
+                }
+                val client = requireModel()
                 repeat(8) {
                     if (completed) return@repeat
                     // Super-Line: Tool continuations are also generation boundaries.
@@ -473,23 +613,32 @@ class PersonalAgent(
                     }
                     val previousMemory = memoryResult
                     val memoryFeedback = previousMemory?.let { parseObject(it.content) }
-                    val memorySaved = memoryFeedback?.wireString("result")?.startsWith("已记住") == true
+                    val memorySaved = memoryFeedback?.wireString("stage") in setOf(MemoryStage.Accepted.name, MemoryStage.Readable.name)
                     val offered = if (previousMemory == null) tools else tools.filterNot { it.name == "remember" }
                     val reply = if (promptContext != null && client is StreamingChatModel) {
                         client.completeStreaming(prompt, history, offered) { cumulative ->
                             val visible = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
-                            if (visible.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
-                            _preview.value = visible
+                            val safe = publication.preview(visible)
+                            if (safe.isNotBlank() && safe != ActionReplyPolicy.busy && firstTextMs == null) firstTextMs = elapsed()
+                            _preview.value = safe
                         }
                     } else client.complete(prompt, history, offered)
                     val calls = reply.parts.filterIsInstance<Part.ToolCall>()
                     val raw = reply.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
-                    history += Message(Role.Assistant, reply.parts, Author.Mika)
-                    if (previousMemory != null && (calls.any { it.name == "remember" } ||
+                    // Super-Line: Continue from calls and evidence only. A discarded draft never becomes history.
+                    if (calls.isNotEmpty()) {
+                        val replay = if (actionOwner == null) reply.parts else reply.parts.filterNot { it is Part.Text }
+                        history += Message(Role.Assistant, replay, Author.Mika)
+                    }
+                    if (actionOwner != null && calls.any { call -> offered.none { it.name == call.name } }) {
+                        // Super-Line: Validate the whole batch before running any model-selected tool.
+                        _preview.value = ActionReplyPolicy.busy
+                        finish(if (actionAttempted) "这项额外操作没有办理。" else "这轮没有办理新的操作。")
+                    } else if (previousMemory != null && (calls.any { it.name == "remember" } ||
                             !memorySaved && calls.isNotEmpty() || calls.isEmpty() && raw.isBlank())) {
                         finish(memoryFeedback?.wireString("result") ?: memoryFeedback?.wireString("error") ?: "这次没能保存记忆。")
                     } else if (calls.isEmpty()) {
-                        finish(raw)
+                        finish(if (actionOwner != null) publication.finish(raw) else raw)
                     } else {
                         val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
                         val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)
@@ -500,7 +649,7 @@ class PersonalAgent(
                             if (turnMemory != null && call.name == "remember") {
                                 memoryResult?.copy(callId = call.id) ?: toolResult(call, local).also { saved ->
                                     memoryResult = saved
-                                    if (promptContext?.snapshot == null && parseObject(saved.content)?.wireString("result")?.startsWith("已记住") == true) {
+                                    if (promptContext?.snapshot == null && parseObject(saved.content)?.wireString("stage") in setOf(MemoryStage.Accepted.name, MemoryStage.Readable.name)) {
                                         memory = turnMemory.open()
                                     }
                                 }
@@ -533,12 +682,14 @@ class PersonalAgent(
                 if (!completed) throw PersonalSystemException("too_many_actions", "这一轮操作次数较多，已停下继续处理。已创建的任务仍在活动里。")
             }
         } catch (e: TimeoutCancellationException) {
+            if (finishInterrupted()) return
             if (promptContext != null && !actionAttempted) restoreDraft(waiting, attemptedIds)
             store.update { it.copy(messages = it.messages + entry("assistant", "这次回复超时了。已有任务不会因此重做，你可以继续发消息。",
                 error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (finishInterrupted()) return
             val managedFailure = promptContext != null && (e is ModelError || e is PersonalSystemException && e.systemType == "no_model")
             val message = if (managedFailure) {
                 if (!actionAttempted) restoreDraft(waiting, attemptedIds)
@@ -571,7 +722,11 @@ class PersonalAgent(
         val terminalStatus = if (result.isError) "cancelled" else "submitted"
         if (data.wireString("status") != terminalStatus) return
         val proposal = parseObject(call.argsJson)?.wireString("proposal_id") ?: return
-        val safeCall = call.copy(argsJson = jsonResult("proposal_id", proposal), opaque = null)
+        if (data.wireString("proposal_id") != proposal) return
+        val safeArgs = buildJsonObject { put("proposal_id", proposal) }
+        val intent = ActionIntent(patientId, 0, call.name, safeArgs)
+        if (!result.isError && ActionReplyPolicy.fromResult(intent, result).stage != "booked") return
+        val safeCall = call.copy(argsJson = safeArgs.toString(), opaque = null)
         val receipt = PersonalBookingReceipt(safeCall, result, replay)
         store.update { s ->
             s.copy(messages = s.messages.map { message ->
@@ -634,7 +789,7 @@ class PersonalAgent(
         return summary
     }
 
-    private suspend fun execute(call: Part.ToolCall, source: PersonalMessage, memorySources: List<PersonalMessage>, turnMemory: PersonalMemory?): String {
+    private suspend fun execute(call: Part.ToolCall, source: PersonalMessage, memorySources: List<PersonalMessage>, turnMemory: PersonalMemory?, taskId: String? = null): String {
         val args = Json.parseToJsonElement(call.argsJson).jsonObject
         fun arg(name: String) = args[name]?.jsonPrimitive?.content?.trim().orEmpty()
         fun owned() = state.value.tasks.find { it.id == arg("task_id") } ?: error("找不到这项个人助手任务。")
@@ -644,9 +799,9 @@ class PersonalAgent(
                 val existing = state.value.tasks.find { it.sourceId == source.id && it.goal == goal }
                 if (existing != null) return jsonResult("task_id", existing.id)
                 // Super-Line: Use the public title for presentation and keep the complete goal for execution.
-                val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"), goal)
+                val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(ActionReplyPolicy.safeTitle(arg("title")), goal)
                     else arg("title").ifBlank { goal.take(36) }.take(80)
-                val task = PersonalTask(ids(), ids(), title, goal, source.id, clock())
+                val task = PersonalTask(taskId ?: ids(), ids(), title, goal, source.id, clock())
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
                 try { actions.start(task.conversationId, goal, title) }
                 catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
@@ -665,7 +820,10 @@ class PersonalAgent(
                 if (task.terminal) jsonResult("result", "任务已经结束。")
                 else jsonResult("result", actions.cancel(task.conversationId))
             }
-            "remember" -> jsonResult("result", turnMemory?.remember(arg("text"), memorySources) ?: actions.remember(arg("text"), source.text))
+            "remember" -> if (turnMemory == null) jsonResult("result", actions.remember(arg("text"), source.text))
+                else turnMemory.write(arg("text"), memorySources).let {
+                    buildJsonObject { put("result", it.message); put("stage", it.stage.name) }.toString()
+                }
             "recall_history" -> {
                 val query = arg("query").also { require(it.isNotBlank()) }
                 turnMemory?.let { return jsonResult("memory", it.recall(query)) }

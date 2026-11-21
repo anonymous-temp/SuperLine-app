@@ -19,9 +19,14 @@ private const val MAX_PART_CHARS = 12_000
 private const val MAX_PARTS = 40
 private val patientOffset = ZoneOffset.ofHours(8)
 
+enum class MemoryStage { Saving, Accepted, PendingSync, Readable, NotRemembered, Clarify, Disabled, Unavailable, Unknown }
+data class MemoryWrite(val stage: MemoryStage, val message: String, val ref: String? = null)
+
 interface PersonalMemory {
     suspend fun open(): String
     suspend fun remember(text: String, users: List<PersonalMessage>): String
+    suspend fun write(text: String, users: List<PersonalMessage>, requestId: String? = null): MemoryWrite =
+        MemoryWrite(MemoryStage.Unknown, remember(text, users))
     suspend fun recall(query: String): String
 }
 

@@ -3,6 +3,7 @@ package com.superline.core.mcp
 import com.wangzan101.mika.core.action.Origin
 import com.wangzan101.mika.core.cap.mcp.McpEndpoint
 import com.wangzan101.mika.core.cap.mcp.McpResult
+import com.superline.core.personal.ActionDispatch
 import java.io.Closeable
 import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -99,7 +100,8 @@ class GuardedMcpEndpoint(
             ?: return failure(ConfirmFeedback.NoCard)
         val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
             ?: return failure("确认项目编号有误。")
-        val requestId = if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
+        val dispatch = coroutineContext[ActionDispatch]
+        val requestId = dispatch?.requestId ?: if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
         val operation = ConfirmOperation(kind, ref, requestId)
         val grant = when (val decision = approve(run, operation)) {
             is ConfirmGrant.Approved -> decision
@@ -117,10 +119,12 @@ class GuardedMcpEndpoint(
             if (!allowTool(name)) return failure(ConfirmFeedback.NoCard)
             if (!confirmationToken.matches(grant.token)) return failure(ConfirmFeedback.Invalid)
             // Only the transport gets this object. The caller's arguments are untouched.
+            val actualId = grant.requestId ?: operation.suggestedRequestId
+            dispatch?.recordActualId?.invoke(actualId)
             val result = withTimeoutOrNull(20_000) {
                 raw.call(name, buildJsonObject {
                     put(kind.refField, ref)
-                    put("request_id", grant.requestId ?: operation.suggestedRequestId)
+                    put("request_id", actualId)
                     put("confirm_token", grant.token)
                 })
             } ?: McpResult("", isError = true, transportFailure = true)
@@ -171,7 +175,12 @@ class GuardedMcpEndpoint(
     private fun failure(text: String) = McpResult(text, isError = true)
 
     private fun bookingReceipt(envelope: JsonObject, ref: String, approvedItems: JsonArray?): String {
-        val data = (envelope["data"] as? JsonObject).orEmpty()
+        val data = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
+        // A conflicting business receipt must never be upgraded by the native confirmation wrapper.
+        if (data["proposal_id"] != null && data.wireString("proposal_id") != ref ||
+            data["status"] != null && data.wireString("status") != "submitted") {
+            return confirmedReceipt(envelope)
+        }
         val outcome = buildJsonObject {
             put("proposal_id", ref)
             put("status", "submitted")
