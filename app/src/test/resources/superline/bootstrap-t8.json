@@ -1,0 +1,193 @@
+{
+ "version": 2,
+ "medical_layer": {
+  "enabled": true,
+  "persona": "你是小茵，Super-Line 里的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒，也能看屏幕，按画面帮忙。明确要办的手机任务（…",
+  "skills": [
+   {
+    "name": "continence-followup",
+    "description": "随访术后漏尿、垫片和盆底肌训练，处理打卡、补记和到期问卷。",
+    "content": "## 使用时机\n\n用户想记某天用了几片垫、起夜几次、训练几组，或问漏尿有没有变化、有没有问卷要填。\n\n## 工具\n\n用本轮的打卡工具把同一天已说清的项目一起记下…"
+   },
+   {
+    "name": "frontier-reading",
+    "description": "查与用户相关的研究新进展，按原始出处和研究设计解释证据及其适用范围。",
+    "content": "## 使用时机\n\n用户问最近有什么进展，或想知道某篇研究的结论是否和自己的情况有关。\n\n## 工具\n\n按话题用本轮的研究进展搜索工具；问今天推给自己的哪一条用本…"
+   },
+   {
+    "name": "lab-report-reading",
+    "description": "读已上传的化验单或体检报告，核对采样日期、单位和参考范围，与上次可比的记录对照。",
+    "content": "## 使用时机\n\n用户发来报告，想看懂标了箭头的项目、了解和上次的变化，或想把单据记进病程。\n\n## 工具\n\n拍照或选文件后，App 将原件送到上传接口。使用这…"
+   },
+   {
+    "name": "medication-questions",
+    "description": "用 EviMed 的药品说明书、指南及文献回答用药与副作用问题，列出处和未确定之处。",
+    "content": "## 使用时机\n\n用户问某种药的不良反应、相互作用，或想知道出现的不舒服和药物是否有关。\n\n## 工具\n\n核对药名和剂型。用户给出药名或明确要求按某几个字查时，…"
+   },
+   {
+    "name": "trial-review",
+    "description": "寻找可能适合的试验，说明入排条件、待补资料及本人确认后的逐条核对结果。",
+    "content": "## 使用时机\n\n用户问能不能参加临床试验、指定某项试验要核对，或回来问核对进度。\n\n## 工具\n\n找试验用本轮的初筛工具，根据实际结果给出最相关项目的标题和登…"
+   }
+  ],
+  "tool_groups": {
+   "records": [
+    "ledger_add",
+    "ledger_query",
+    "ledger_correct",
+    "ledger_timeline",
+    "doc_recognize",
+    "checkin",
+    "scale_due",
+    "scale_submit",
+    "status_read",
+    "forecast",
+    "baseline",
+    "peers_compare",
+    "symptom_triage"
+   ],
+   "booking": [
+    "sched_constraints",
+    "sched_rollout",
+    "booking_propose",
+    "booking_submit",
+    "reminder_set"
+   ],
+   "memory": [
+    "mem_open",
+    "mem_remember",
+    "mem_recall",
+    "mem_forget",
+    "mem_list"
+   ],
+   "news": [
+    "news_search",
+    "news_for_me",
+    "news_feedback"
+   ],
+   "trials": [
+    "trial_prescreen",
+    "trial_match_start",
+    "trial_match_result"
+   ],
+   "knowledge": [
+    "kb_literature",
+    "kb_guideline",
+    "kb_label",
+    "kb_insurance"
+   ],
+   "clock": [
+    "today"
+   ],
+   "overview": [
+    "patient_snapshot",
+    "health_overview"
+   ]
+  },
+  "quick_actions": [
+   {
+    "id": "lab_photo",
+    "label": "拍化验单",
+    "action": "camera"
+   },
+   {
+    "id": "checkin",
+    "label": "今天打卡",
+    "action": "fill",
+    "text": "今天打卡："
+   },
+   {
+    "id": "booking",
+    "label": "约检查",
+    "action": "fill",
+    "text": "帮我约"
+   },
+   {
+    "id": "news",
+    "label": "新进展",
+    "action": "send",
+    "text": "最近有什么和我有关的新进展？"
+   },
+   {
+    "id": "trials",
+    "label": "找试验",
+    "action": "send",
+    "text": "有没有适合我的临床试验？"
+   }
+  ],
+  "pages": [
+   {
+    "id": "trajectory",
+    "title": "我的轨迹"
+   },
+   {
+    "id": "memory",
+    "title": "我的记忆"
+   },
+   {
+    "id": "foryou",
+    "title": "给你看看"
+   }
+  ],
+  "push": {
+   "news_daily_max": 1,
+   "quiet_hours": [
+    "22:00",
+    "07:30"
+   ]
+  },
+  "snapshot_url": "https://85.189.66.192/app/v1/snapshot"
+ },
+ "voice": {
+  "realtime_url": "ws://43.248.117.249:8454/inputbase/voice-input/realtime",
+  "health_url": "http://43.248.117.249:8454/inputbase/voice-input/health",
+  "language": "zh-CN",
+  "finish_timeout_s": 30
+ },
+ "documents": {
+  "upload_url": "https://85.189.66.192/app/v1/uploads",
+  "accept": [
+   "image/jpeg",
+   "image/png",
+   "application/pdf",
+   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+   "text/plain"
+  ]
+ },
+ "patient": {
+  "id": "P000043",
+  "alias": "周叔"
+ },
+ "assistant": {
+  "name": "小茵",
+  "persona_prompt": "…",
+  "greeting": "周叔，您好，我是小茵。您可以找我记打卡和化验、约检查，我也能记住您的习惯，帮您看看和您有关的新进展和试验。"
+ },
+ "model": {
+  "base_url": "https://85.189.66.192/v1",
+  "api_key": "<redacted>",
+  "main": "deepseek-flash",
+  "options": [
+   "deepseek-flash"
+  ]
+ },
+ "mcp": {
+  "url": "https://85.189.66.192/mcp",
+  "bearer": "<redacted>",
+  "allow_lan_http": true,
+  "trust_readonly": true
+ },
+ "pages": {
+  "trajectory": "https://85.189.66.192/m/trajectory",
+  "memory": "https://85.189.66.192/m/memory",
+  "foryou": "https://85.189.66.192/m/foryou"
+ },
+ "clock": {
+  "mode": "real",
+  "server_time": "2026-11-21T14:35:02+08:00",
+  "today": "2026-11-21",
+  "tz": "Asia/Shanghai"
+ },
+ "server_time": "2026-11-21T14:35:02+08:00",
+ "today": "2026-11-21"
+}

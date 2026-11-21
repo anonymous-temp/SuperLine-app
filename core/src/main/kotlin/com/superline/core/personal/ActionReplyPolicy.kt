@@ -14,7 +14,8 @@ import kotlinx.serialization.json.*
 
 /** The journal contains source keys, business identifiers and evidence, never model prose or credentials. */
 @Serializable
-data class ActionReceipt(val stage: String, val ref: String? = null, val at: String? = null, val value: Int? = null)
+data class ActionReceipt(val stage: String, val ref: String? = null, val at: String? = null, val value: Int? = null,
+    val detail: String? = null, val availableTimes: List<String> = emptyList())
 
 @Serializable
 data class PersonalOperation(
@@ -36,6 +37,8 @@ object ActionReplyPolicy {
         "已经替您约", "已为您设", "已经帮您设", "帮您设好了", "已帮您约", "这就去试", "马上帮您打开",
         "已排上", "正在帮您预约", "正在帮您设置", "已经办好", "我现在去办", "已安排", "已经安排", "已提交", "已为您", "已经帮您", "已经为您", "已为你",
         "已经开始核对", "正在逐条核对", "已启动核对", "已创建", "已写入", "已登记", "正在写入",
+        "已在办理", "正在办理", "要重跑", "已重新提交", "已经在核对", "好了告诉您", "好了告诉你",
+        "先停下", "已停下", "已停止", "已取消", "停下了", "停止了", "取消了",
         "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理") + nativeCardClaims
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
     private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
@@ -56,7 +59,15 @@ object ActionReplyPolicy {
         }
     }
 
-    internal fun safeTitle(title: String) = title.takeUnless { claim(it) }.orEmpty()
+    // Free-form drafts do not carry write evidence. Detect commitments by their object and
+    // predicate as well as fixed phrases. Confirmed action sentences bypass this path.
+    private val actionObject = Regex("试验|核对|预约|约号|时段|抽血|提醒|偏好|记忆|手机任务|美团|药店|订单|任务")
+    private val commitment = Regex("(?:我会|我将|我来|我负责|我这就).{1,30}|交由|交给|着手|排入|排进|办妥|搞定|落实|处理中|办理中|安排中|启动了|" +
+        "(?:已(?:经)?|正在|开始|马上|这就|我会|我来|我将|我帮您|我帮你).{0,10}(?:办|安排|处理|跑|核|提交|约|设|保存|记入|登记|打开|取消)")
+    private fun unsupported(text: String): Boolean = claim(text) ||
+        actionObject.containsMatchIn(quotes.replace(text, "")) && claim(text, commitment)
+
+    internal fun safeTitle(title: String) = title.takeUnless(::unsupported).orEmpty()
 
     /** Stock task chat has no native card surface for these medical operations. */
     fun stockCardText(text: String, medicalRequest: Boolean): String {
@@ -68,21 +79,38 @@ object ActionReplyPolicy {
     private val medicalContext = Regex("临床试验|试验|入组|入选|抽血|采血|验血|复诊|注射|打针|医院|就诊")
     fun medicalCardRequest(text: String): Boolean = medicalContext.containsMatchIn(text)
 
-    internal class Publication {
+    private val stopDraft = Regex("停下|取消|停止|暂停|先不.{1,12}了")
+    internal fun phoneAdvice(draft: String, active: Int): String {
+        val instructions = draft.split(Regex("(?<=[。！？!?\\n])")).map(String::trim)
+            .filter { it.isNotEmpty() && !stopDraft.containsMatchIn(it) && !unsupported(it) }
+        val status = when (active) {
+            0 -> ""
+            1 -> "刚才交给手机的那个任务还在进行，要停下吗？"
+            else -> "还有多项相关手机任务在进行。要停止哪项，可以在对应任务卡上选择。"
+        }
+        return (listOf(status) + instructions).filter(String::isNotBlank).joinToString("\n")
+            .ifEmpty { "这次没有打开新的手机任务。" }
+    }
+
+    internal class Publication(private val hasLiveTask: () -> Boolean = { false }, private val request: String = "") {
+        private fun unverified(text: String) = unsupported(text) ||
+            hasLiveTask() && claim(text, stopDraft) ||
+            actionObject.containsMatchIn(request) && claim(text, commitment)
         private var held = false
         fun preview(text: String): String {
             if (held) return busy
-            if (claim(text)) {
+            if (unverified(text)) {
                 held = true
                 return busy
             }
             // Hold only a suffix that could become a claim in the next SSE fragment.
             val suffix = prefixes.firstOrNull { text.endsWith(it) }
-            return if (suffix == null) text else text.dropLast(suffix.length)
+            // The first 好 is also a complete, harmless acknowledgement in ordinary chat.
+            return if (suffix == null) text else text.dropLast(suffix.length) + (if (suffix.startsWith("好")) "好" else "")
         }
         fun progress(status: String) = if (held) busy else status
         fun finish(text: String, question: String? = null, readAnswer: String? = null): String {
-            val unsupported = claim(text) || question != null && "这轮没有可核实的办理结果" in text
+            val unsupported = unverified(text) || question != null && "这轮没有可核实的办理结果" in text
             if (!unsupported) return text
             if (question == null) return "这轮没有可核实的办理结果。"
             if (!readAnswer.isNullOrBlank()) return readAnswer
@@ -90,7 +118,7 @@ object ActionReplyPolicy {
             // Other clauses may depend on it (for example, instructions to attend a nonexistent booking).
             if ("记" in question || "喜欢" in question) {
                 val preference = Regex("(?:^|[，,。！!；;\\n])\\s*((?:您|你)(?:喜欢|爱听|平时喜欢)[^，,。！？!?；;\\n]+)")
-                    .findAll(text).map { it.groupValues[1] }.firstOrNull { !claim(it) }
+                    .findAll(text).map { it.groupValues[1] }.firstOrNull { !unverified(it) }
                 if (preference != null) return "$preference。"
             }
             return if ("记" in question) "目前我无法确认之前的保存状态。" else "目前查不到可以确认这件事的记录。"
@@ -127,6 +155,18 @@ object ActionReplyPolicy {
         return null
     }
 
+    private val timeOfDay = Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
+    private fun bookingRefusal(error: JsonObject?, data: JsonObject): ActionReceipt {
+        val fields = listOfNotNull(error, error?.get("details") as? JsonObject, data)
+        val reason = fields.firstNotNullOfOrNull { it.wireString("closed_reason") }
+            ?: error?.wireString("message")
+        val detail = reason?.let { com.superline.core.mcp.safeConfirmationText(it) }
+        val times = fields.firstNotNullOfOrNull { it["available_times"] as? JsonArray }.orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(timeOfDay::matches) }.distinct().take(3)
+        return ActionReceipt("failed", detail = detail?.take(200)?.trim()?.takeIf { it.any { ch -> ch in '一'..'鿿' } },
+            availableTimes = times)
+    }
+
     internal fun fromResult(intent: ActionIntent, result: Part.ToolResult): ActionReceipt {
         val envelope = parseObject(result.content) ?: return ActionReceipt("unknown")
         val data = envelope["data"] as? JsonObject ?: JsonObject(emptyMap())
@@ -138,6 +178,8 @@ object ActionReplyPolicy {
                 intent.tool == "trial_match_start" && error?.wireString("message") == ConfirmFeedback.declined(ConfirmKind.Trial)) return ActionReceipt("declined")
             val failed = error?.wireString("code") in setOf("invalid_argument", "slot_unavailable", "closed", "not_found", "conflict", "unavailable_slot") ||
                 error?.wireString("message") in listOf(ConfirmFeedback.Invalid, ConfirmFeedback.NotAccepted, ConfirmFeedback.NoCard)
+            if (intent.tool == "booking_propose" && (failed || error?.wireString("closed_reason") != null ||
+                    data.wireString("closed_reason") != null)) return bookingRefusal(error, data)
             return ActionReceipt(if (failed) "failed" else "unknown")
         }
         if (data["truncated"] == JsonPrimitive(true)) return ActionReceipt("unknown")
@@ -197,6 +239,17 @@ object ActionReplyPolicy {
         val status = data.wireString("status")
         if (expected == null || data.wireString("trial_id") != expected) return ActionReceipt("unknown")
         if (status == "awaiting_confirmation" && card) return ActionReceipt(status, expected)
+        if ((data["already"] == JsonPrimitive(true) || data["historical"] == JsonPrimitive(true)) &&
+            status == "done") {
+            val result = data["result"] as? JsonObject
+            val verdict = when (data.wireString("verdict") ?: result?.wireString("verdict")) {
+                "eligible" -> "初步符合"
+                "ineligible" -> "不符合"
+                "uncertain", "unknown" -> "待确认"
+                else -> null
+            }
+            return ActionReceipt("trial_existing", expected, detail = verdict)
+        }
         val job = data.wireString("job_id")?.takeIf(String::isNotBlank) ?: return ActionReceipt("unknown")
         return if (status in listOf("queued", "running", "done", "failed")) ActionReceipt("trial_$status", job) else ActionReceipt("unknown")
     }
@@ -217,10 +270,15 @@ object ActionReplyPolicy {
             "proposed" -> "预约方案已生成，尚未确认提交。"
             "booked" -> "已经约好了。"
             "declined" -> if (intent.tool.startsWith("booking")) "好，那先不约了。" else "好，那先不核对了。"
+            "stopped" -> "这项手机任务已停止。"
+            "stop_requested" -> "已请求停止这项手机任务，正在等手机确认。"
             "handed_off" -> "已交给手机任务，结果出来后可在活动里查看。"
-            "awaiting_confirmation" -> "这项试验核对还在等您确认。"
+            "awaiting_confirmation" -> if (PatientActions.repeatTrial(intent.words)) "请在同意卡上再次确认这项试验的核对。"
+                else "这项试验核对还在等您确认。"
             "trial_queued" -> "这项试验核对已排队。"
             "trial_running" -> "这项试验正在核对。"
+            "trial_existing" -> "这项试验已经核对过" + (receipt.detail?.let { "，上次结果为“$it”" } ?: "") +
+                "。要重新核对，需要您在同意卡上再确认一次。"
             "trial_done" -> "这项试验的核对已完成。"
             "trial_failed" -> "这项试验的核对失败了。"
             "Saving" -> "正在保存您的偏好。"
@@ -235,7 +293,12 @@ object ActionReplyPolicy {
                 "reminder_set" -> "这次没设上“$target”的提醒。"
                 "remember" -> "这次没能保存这条偏好。"
                 "delegate_task" -> "这次没能启动手机任务。"
-                "booking_propose", "booking_submit" -> "这次没约成。"
+                "booking_propose", "booking_submit" -> buildString {
+                    append(receipt.detail?.let { it.trimEnd('。', '，', '；') + "。" } ?: "这次没约成。")
+                    if (receipt.availableTimes.isNotEmpty()) {
+                        append("可以约").append(receipt.availableTimes.joinToString("、")).append("，要约哪个？")
+                    }
+                }
                 else -> "这次没办成。"
             }
             else -> if (target.isNotBlank()) "暂时无法确认“$target”的办理结果。" else "暂时无法确认这项请求的办理结果。"

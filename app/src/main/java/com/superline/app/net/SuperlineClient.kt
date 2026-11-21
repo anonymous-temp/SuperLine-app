@@ -84,7 +84,10 @@ class SuperlineClient(
     }
 
     suspend fun bootstrap(): BootstrapConfig {
-        val root = get("/app/v1/bootstrap")
+        // Bootstrap embeds the full persona and skill documents in the response.
+        val root = apiHttp.newCall(request("/app/v1/bootstrap").build()).read { response ->
+            Json.parseToJsonElement(responseText(response, 1024 * 1024L)).jsonObject
+        }
         val patient = root.obj("patient")
         val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
         val assistant = root.obj("assistant")
@@ -240,9 +243,9 @@ class SuperlineClient(
     private fun jsonBody(response: Response): JsonObject =
         Json.parseToJsonElement(responseText(response)).jsonObject
 
-    private fun responseText(response: Response): String {
+    private fun responseText(response: Response, maxBytes: Long = 256 * 1024L): String {
         val source = response.body?.source() ?: return ""
-        if (source.request(256 * 1024L + 1)) throw IOException("API response too large")
+        if (source.request(maxBytes + 1)) throw IOException("API response too large")
         return source.readUtf8()
     }
 

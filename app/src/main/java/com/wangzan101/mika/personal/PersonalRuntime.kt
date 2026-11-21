@@ -125,6 +125,11 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
         // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
         onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
+        // Super-Line: The same patient-scoped card backs both the UI and trial selection.
+        cardTrial = { id ->
+            val card = (managed?.cards()?.get(id) as? com.superline.app.cards.CardLoad.Available)?.card
+            card?.trialId?.let { it to card.title }
+        },
         logTiming = { android.util.Log.d("SuperLineTurn", it) },
         turnOwner = {
             managed?.memoryOwner()?.takeIf {

@@ -82,7 +82,8 @@ class ManagedInstallation(private val app: MikaApp) {
     private val bootstrapSettings = client?.let { AndroidBootstrapSettings(app, token) }
     val coordinator = client?.let {
         BootstrapCoordinator(it, checkNotNull(bootstrapSettings), installationScope,
-            onReady = ::provision, onUnavailable = { provision(null) })
+            onReady = ::provision, onUnavailable = { provision(null) },
+            onCheckFailure = { android.util.Log.w("SuperLineBootstrap", "check_failed=$it") })
     }
 
     init {
@@ -93,7 +94,7 @@ class ManagedInstallation(private val app: MikaApp) {
     }
 
     internal suspend fun refreshBeforeTurn() {
-        coordinator?.revalidate(maxAgeMs = 5_000)
+        coordinator?.beforeSend()
     }
 
     internal fun start() {
@@ -101,8 +102,8 @@ class ManagedInstallation(private val app: MikaApp) {
         managedScope.launch {
             bootstrap.ensureReady()
             while (currentCoroutineContext().isActive) {
-                delay(BOOTSTRAP_INTERVAL_MS)
-                bootstrap.revalidate(BOOTSTRAP_INTERVAL_MS - 10_000)
+                delay(bootstrap.untilPeriodicCheck())
+                bootstrap.periodicCheck()
             }
         }
         managedScope.launch {
@@ -313,7 +314,6 @@ class ManagedInstallation(private val app: MikaApp) {
         config?.let { managedPrompt(it, { MedicalLayer.isEnabled(app) }, ::serverTime, snapshot) }
 
     companion object {
-        private const val BOOTSTRAP_INTERVAL_MS = 10 * 60_000L
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
         private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
             .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }

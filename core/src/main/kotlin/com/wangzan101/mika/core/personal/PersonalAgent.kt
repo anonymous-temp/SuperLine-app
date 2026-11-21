@@ -67,6 +67,8 @@ data class PersonalMessage(
     // Super-Line: Keep prescreen references with the reply that discussed them.
     val trialChoices: Map<String, String> = emptyMap(),
     val clarifiesMessage: String? = null,
+    // Super-Line: An immediate answer to the stop question refers only to this task.
+    val stopQuestionTaskId: String? = null,
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
     fun conversationText(): String = if (role == "assistant") stripReplyMetadata(text) else text
@@ -181,6 +183,8 @@ class PersonalAgent(
     // Super-Line: Supplied by the provisioned runtime independently of automatic memory delivery.
     private val actionOwner: (() -> String?)? = null,
     private val confirmationPending: () -> Boolean = { false },
+    // Super-Line: Resolve only attachments belonging to the current patient.
+    private val cardTrial: suspend (String) -> Pair<String, String>? = { null },
 ) {
     // Super-Line: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
@@ -403,7 +407,10 @@ class PersonalAgent(
         var activeBatch = emptyList<PersonalMessage>()
         val ownerAtStart = actionOwner?.invoke()
         val scopeAtStart = promptContext?.medicalEnabled?.invoke()
-        val publication = ActionReplyPolicy.Publication()
+        val publication = ActionReplyPolicy.Publication(
+            hasLiveTask = { actionOwner != null && state.value.tasks.any { !it.terminal } },
+            request = waiting.lastOrNull()?.text.orEmpty(),
+        )
         val actionQueued = actionOwner != null && waiting.any { PatientActions.parse(it.id, it.text, null).isNotEmpty() }
         if (actionQueued) {
             _preview.value = ActionReplyPolicy.busy
@@ -494,10 +501,24 @@ class PersonalAgent(
                 val intents = if (actionOwner == null || blocked) emptyList() else {
                     PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today).ifEmpty {
                         val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()
+                        val stopTarget = previous?.stopQuestionTaskId?.takeIf { previous.role == "assistant" &&
+                            latestPatient.text.trim().trimEnd('。', '！') in setOf("好", "好的", "是", "停", "停下", "停止", "取消", "请停下") }
+                        if (stopTarget != null) return@ifEmpty listOf(ActionIntent(latestPatient.id, 0, "cancel_task",
+                            buildJsonObject { put("task_id", stopTarget) }))
                         val request = previous?.clarifiesMessage?.let { id -> snapshot.messages.find { it.id == id && it.role == "user" } }
                         val prior = request?.let { PatientActions.parse(it.id, it.text, serverTime?.today).singleOrNull() }
                         listOfNotNull(prior?.let { PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, it) })
                     }
+                }
+                // Super-Line: A denied launch leaves an existing phone task under the user's control.
+                val deniedApp = if (actionOwner != null) PatientActions.deniedApp(latestPatient.text) else null
+                var stopQuestionTaskId: String? = null
+                fun phoneAdvice(draft: String): String {
+                    val active = state.value.tasks.filter { deniedApp != null &&
+                        it.status in setOf("queued", "running", "finishing") && (deniedApp in it.goal || deniedApp in it.title)
+                    }
+                    stopQuestionTaskId = active.singleOrNull()?.id
+                    return ActionReplyPolicy.phoneAdvice(draft, active.size)
                 }
                 var clarifiesMessage: String? = null
                 val question = latestPatient.text.takeIf { actionOwner != null && PatientActions.isQuestion(it) }
@@ -566,7 +587,7 @@ class PersonalAgent(
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = if (text.isNotBlank() || cards.isNotEmpty()) {
                         entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList(), trialChoices = screened.toMap(),
-                            clarifiesMessage = clarifiesMessage)
+                            clarifiesMessage = clarifiesMessage, stopQuestionTaskId = stopQuestionTaskId)
                     } else null
                     val owner = turnOwner().takeIf { actionOwner == null || actionOwner.invoke() == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null) }
@@ -602,9 +623,20 @@ class PersonalAgent(
                         } catch (e: CancellationException) { throw e } catch (_: Exception) {
                             Part.ToolResult(call.id, jsonResult("error", "操作未完成"), true)
                         }
-                    }, priorTrialReply = snapshot.messages.asReversed().asSequence().filter { it.handled }.take(HISTORY_LIMIT)
-                        .firstOrNull { it.role == "assistant" && (it.trialChoices.isNotEmpty() ||
-                            PatientActions.trialId.containsMatchIn(it.text) || "试验" in it.text) },
+                    },
+                        priorTrialReply = {
+                            snapshot.messages.asReversed().asSequence().filter { it.handled }.take(HISTORY_LIMIT)
+                                .filter { it.role == "assistant" }.firstNotNullOfOrNull { message ->
+                                    val references = message.trialChoices.ifEmpty {
+                                        (message.cardIds + listOfNotNull(message.cardId)).distinct().mapNotNull { cardTrial(it) }.toMap()
+                                    }
+                                    when {
+                                        references.isNotEmpty() -> message.copy(trialChoices = references)
+                                        PatientActions.trialId.containsMatchIn(message.text) || "试验" in message.text -> message
+                                        else -> null
+                                    }
+                                }
+                        },
                         confirmationPending = confirmationPending, onDispatch = { toolCount.incrementAndGet() }, accept = { call, result ->
                         attachCards(result)
                         recordBooking(latestPatient.id, call, result, null)
@@ -640,6 +672,16 @@ class PersonalAgent(
                     return@withTimeout
                 }
                 val client = requireModel()
+                // Super-Line: Even an unfamiliar paraphrase cannot close a recognized command with
+                // model prose until a corresponding write in this turn returns a business receipt.
+                val expectedWrites = if (actionOwner == null || blocked) emptySet() else
+                    PatientActions.otherWrites.filterTo(mutableSetOf()) { PatientActions.otherToolAllowed(it, latestPatient.text) }
+                fun missingWriteReceipt() = expectedWrites.isNotEmpty() && receipts.none { (key, result) ->
+                    val body = parseObject(result.content)
+                    key.first in expectedWrites && !result.isError && body != null &&
+                        (body["ok"] == JsonPrimitive(true) && body["data"] is JsonObject ||
+                            key.first == "revise_task" && body.wireString("result") != null)
+                }
                 var answerOnly = false
                 repeat(8) {
                     if (completed) return@repeat
@@ -661,7 +703,11 @@ class PersonalAgent(
                     val reply = if (promptContext != null && client is StreamingChatModel) {
                         client.completeStreaming(prompt, history, offered) { cumulative ->
                             val visible = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
-                            val safe = publication.preview(visible)
+                            val safe = when {
+                                missingWriteReceipt() -> ActionReplyPolicy.busy
+                                deniedApp != null -> ""
+                                else -> publication.preview(visible)
+                            }
                             if (safe.isNotBlank() && safe != ActionReplyPolicy.busy && firstTextMs == null) firstTextMs = elapsed()
                             _preview.value = safe
                         }
@@ -682,7 +728,7 @@ class PersonalAgent(
                                     "这是一句询问。请直接回答已有信息。", true)), Author.Mika)
                                 return@repeat
                             }
-                            finish(readAnswer ?: "目前查不到可以确认这件事的记录。")
+                            finish(if (deniedApp != null) phoneAdvice("") else readAnswer ?: "目前查不到可以确认这件事的记录。")
                             return@repeat
                         }
                         _preview.value = ActionReplyPolicy.busy
@@ -691,7 +737,12 @@ class PersonalAgent(
                             !memorySaved && calls.isNotEmpty() || calls.isEmpty() && raw.isBlank())) {
                         finish(memoryFeedback?.wireString("result") ?: memoryFeedback?.wireString("error") ?: "这次没能保存记忆。")
                     } else if (calls.isEmpty()) {
-                        finish(if (actionOwner != null) publication.finish(raw, question, readAnswer) else raw)
+                        finish(when {
+                            missingWriteReceipt() -> if (actionAttempted) "暂时无法确认这项请求的办理结果。" else "这轮没有办理新的操作。"
+                            deniedApp != null -> phoneAdvice(raw)
+                            actionOwner != null -> publication.finish(raw, question, readAnswer)
+                            else -> raw
+                        })
                     } else {
                         val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
                         val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)

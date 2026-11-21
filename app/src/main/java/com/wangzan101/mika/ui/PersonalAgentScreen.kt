@@ -12,7 +12,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,7 +43,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -156,8 +158,6 @@ fun PersonalAgentScreen(
     var openingPreview by remember { mutableStateOf<PersonalPhonePreview?>(null) }
     var sendError by remember { mutableStateOf<String?>(null) }
     var followLatest by rememberSaveable { mutableStateOf(true) }
-    var composerHeight by remember { mutableIntStateOf(0) }
-    var previousComposerHeight by remember { mutableIntStateOf(0) }
     val messages = remember(state.messages) {
         state.messages.mapNotNull { message ->
             if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { text ->
@@ -165,9 +165,21 @@ fun PersonalAgentScreen(
             }
         }
     }
-    // The spacer after the last message is the bottom anchor, at index messages.size.
+    // Super-Line: The last measured item is always the bottom spacer.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = messages.size)
-    var previousMessageCount by rememberSaveable { mutableIntStateOf(messages.size) }
+    // Super-Line: Only scrolling toward history detaches the reader from the live tail.
+    val timelineGestures = remember(list) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0 && list.canScrollBackward) followLatest = false
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y < 0 && !list.canScrollForward) followLatest = true
+                return Offset.Zero
+            }
+        }
+    }
     val active = state.tasks.filterNot { it.terminal }
     val activeIds = active.map { it.conversationId }
     // Super-Line: Only newly delivered terminal events get a short header acknowledgement.
@@ -235,23 +247,13 @@ fun PersonalAgentScreen(
             }
         }
     }
-    LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress to list.layoutInfo }.collect { (scrolling, layout) ->
-            if (scrolling) followLatest = (layout.visibleItemsInfo.lastOrNull()?.index ?: 0) >= layout.totalItemsCount - 3
+    // Super-Line: Follow the measured bottom anchor, including bubble, card and keyboard resizes.
+    LaunchedEffect(list, followLatest) {
+        if (followLatest) snapshotFlow { list.layoutInfo }.collect { layout ->
+            if (followLatest && layout.totalItemsCount > 0 && list.canScrollForward) {
+                list.scrollToItem(layout.totalItemsCount - 1)
+            }
         }
-    }
-    LaunchedEffect(preview, pendingCards) {
-        if (followLatest && (preview.isNotEmpty() || pendingCards.isNotEmpty())) list.scrollToItem(messages.size + 1)
-    }
-    LaunchedEffect(messages.size) {
-        val countChanged = previousMessageCount != messages.size
-        previousMessageCount = messages.size
-        if (countChanged && followLatest) list.scrollToItem(messages.size)
-    }
-    LaunchedEffect(composerHeight) {
-        val growth = composerHeight - previousComposerHeight
-        previousComposerHeight = composerHeight
-        if (growth > 0 && followLatest && !list.isScrollInProgress) list.scrollBy(growth.toFloat())
     }
 
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().testTag("personal-screen")) {
@@ -272,7 +274,7 @@ fun PersonalAgentScreen(
                 color = c.ink2, style = MikaType.Body)
         }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("personal-timeline"),
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(timelineGestures).testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (messages.isEmpty()) item("welcome") {
@@ -333,7 +335,7 @@ fun PersonalAgentScreen(
                 item("bottom") { Spacer(Modifier.height(4.dp)) }
             }
             if (!followLatest && messages.isNotEmpty()) TextButton(
-                onClick = { followLatest = true; scope.launch { list.scrollToItem(messages.size) } },
+                onClick = { followLatest = true },
                 modifier = Modifier.align(Alignment.BottomCenter).background(c.surface, CircleShape)) { Text(stringResource(R.string.personal_latest)) }
         }
         // Super-Line: Use the personal voice/text composer and native lab confirmation flow.
@@ -349,7 +351,7 @@ fun PersonalAgentScreen(
                 onNativeAttachment(uri, caption).also { if (it) draft = "" }
             },
             onLabOutcome = runtime::recordLabOutcome,
-            modifier = Modifier.onSizeChanged { composerHeight = it.height }.testTag("personal-composer"),
+            modifier = Modifier.testTag("personal-composer"),
         )
     }
     if (profile) {

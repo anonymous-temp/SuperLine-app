@@ -78,7 +78,7 @@ fun interface PersonalToolRegistry {
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean), name)
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
-                if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args))
+                if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args), name)
                 if (patient == null) return@ReadToolTurn unavailableRead()
                 val verified = if (name in patientRecordTools) {
                     if (recordNeedsClarification) return@ReadToolTurn clarificationRequired()
@@ -93,7 +93,7 @@ fun interface PersonalToolRegistry {
                 val noted = if (name == "ledger_correct") business
                     else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
-                parseWriteResult(execute(serverId, name, clean))
+                parseWriteResult(execute(serverId, name, clean), name)
             }
         }
     }
@@ -148,7 +148,7 @@ private fun ownedArguments(descriptor: McpToolDescriptor) =
     if (descriptor.name in patientRecordTools) setOf("request_id", "source_text") else setOf("request_id")
 
 /** Keep the receipt the model needs. A refused or unconfirmed submission arrives as plain text. */
-private fun parseWriteResult(result: McpResult): McpResult {
+private fun parseWriteResult(result: McpResult, name: String): McpResult {
     val envelope = result.structuredContent ?: parseObject(result.text)
     val ok = envelope?.flag("ok")
     if (ok == true && result.isError) return unavailableRead()
@@ -166,6 +166,11 @@ private fun parseWriteResult(result: McpResult): McpResult {
         kept.remove("card")
     }
     var text = JsonObject(kept).toString()
+    if (text.length > RESULT_LIMIT && name == "trial_match_start" && ok) {
+        (kept["data"] as? JsonObject)?.let { kept["data"] = trialSummary(it) }
+        kept.remove("say")
+        text = JsonObject(kept).toString()
+    }
     if (text.length > RESULT_LIMIT) {
         val data = (kept["data"] as? JsonObject).orEmpty()
         val limited = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
@@ -180,6 +185,16 @@ private fun parseWriteResult(result: McpResult): McpResult {
     }
     return McpResult(text, isError = !ok)
 }
+
+private fun trialSummary(row: JsonObject): JsonObject = buildJsonObject {
+    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "truncated")) {
+        row[key]?.let { put(key, it) }
+    }
+    if ("verdict" !in row) (row["result"] as? JsonObject)?.wireString("verdict")?.let { put("verdict", it) }
+}
+
+internal fun JsonObject.completeTrialRuns() = this["runs"] is JsonArray &&
+    (this["truncated"] != JsonPrimitive(true) || this["runs_complete"] == JsonPrimitive(true))
 
 private const val RESULT_LIMIT = 3500
 
@@ -219,6 +234,19 @@ private fun parseReadResult(result: McpResult, name: String): McpResult {
     if (full.length <= RESULT_LIMIT) return McpResult(full)
     val limited = base.filterKeys { it !in setOf("data", "warnings", "say") }.toMutableMap()
     val data = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
+    if (name == "trial_match_result") {
+        val original = envelope["data"] as? JsonObject
+        val runs = original?.get("runs") as? JsonArray
+        if (runs != null && original["truncated"] != JsonPrimitive(true) && runs.all { it is JsonObject }) {
+            val compact = JsonArray(runs.map { trialSummary(it.jsonObject) })
+            val projection = JsonObject(limited + ("data" to buildJsonObject {
+                put("truncated", true)
+                put("runs_complete", true)
+                put("runs", compact)
+            }))
+            if (projection.toString().length <= RESULT_LIMIT) return McpResult(projection.toString())
+        }
+    }
     if (name == "trial_prescreen") {
         val choices = (envelope["data"] as? JsonObject)?.let(::trialChoices).orEmpty()
         data["candidates"] = buildJsonArray {

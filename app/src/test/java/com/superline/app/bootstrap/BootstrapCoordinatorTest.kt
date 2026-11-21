@@ -130,6 +130,44 @@ class BootstrapCoordinatorTest {
         }
     }
 
+    @Test fun t8BootstrapSampleRecoversOnlineAndCoalescesResidentAndSendChecks() = runBlocking {
+        localServer().use { server ->
+            val sample = javaClass.getResource("/superline/bootstrap-t8.json")!!.readText()
+                .replace("https://85.189.66.192", server.loopbackUrl("/").toString().trimEnd('/'))
+                .replace("<redacted>", FAKE_TOKEN)
+            var now = 0L
+            val coordinator = BootstrapCoordinator(SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }),
+                Settings(), "scope", nowMs = { now })
+            server.enqueue(MockResponse().setBody(sample))
+            val first = coordinator.ensureReady() as BootstrapState.Ready
+            assertFalse(first.offline)
+            assertEquals(5, first.config.medicalLayer?.skills?.size)
+            now += 600_000
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertTrue((coordinator.periodicCheck() as BootstrapState.Ready).offline)
+            repeat(20) { coordinator.ensureReady() }
+            now += 4_999
+            assertTrue((coordinator.beforeSend() as BootstrapState.Ready).offline)
+            assertEquals(2, server.requestCount)
+            now++
+            server.enqueue(MockResponse().setBody(sample))
+            assertTrue(List(4) { async { coordinator.beforeSend() } }.awaitAll().all {
+                it is BootstrapState.Ready && !it.offline
+            })
+            assertEquals(600_000L, coordinator.untilPeriodicCheck())
+            now += 599_999
+            coordinator.periodicCheck()
+            assertEquals(3, server.requestCount)
+            assertEquals(1L, coordinator.untilPeriodicCheck())
+            now++
+            val fullSkill = sample.replace("## 使用时机", "术后随访".repeat(6_000) + "## 使用时机")
+            assertTrue(fullSkill.toByteArray().size > 256 * 1024)
+            server.enqueue(MockResponse().setBody(fullSkill))
+            assertFalse((coordinator.periodicCheck() as BootstrapState.Ready).offline)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun failedInstallationKeepsPatientPinAndRepairsOnRestart() = runBlocking {
         localServer().use { server ->
             repeat(2) { server.enqueue(MockResponse().setBody(server.bootstrap())) }

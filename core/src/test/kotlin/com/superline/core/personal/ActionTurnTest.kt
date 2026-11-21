@@ -34,10 +34,14 @@ class ActionTurnTest {
     private val selectionPrompts = mutableListOf<String>()
     private val selectionHistory = mutableListOf<List<Message>>()
     private val started = mutableListOf<String>()
+    private val cancellations = mutableListOf<String>()
     private val actions = object : PersonalActions {
         override fun start(conversationId: String, goal: String) { started += goal }
         override fun revise(conversationId: String, instruction: String) = error("Unexpected revision")
-        override fun cancel(conversationId: String) = error("Unexpected cancellation")
+        override fun cancel(conversationId: String): String {
+            cancellations += conversationId
+            return "已请求停止"
+        }
         override fun remember(text: String, quote: String) = error("Unexpected local memory")
         override fun memory() = ""
     }
@@ -370,6 +374,140 @@ class ActionTurnTest {
         assertEquals("您想核对刚才提到的哪一项试验？", store.state.value.messages.last().text)
         assertEquals(2, options.size)
         assertTrue(store.state.value.operations.isEmpty())
+    }
+
+    @Test fun t8RepeatCompletedTrialStartsAgainAndReportsTheNewReceiptOnly() = runTest {
+        val id = "NCT06723665"
+        val done = """{"trial_id":"$id","job_id":"old","status":"done","verdict":"eligible"}"""
+        var starts = 0
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf("trial_match_start", "trial_match_result").map { ToolSpec(it, "", "{}") },
+                setOf("trial_match_start")) { c, _ ->
+                if (c.name == "trial_match_result") McpResult("""{"ok":true,"data":{"runs":[$done]}}""")
+                else {
+                    assertEquals(id, parseObject(c.argsJson)?.wireString("trial_id"))
+                    starts++
+                    if (starts == 1) McpResult("""{"ok":true,"data":{"trial_id":"$id","status":"awaiting_confirmation"},"card":"card_0123456789ab"}""")
+                    else McpResult("""{"ok":true,"data":${done.dropLast(1)},"historical":true,"already":true}}""")
+                }
+            }
+        }
+        val store = Store()
+        val agent = agent(store, registry) { specs, _ -> call(specs.single().name, """{"trial_id":"$id"}""") }
+        val words = listOf("再核对一次这个试验，我同意", "再试一次", "重新核对", "再核一次", "重跑", "再查一遍")
+        for ((index, request) in words.withIndex()) {
+            agent.send(request); runCurrent()
+            val answer = store.state.value.messages.last()
+            if (index == 0) {
+                assertEquals(listOf("card_0123456789ab"), answer.cardIds)
+                assertTrue("同意卡" in answer.text)
+            } else {
+                assertTrue("已经核对过" in answer.text && "符合" in answer.text && "再确认" in answer.text)
+                assertTrue(answer.cardIds.isEmpty())
+            }
+        }
+        assertEquals(words.size, starts)
+        assertEquals(words.map { ChatRequestOptions("trial_match_start", false) }, options)
+    }
+
+    @Test fun t8TrialOrdinalAndNameResolveAgainstDisplayedRecommendation() = runTest {
+        val first = "NCT06723665"
+        val second = "NCT07658573"
+        val psma = "PSMA PET/CT 显像研究"
+        for ((request, expected) in listOf("核对第一项，PSMA PET/CT 显像研究" to first, "PSMA 那项" to first,
+            "第二项" to second, "上面那个" to first, "核对第二项，PSMA PET/CT 显像研究" to null)) {
+            val starts = mutableListOf<String>()
+            val registry = PersonalToolRegistry {
+                ReadToolTurn(listOf("trial_match_result", "trial_match_start").map { ToolSpec(it, "", "{}") },
+                    setOf("trial_match_start")) { c, _ ->
+                    if (c.name == "trial_match_result") McpResult("""{"ok":true,"data":{"runs":[]}}""")
+                    else {
+                        starts += parseObject(c.argsJson)!!.getValue("trial_id").jsonPrimitive.content
+                        McpResult("""{"ok":true,"data":{"trial_id":"$expected","status":"awaiting_confirmation"},"card":"card_0123456789ab"}""")
+                    }
+                }
+            }
+            val store = Store()
+            // The model showed the two verified rows in a different order from the tool.
+            store.update { it.copy(messages = listOf(PersonalMessage("prior", "assistant",
+                "1. $first（$psma） 2. $second（AI 回顾性研究）", 0,
+                trialChoices = linkedMapOf(second to "AI 回顾性研究", first to psma)))) }
+            val agent = agent(store, registry) { specs, _ ->
+                if ("clarification" in specs.single().parametersJsonSchema)
+                    call("trial_match_start", """{"clarification":"您想核对哪一项？"}""")
+                else call("trial_match_start", """{"trial_id":"$expected"}""")
+            }
+            agent.send("好，请逐条核对这一项"); runCurrent()
+            assertEquals("您想核对哪一项？", store.state.value.messages.last().text)
+            agent.send(request); runCurrent()
+            assertEquals(request, listOfNotNull(expected), starts)
+        }
+    }
+
+    @Test fun t8NoReceiptCannotPublishTrialCommitmentOrStopARunningTask() = runTest {
+        val store = Store()
+        val task = PersonalTask("task", "chat", "看美团附近药店", "打开美团看看附近药店", "previous", 0, status = "running")
+        store.update { it.copy(tasks = listOf(task)) }
+        val release = CompletableDeferred<Unit>()
+        val draft = "明白，美团那边先停下。您可以在地图里搜索附近的药店。"
+        val agent = agent(store) { specs, preview ->
+            assertTrue(specs.none { it.name in setOf("cancel_task", "delegate_task") })
+            preview(draft); release.await(); text(draft)
+        }
+        agent.send("不要打开美团，我只是问怎么查药店"); runCurrent()
+        assertFalse("停下" in agent.preview.value)
+        release.complete(Unit); runCurrent()
+        val answer = store.state.value.messages.last().text
+        assertTrue("任务还在进行，要停下吗" in answer && "地图" in answer && "那边先停下" !in answer)
+        assertEquals(listOf(task), store.state.value.tasks)
+        assertTrue(store.state.value.operations.isEmpty())
+
+        assertTrue(cancellations.isEmpty())
+        store.update { it.copy(tasks = it.tasks + task.copy(id = "other", conversationId = "other", title = "下载文件", goal = "下载文件")) }
+        agent.send("停下"); runCurrent()
+        assertEquals(listOf(task.conversationId), cancellations)
+        assertEquals("已请求停止这项手机任务，正在等手机确认。", store.state.value.messages.last().text)
+
+        for (unsupported in listOf("这次核对要重跑一遍才能出结果，已在办理，好了告诉您。",
+            "这份试验核对交由我处理", "这个预约我会替您落实", "已重新提交", "已经在核对", "正在办理")) {
+            val publication = ActionReplyPolicy.Publication()
+            assertFalse(unsupported == publication.preview(unsupported))
+            assertFalse(unsupported == publication.finish(unsupported))
+        }
+    }
+
+    @Test fun t8UnlistedProgressWithoutTheExpectedWriteIsWithheld() = runTest {
+        val store = Store()
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("ledger_correct", "", "{}")), setOf("ledger_correct")) { _, _ ->
+                error("No write was selected")
+            }
+        }
+        val release = CompletableDeferred<Unit>()
+        val draft = "妥啦，这事包在我身上。"
+        val agent = agent(store, registry) { _, preview -> preview(draft); release.await(); text(draft) }
+        agent.send("更正昨天的病程记录"); runCurrent()
+        assertEquals(ActionReplyPolicy.busy, agent.preview.value)
+        release.complete(Unit); runCurrent()
+        assertEquals("这轮没有办理新的操作。", store.state.value.messages.last().text)
+        assertTrue(store.state.value.operations.isEmpty())
+    }
+
+    @Test fun t8BookingRefusalNamesReasonAndUpToThreeReturnedSlots() = runTest {
+        var writes = 0
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("booking_propose", "", "{}")), setOf("booking_propose")) { _, _ ->
+                writes++
+                McpResult("""{"ok":false,"error":{"code":"slot_unavailable","closed_reason":"下周一 8:00 没有号","available_times":["7:30","8:30","9:00","9:30"]}}""", true)
+            }
+        }
+        val store = Store()
+        val agent = agent(store, registry) { _, _ -> call("booking_propose", proposalArgs) }
+        agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
+        val answer = store.state.value.messages.last()
+        assertEquals("下周一 8:00 没有号。可以约7:30、8:30、9:00，要约哪个？", answer.text)
+        assertTrue(answer.cardIds.isEmpty())
+        assertEquals(1, writes)
     }
 
     @Test fun t7UnexecutedTrialDraftNeverReachesHistoryOrPreview() = runTest {

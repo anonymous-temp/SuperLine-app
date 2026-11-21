@@ -33,6 +33,7 @@ class BootstrapCoordinator(
     private val scope: String,
     private val onReady: (BootstrapConfig) -> Unit = {},
     private val onUnavailable: () -> Unit = {},
+    private val onCheckFailure: (String) -> Unit = {},
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val mutex = Mutex()
@@ -43,15 +44,20 @@ class BootstrapCoordinator(
 
     suspend fun ensureReady(): BootstrapState = update(null)
 
+    internal suspend fun beforeSend() = revalidate(SEND_WINDOW_MS)
+    internal suspend fun periodicCheck() = revalidate(RESIDENT_INTERVAL_MS)
+    internal suspend fun untilPeriodicCheck(): Long = mutex.withLock {
+        checkedAt?.let { (RESIDENT_INTERVAL_MS - (nowMs() - it)).coerceIn(0L, RESIDENT_INTERVAL_MS) } ?: 0L
+    }
+
     internal suspend fun revalidate(maxAgeMs: Long): BootstrapState = update(maxAgeMs)
 
     private suspend fun update(maxAgeMs: Long?): BootstrapState {
         val observed = mutableState.value
         return mutex.withLock {
             val current = mutableState.value
-            if (current is BootstrapState.Ready &&
-                (maxAgeMs == null || checkedAt?.let { nowMs() - it < maxAgeMs } == true)
-            ) return@withLock current
+            if (maxAgeMs == null && current is BootstrapState.Ready) return@withLock current
+            if (maxAgeMs != null && checkedAt?.let { nowMs() - it < maxAgeMs } == true) return@withLock current
             if (current !== observed && current is BootstrapState.Failed) return@withLock current
             if (current !is BootstrapState.Ready) mutableState.value = BootstrapState.Connecting
             val result = withContext(Dispatchers.IO) {
@@ -61,7 +67,8 @@ class BootstrapCoordinator(
                     throw e
                 } catch (e: SuperlineHttpError) {
                     BootstrapState.Failed(if (e.status == 401 || e.status == 403) BootstrapFailure.Unauthorized else BootstrapFailure.Connection)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    onCheckFailure(e.javaClass.simpleName)
                     BootstrapState.Failed(BootstrapFailure.Connection)
                 }
             }
@@ -82,6 +89,8 @@ class BootstrapCoordinator(
         val config = try {
             client.bootstrap()
         } catch (e: IOException) {
+            // Never log the message, body, URL or credentials.
+            onCheckFailure(if (e is SuperlineHttpError) "HTTP_${e.status}" else e.javaClass.simpleName)
             if (e is SuperlineHttpError && e.status in setOf(401, 403)) {
                 scoped?.let { settings.save(it.copy(complete = false, version = RECORD_VERSION)) }
                 throw e
@@ -111,5 +120,7 @@ class BootstrapCoordinator(
 
     private companion object {
         const val RECORD_VERSION = 2
+        const val RESIDENT_INTERVAL_MS = 600_000L
+        const val SEND_WINDOW_MS = 5_000L
     }
 }

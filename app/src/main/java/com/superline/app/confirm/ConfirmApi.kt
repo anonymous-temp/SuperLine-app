@@ -43,7 +43,7 @@ internal class ConfirmApi(private val client: SuperlineClient) {
             ConfirmKind.Proposal -> booking(data)
             ConfirmKind.Trial -> ConfirmSummary(
                 data.requireText("title"),
-                listOf(data.requireText("what_happens"), "预计用时约 ${data.minutes("duration_min_est")} 分钟。", "核对结果还需医生判断。"),
+                listOf("登记号：${operation.ref}", data.requireText("what_happens"), "预计用时约 ${data.minutes("duration_min_est")} 分钟。", "核对结果还需医生判断。"),
                 "同意核对",
             )
         }
