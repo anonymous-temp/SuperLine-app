@@ -14,12 +14,14 @@ import com.wangzan101.mika.core.cap.mcp.McpToolDescriptor
 import com.wangzan101.mika.core.cap.mcp.McpAnnotations
 import com.wangzan101.mika.core.model.*
 import com.wangzan101.mika.core.personal.*
+import com.wangzan101.mika.core.shell.A11yObservation
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -56,6 +58,7 @@ class ActionTurnTest {
     }
     private fun TestScope.agent(
         store: Store, registry: PersonalToolRegistry? = null, memory: PersonalMemory? = null,
+        phoneAccessibility: MutableStateFlow<A11yObservation>? = null,
         cardTrial: suspend (String) -> Pair<String, String>? = { null },
         reply: suspend (List<ToolSpec>, (String) -> Unit) -> ModelReply = { _, _ -> error("Unexpected generation") },
     ): PersonalAgent {
@@ -81,7 +84,7 @@ class ActionTurnTest {
             }
         }
         return PersonalAgent(store, backgroundScope, { client }, actions, promptContext = context,
-            toolRegistry = registry, serverMemory = memory, cardTrial = cardTrial, actionOwner = { "subject" }, logTiming = timing::add)
+            phoneAccessibility = { phoneAccessibility }, toolRegistry = registry, serverMemory = memory, cardTrial = cardTrial, actionOwner = { "subject" }, logTiming = timing::add)
     }
 
     @Test fun sd01Sd02Sd03Sd16BindMinutesSourceAndIndividualReceipts() = runTest {
@@ -185,6 +188,38 @@ class ActionTurnTest {
         }
         for (wordsWithoutConsent in listOf("如果一分钟后提醒我喝水", "我说的是‘提醒我’，现在别设", "先别办，帮我约抽血")) {
             assertTrue(PatientActions.parse("x", wordsWithoutConsent, null).isEmpty())
+        }
+    }
+
+    @Test fun t12PhoneHandoffWaitsForReconnectOrTimesOutWithoutStarting() = runTest {
+        val words = "帮我打开美团看看附近药店，只看不下单"
+        for (reconnect in listOf(false, true)) {
+            val service = MutableStateFlow(A11yObservation(enabled = true, connected = false))
+            val store = Store()
+            val agent = agent(store, phoneAccessibility = service) { _, _ ->
+                call("delegate_task", """{"title":"查看附近药店","goal":"$words"}""")
+            }
+            agent.send(words)
+            runCurrent()
+            advanceTimeBy(4_999)
+            runCurrent()
+            assertTrue(store.state.value.messages.none { it.role == "assistant" })
+            assertTrue(started.isEmpty() && options.isEmpty() && store.state.value.tasks.isEmpty())
+            if (reconnect) {
+                service.value = A11yObservation(enabled = true, connected = true)
+                runCurrent()
+                assertEquals(listOf(words), started)
+                assertEquals("handed_off", store.state.value.operations.single().receipt.stage)
+                assertEquals("已交给手机任务，结果出来后可在活动里查看。", store.state.value.messages.last().text)
+            } else {
+                advanceTimeBy(1)
+                runCurrent()
+                assertEquals("手机操作服务正在重新连接，请稍后再说一次", store.state.value.messages.last().text)
+                service.value = A11yObservation(enabled = true, connected = true)
+                runCurrent()
+                assertTrue(started.isEmpty() && options.isEmpty())
+                assertTrue(store.state.value.tasks.isEmpty() && store.state.value.operations.isEmpty())
+            }
         }
     }
 
@@ -809,6 +844,86 @@ class ActionTurnTest {
         return McpResult("", structuredContent = body)
     }
 
+    @Test fun t12PrescreenReceiptAnswersEvenWhenTheDraftOrToolContinuationFails() = runTest {
+        val fallback = "目前查不到可以确认这件事的记录。"
+        val safe = "初筛有一项$t11Title（$t11Id），是否能入组还需确认。"
+        val fromReceipt = "初筛返回的试验有：$t11Title（$t11Id）。是否适合入组，还需研究医生确认。"
+        val publication = ActionReplyPolicy.Publication()
+        for (length in 1 until fallback.length) assertEquals("", publication.preview(fallback.take(length)))
+        assertEquals(ActionReplyPolicy.busy, publication.preview("$fallback$safe"))
+        for (draft in listOf("$fallback$safe", "我已开始核对。", "", null)) {
+            val store = Store()
+            var reads = 0
+            val registry = trialRegistry { name, _ ->
+                assertEquals("trial_prescreen", name)
+                reads++
+                val extra = if (draft == null) "长".repeat(4000) else ""
+                trialEnvelope("""{"trials":[${trialRow.dropLast(1)},"plain":"$extra"}],"total_trials":1}""", recommendationCard)
+            }
+            val agent = agent(store, registry) { _, preview ->
+                when {
+                    reads == 0 -> call("trial_prescreen", "{}")
+                    draft == null -> call("trial_match_start", """{"trial_id":"$t11Id"}""")
+                    else -> {
+                        preview(draft)
+                        text(draft)
+                    }
+                }
+            }
+            agent.send("有没有适合我的临床试验")
+            runCurrent()
+            assertEquals(1, reads)
+            val answer = store.state.value.messages.single { it.role == "assistant" }
+            assertEquals(if (draft?.startsWith(fallback) == true) safe else fromReceipt, answer.text)
+            assertEquals(mapOf(t11Id to t11Title), answer.trialChoices)
+            assertEquals(listOf(recommendationCard), answer.cardIds)
+            assertTrue(store.state.value.operations.isEmpty())
+        }
+    }
+
+    @Test fun t12FailedReadUsesOneStandaloneFallbackAndEmptyPrescreenReportsItsResult() = runTest {
+        val fallback = "目前查不到可以确认这件事的记录。"
+        for (emptySuccess in listOf(true, false)) {
+            val store = Store()
+            var reads = 0
+            val registry = trialRegistry { _, _ ->
+                reads++
+                if (emptySuccess) trialEnvelope("""{"trials":[],"total_trials":0}""")
+                else McpResult("unavailable", isError = true)
+            }
+            val agent = agent(store, registry) { _, _ ->
+                if (reads == 0) call("trial_prescreen", "{}") else text("${fallback}我已开始核对。")
+            }
+            agent.send("有没有适合我的临床试验")
+            runCurrent()
+            assertEquals(if (emptySuccess) "这次初筛没有返回候选试验。" else fallback,
+                store.state.value.messages.single { it.role == "assistant" }.text)
+            assertEquals(1, reads)
+        }
+    }
+
+    @Test fun t12OtherReadUsesThisTurnsReceiptAndCannotCarryItIntoTheNextAnswer() = runTest {
+        val store = Store()
+        val summary = "最近的一条记录是昨天的步数。"
+        var reads = 0
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf(ToolSpec("ledger_query", "", "{}")), emptySet()) { _, _ ->
+                reads++
+                McpResult("""{"ok":true,"data":{"items":[{"name":"步数"}]},"say":"$summary"}""")
+            }
+        }
+        val agent = agent(store, registry) { _, _ ->
+            if (reads == 0) call("ledger_query", "{}") else text("我已提交预约。")
+        }
+        agent.send("有没有最近的步数记录")
+        runCurrent()
+        assertEquals(summary, store.state.value.messages.last().text)
+        agent.send("有没有去年的步数记录")
+        runCurrent()
+        assertEquals("目前查不到可以确认这件事的记录。", store.state.value.messages.last().text)
+        assertEquals(1, reads)
+    }
+
     @Test fun t11PrescreenRecommendationResolvesPoliteOrdinalAndSinglePointers() = runTest {
         for (request in listOf("请逐条核对第一项", "核对这一项", "核对这个", "第一项", "这一项", "这个")) {
             val store = Store()
@@ -902,6 +1017,8 @@ class ActionTurnTest {
         for ((status, start, elapsed) in listOf(
             Triple("running", observed.minusMinutes(23).toString(), "（已 23 分钟）"),
             Triple("queued", observed.minusMinutes(1).toString(), "（已 1 分钟）"),
+            Triple("running", observed.minusSeconds(59).toString(), "（刚开始）"),
+            Triple("running", observed.toString(), "（刚开始）"),
             Triple("running", "unknown", ""),
         )) {
             val store = Store()

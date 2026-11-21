@@ -121,6 +121,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         actionOwner = if (com.superline.app.bootstrap.ManagedInstallation.enabled) ({
             app.managedInstallation.memoryOwner() ?: if (medical) null else "local"
         }) else null,
+        // Super-Line: The recovery monitor combines the enabled component with service connection callbacks.
+        phoneAccessibility = { app.phone.recovery.accessibility },
         confirmationPending = { managed?.confirmation?.pending?.value != null },
         managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
         // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.

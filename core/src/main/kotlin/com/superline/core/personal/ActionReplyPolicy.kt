@@ -47,9 +47,10 @@ object ActionReplyPolicy {
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
     private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
     private const val obsoleteFallback = "这轮没有可核实的办理结果"
+    private const val noReadRecord = "目前查不到可以确认这件事的记录。"
     private val obsoleteSentence = Regex(Regex.escape(obsoleteFallback) + "[。，、\\s]*")
     private fun withoutObsoleteFallback(text: String) = if (obsoleteFallback in text) obsoleteSentence.replace(text, "").trim() else text
-    private val prefixes = (claims + obsoleteFallback).flatMap { word -> (1 until word.length).map(word::take) }
+    private val prefixes = (claims + obsoleteFallback + noReadRecord).flatMap { word -> (1 until word.length).map(word::take) }
         .distinct().sortedByDescending(String::length)
     private val quotes = Regex("""“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*" """.trimEnd())
     private val clauses = Regex("[，,。！？!?；;\\n]")
@@ -102,13 +103,15 @@ object ActionReplyPolicy {
             .ifEmpty { "这次没有打开新的手机任务。" }
     }
 
+    private fun asksAboutMemory(question: String) = PatientActions.memoryQuestion(question) || "记忆" in question
+
     internal class Publication(private val hasLiveTask: () -> Boolean = { false }, private val request: String = "") {
         private fun unverified(text: String) = unsupported(text) ||
             hasLiveTask() && claim(text, stopDraft) ||
             actionObject.containsMatchIn(request) && claim(text, commitment)
         private var held = false
         fun preview(text: String): String {
-            if (held || obsoleteFallback in text) return busy
+            if (held || obsoleteFallback in text || noReadRecord in text) return busy
             if (unverified(text)) {
                 held = true
                 return busy
@@ -120,18 +123,20 @@ object ActionReplyPolicy {
         }
         fun progress(status: String) = if (held) busy else status
         fun finish(draft: String, question: String? = null, readAnswer: String? = null): String {
-            val text = withoutObsoleteFallback(draft)
-            if (!unverified(text) && (text.isNotEmpty() || obsoleteFallback !in draft)) return text
-            if (question == null) return "我还没有可核实的记录，暂时无法确认这件事是否办成。"
+            if (noReadRecord in draft && readAnswer == null) return noReadRecord
+            val text = withoutObsoleteFallback(draft).replace(noReadRecord, "").trim()
+            if (text.isNotEmpty() && !unverified(text)) return text
+            if (question == null && readAnswer == null && draft.isBlank()) return draft
             if (!readAnswer.isNullOrBlank()) return readAnswer
+            if (question == null) return "我还没有可核实的记录，暂时无法确认这件事是否办成。"
             // Only an independent memory answer can survive removal of an unsupported write claim.
             // Other clauses may depend on it (for example, instructions to attend a nonexistent booking).
-            if ("记" in question || "喜欢" in question) {
+            if (asksAboutMemory(question) || "喜欢" in question) {
                 val preference = Regex("(?:^|[，,。！!；;\\n])\\s*((?:您|你)(?:喜欢|爱听|平时喜欢)[^，,。！？!?；;\\n]+)")
                     .findAll(text).map { it.groupValues[1] }.firstOrNull { !unverified(it) }
                 if (preference != null) return "$preference。"
             }
-            return if ("记" in question) "目前我无法确认之前的保存状态。" else "目前查不到可以确认这件事的记录。"
+            return if (asksAboutMemory(question)) "目前我无法确认之前的保存状态。" else noReadRecord
         }
     }
 
@@ -141,16 +146,25 @@ object ActionReplyPolicy {
         val envelope = parseObject(result.content) ?: return null
         // The managed recall_history adapter returns server recall text in this field.
         // Local transcript search uses "history", which cannot attest to a saved preference.
-        if (tool == "recall_history" && (recallRequested || "记" in question || "喜欢" in question)) {
+        if (tool == "recall_history" && (recallRequested || asksAboutMemory(question) || "喜欢" in question)) {
             return envelope.wireString("memory")?.takeIf(String::isNotBlank)?.take(1500)
         }
         if (envelope["ok"] != JsonPrimitive(true)) return null
-        val data = envelope["data"] as? JsonObject ?: return null
-        if (data["truncated"] == JsonPrimitive(true)) return null
-        if (tool == "mem_recall" && (recallRequested || "记" in question || "喜欢" in question)) {
+        val payload = envelope["data"] ?: return null
+        val data = payload as? JsonObject
+        if (tool == "trial_prescreen" && data != null) {
+            val trials = trialChoices(data)
+            if (trials.isNotEmpty()) {
+                val names = trials.entries.joinToString("、") { (id, title) -> if (title.isBlank()) id else "$title（$id）" }
+                return "初筛返回的试验有：$names。是否适合入组，还需研究医生确认。"
+            }
+            if (data["trials"] == JsonArray(emptyList())) return "这次初筛没有返回候选试验。"
+        }
+        if (tool == "mem_recall" && (recallRequested || asksAboutMemory(question) || "喜欢" in question)) {
             return memoryRecallAnswer(envelope)
         }
         if (tool == "trial_match_result" && "核对" in question) {
+            if (data == null || !data.completeTrialRuns()) return null
             val rows = (data["runs"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             val id = rows.map { it.wireString("trial_id") }.distinct().singleOrNull() ?: return null
             val asked = PatientActions.trialId.findAll(question).map { it.value }.toSet()
@@ -160,7 +174,13 @@ object ActionReplyPolicy {
             val stage = trial(latest, id)
             if (stage.stage.startsWith("trial_")) return sentence(ActionIntent("", 0, tool), stage)
         }
-        return null
+        val summary = envelope.wireString("say")?.takeIf { it.isNotBlank() && noReadRecord !in it && !unsupported(it) }
+        return when {
+            summary != null -> summary
+            CardMarkers.fromTool(envelope).isNotEmpty() -> "可以在下方卡片查看本次查询结果。"
+            payload != JsonNull && (data == null || data.keys.any { it != "truncated" }) -> "查询已有结果，暂时无法从中确认更多细节。"
+            else -> null
+        }
     }
 
     /** Both the managed memory adapter and the directly offered read use the same receipt. */

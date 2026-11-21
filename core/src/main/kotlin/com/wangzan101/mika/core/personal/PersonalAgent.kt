@@ -29,6 +29,7 @@ import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
 import com.wangzan101.mika.core.agent.TokenEstimate
 import com.wangzan101.mika.core.model.*
+import com.wangzan101.mika.core.shell.A11yObservation
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,6 +194,8 @@ class PersonalAgent(
     private val confirmationPending: () -> Boolean = { false },
     // Super-Line: Resolve only attachments belonging to the current patient.
     private val cardTrial: suspend (String) -> Pair<String, String>? = { null },
+    // Super-Line: Observe the device connection only for an explicit phone handoff.
+    private val phoneAccessibility: () -> StateFlow<A11yObservation>? = { null },
 ) {
     // Super-Line: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
@@ -702,7 +705,9 @@ class PersonalAgent(
                             val prompt = "只依据这条排期回执回答 ${date} 的可约时段。资料不足就说明，不要承诺稍后查询。"
                             val replyText = requireModel().complete(prompt, listOf(Message(Role.User, listOf(Part.Text(
                                 latestPatient.text + "\n" + envelope.toString())), Author.User)), emptyList())
-                            publication.finish(replyText.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }, single.words)
+                            // Super-Line: Keep the successful read as evidence if the draft cannot be published.
+                            val evidence = ActionReplyPolicy.readAnswer(single.words, spec.name, checkNotNull(result))
+                            publication.finish(replyText.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }, single.words, evidence)
                         }
                         finish(answer)
                     }
@@ -715,7 +720,7 @@ class PersonalAgent(
                     val turn = PersonalActionTurn(store, ownerAtStart, {
                         sameSession() && store.state.value.messages.none { it.role == "user" && !it.handled && it.id !in attemptedIds &&
                                 PatientActions.withdrawal(it.text) }
-                    }, latestPatient, today, catalogue, priorSchedule, reads, turnMemory, choose = { intent, spec, repair ->
+                    }, latestPatient, today, catalogue, priorSchedule, reads, turnMemory, phoneAccessibility, choose = { intent, spec, repair ->
                         val parameters = when (spec.name) {
                             "booking_propose" -> "依据当前上海时间、星期、对话和此项原话填写预约项目和时段，不擅自换时段。"
                             "trial_match_start" -> "把此项原话对应到上轮推荐、初筛和已有记录中的试验，候选登记号及标题为" +
@@ -850,14 +855,14 @@ class PersonalAgent(
                     }
                     if (actionOwner != null && calls.any { call -> offered.none { it.name == call.name } }) {
                         // Super-Line: Validate the whole batch before running any model-selected tool.
-                        if (question != null) {
+                        if (question != null || readAnswer != null && !actionAttempted) {
                             if (!answerOnly && it < 7) {
                                 answerOnly = true
                                 for (call in calls) history += Message(Role.Tool, listOf(Part.ToolResult(call.id,
                                     "这是一句询问。请直接回答已有信息。", true)), Author.Mika)
                                 return@repeat
                             }
-                            finish(if (deniedApp != null) phoneAdvice("") else readAnswer ?: "目前查不到可以确认这件事的记录。")
+                            finish(if (deniedApp != null) phoneAdvice("") else publication.finish("", question, readAnswer))
                             return@repeat
                         }
                         _preview.value = ActionReplyPolicy.busy
@@ -891,9 +896,11 @@ class PersonalAgent(
                             if (call.name in reads?.writes.orEmpty() || localTools.any { it.name == call.name && it.name != "recall_history" }) {
                                 promptContext?.snapshot?.invalidate()
                                 receipts.keys.removeAll { it.first in readNames }
+                                readAnswer = null
                             }
-                            if (question != null && sameSession()) {
-                                ActionReplyPolicy.readAnswer(question, call.name, result)?.let { readAnswer = it }
+                            // Super-Line: Only reads offered in this turn can support the answer to a question.
+                            if (actionOwner != null && call.name in readNames && sameSession()) {
+                                ActionReplyPolicy.readAnswer(latestPatient.text, call.name, result)?.let { readAnswer = it }
                             }
                             if (actionOwner != null && call.name == "sched_constraints" && !result.isError) {
                                 val day = ScheduleBinding.date(latestPatient.text, today, priorSchedule)?.toString()

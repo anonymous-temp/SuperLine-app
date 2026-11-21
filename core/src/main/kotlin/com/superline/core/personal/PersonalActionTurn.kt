@@ -5,6 +5,7 @@ import com.superline.core.mcp.wireString
 import com.wangzan101.mika.core.model.*
 import com.wangzan101.mika.core.personal.PersonalMessage
 import com.wangzan101.mika.core.personal.PersonalStore
+import com.wangzan101.mika.core.shell.A11yObservation
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.LocalDate
@@ -13,6 +14,9 @@ import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
@@ -27,6 +31,7 @@ internal class PersonalActionTurn(
     private val patient: PersonalMessage, private val today: LocalDate?, private val tools: List<ToolSpec>,
     private val priorSchedule: ScheduleEvidence?,
     private val reads: ReadToolTurn?, private val memory: PersonalMemory?,
+    private val phoneAccessibility: () -> StateFlow<A11yObservation>?,
     private val choose: suspend (ActionIntent, ToolSpec, Boolean) -> ModelReply,
     private val local: suspend (Part.ToolCall, String?) -> Part.ToolResult,
     private val priorTrialReply: suspend () -> PersonalMessage?,
@@ -52,6 +57,14 @@ internal class PersonalActionTurn(
             val task = tasks.singleOrNull() ?: return if (tasks.isEmpty()) "当前没有进行中的手机任务。"
                 else "有多项任务在进行，请在要停止的任务卡上点停止。"
             return perform(intent.copy(args = buildJsonObject { put("task_id", task.id) }))
+        }
+        if (intent.tool == "delegate_task" && requiresPhoneAccess(intent.args.wireString("goal").orEmpty())) {
+            val service = phoneAccessibility()
+            val initial = service?.value
+            if (service != null && initial?.enabled == true && !initial.connected &&
+                withTimeoutOrNull(5_000L) { service.first { it.connected } } == null) {
+                return "手机操作服务正在重新连接，请稍后再说一次"
+            }
         }
         return perform(intent)
     }
@@ -155,7 +168,12 @@ internal class PersonalActionTurn(
                     val observed = OffsetDateTime.parse(resultEnvelope?.wireString("server_time"))
                     Duration.between(start, observed).takeUnless { it.isNegative }?.toMinutes()
                 }.getOrNull()
-                return "这项核对还在进行" + (elapsed?.let { "（已 ${it} 分钟）" } ?: "") + "，出结果后如需重新核对再跟我说。"
+                val duration = when (elapsed) {
+                    null -> ""
+                    0L -> "（刚开始）"
+                    else -> "（已 ${elapsed} 分钟）"
+                }
+                return "这项核对还在进行$duration，出结果后如需重新核对再跟我说。"
             }
             return ActionReplyPolicy.sentence(original, stage)
         }
