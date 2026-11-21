@@ -469,10 +469,13 @@ class PersonalAgent(
                 val candidates = if (serverMemory == null) waitingWithDates else managedTurnBatch(waitingWithDates)
                 // Super-Line: Give separately queued action messages their own source and result.
                 val scoped = if (actionOwner == null || candidates.size <= 1) candidates else {
-                    val firstAction = candidates.indexOfFirst { PatientActions.parse(it.id, it.text, serverTime?.today).isNotEmpty() }
+                    val firstAction = candidates.indexOfFirst {
+                        PatientActions.memoryQuestion(it.text) || PatientActions.parse(it.id, it.text, serverTime?.today).isNotEmpty()
+                    }
                     when {
                         firstAction < 0 -> candidates
                         firstAction > 0 -> candidates.take(firstAction)
+                        PatientActions.memoryQuestion(candidates.first().text) -> candidates.take(1)
                         candidates.drop(1).any { PatientActions.withdrawal(it.text) } -> candidates
                         else -> candidates.take(1)
                     }
@@ -523,7 +526,12 @@ class PersonalAgent(
                 var clarifiesMessage: String? = null
                 val question = latestPatient.text.takeIf { actionOwner != null && PatientActions.isQuestion(it) }
                 val progressQuery = actionOwner != null && PatientActions.progressQuery(latestPatient.text)
-                var readAnswer: String? = null
+                // Super-Line: Keep the last refusal's verified slots available to its immediate follow-up.
+                var readAnswer = if (question != null && "时段" in question && "约" in question) {
+                    snapshot.operations.lastOrNull { it.owner == ownerAtStart && it.source == priorPatient?.id &&
+                        it.tool == "booking_propose" }?.receipt?.availableTimes?.takeIf { it.isNotEmpty() }
+                        ?.joinToString("、", prefix = "刚才返回的可约时段是 ", postfix = "。")
+                } else null
                 val screened = mutableMapOf<String, String>()
                 val tools = if (actionOwner == null) catalogue else catalogue.filter {
                     it.name in readNames || !blocked && PatientActions.otherToolAllowed(it.name, latestPatient.text)
@@ -593,6 +601,13 @@ class PersonalAgent(
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null) }
                     completed = true
                 }
+                // Super-Line: Select a single named tool without streaming its draft to the patient.
+                suspend fun selectNamed(prompt: String, spec: ToolSpec): ModelReply {
+                    val options = ChatRequestOptions(spec.name, thinking = false)
+                    val client = requireModel()
+                    return if (client is StreamingChatModel) client.completeStreaming(prompt, history, listOf(spec), options) { }
+                    else client.complete(prompt, history, listOf(spec), options)
+                }
                 // Super-Line: Bind each selected function to verified arguments before dispatch.
                 if (intents.isNotEmpty() || progressQuery) {
                     if (!progressQuery) _preview.value = ActionReplyPolicy.busy
@@ -612,10 +627,7 @@ class PersonalAgent(
                             (if (intent.words.isEmpty()) "" else "\n只办理此项：" + intent.words) +
                             (if ("clarification" in spec.parametersJsonSchema) "。无法确定时只填 clarification，问一个具体问题。" else "") +
                             (if (repair) "。上一请求没有有效调用，仍无法办理就如实说明。" else "")
-                        val options = ChatRequestOptions(spec.name, thinking = false)
-                        val client = requireModel()
-                        if (client is StreamingChatModel) client.completeStreaming(instruction, history, listOf(spec), options) { }
-                        else client.complete(instruction, history, listOf(spec), options)
+                        selectNamed(instruction, spec)
                     }, local = { call, taskId ->
                         actionAttempted = true
                         try {
@@ -665,13 +677,33 @@ class PersonalAgent(
                                 Message(Role.User, listOf(Part.Text(question)), Author.User)
                             ), emptyList())
                             val freeText = chat.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
-                            ActionReplyPolicy.Publication().finish(freeText).trim().takeIf(String::isNotEmpty)
+                            ActionReplyPolicy.Publication().finish(freeText, question).trim().takeIf(String::isNotEmpty)
                         } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                     }
                     finish((answers + listOfNotNull(extra)).joinToString("\n"))
                     return@withTimeout
                 }
                 val client = requireModel()
+                // Super-Line: A question about saved memory must consult an offered memory reader once.
+                if (question != null && PatientActions.memoryQuestion(question)) {
+                    val reader = if (turnMemory != null) localTools.singleOrNull { it.name == "recall_history" }
+                        else reads?.specs?.singleOrNull { it.name == "mem_recall" }
+                    if (reader != null && sameSession()) {
+                        val prompt = "$system\n先查询记忆。用本轮问题中的偏好或主题作为简短查询词。"
+                        val selection = try {
+                            selectNamed(prompt, reader)
+                        } catch (_: ModelError) { null }
+                        val selected = selection?.parts?.filterIsInstance<Part.ToolCall>()?.singleOrNull()
+                            ?.takeIf { it.name == reader.name }
+                        val term = selected?.let { parseObject(it.argsJson)?.wireString("query") }?.trim()
+                            ?.takeIf { it.isNotEmpty() && it.length <= 120 } ?: question.take(120)
+                        val call = Part.ToolCall("read_" + UUID.randomUUID(), reader.name, jsonResult("query", term))
+                        val result = if (sameSession()) toolResult(call, reader.name == "recall_history") else null
+                        val answer = if (sameSession() && result != null) ActionReplyPolicy.readAnswer(question, reader.name, result) else null
+                        finish(answer ?: "现在取不到相关的记忆，请稍后再试。")
+                        return@withTimeout
+                    }
+                }
                 // Super-Line: Even an unfamiliar paraphrase cannot close a recognized command with
                 // model prose until a corresponding write in this turn returns a business receipt.
                 val expectedWrites = if (actionOwner == null || blocked) emptySet() else

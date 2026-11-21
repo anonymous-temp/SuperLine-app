@@ -109,6 +109,53 @@ class ConfirmDispatchTest {
         assertFalse(endpoint.call("status_read", buildJsonObject {}).isError)
     }
 
+    @Test fun t9CurrentTrialSkipsConsentAndForcedSubmissionCarriesForceAfterOneApproval() = runBlocking {
+        val id = "NCT06723665"
+        val calls = mutableListOf<JsonObject>()
+        var current = true
+        var approvals = 0
+        val raw = object : McpEndpoint {
+            override val serverId = "superline"
+            override fun tools() = listOf(mcpToolDescriptor(parseObject("""
+                {"name":"trial_match_start","annotations":{"x-superline-confirm":true},
+                 "inputSchema":{"type":"object","properties":{"trial_id":{},"force":{"type":"boolean"}}}}
+            """)!!))
+            override suspend fun call(name: String, arguments: JsonObject): McpResult {
+                calls += arguments
+                val status = when {
+                    "confirm_token" in arguments -> "queued"
+                    current && arguments["force"] != JsonPrimitive(true) -> "already_current"
+                    else -> "awaiting_confirmation"
+                }
+                return McpResult("", structuredContent = parseObject("""{"ok":true,"data":{"trial_id":"$id","status":"$status"}}"""))
+            }
+        }
+        val gate = GuardedMcpEndpoint(raw) { _, _ ->
+            approvals++
+            ConfirmGrant.Approved("cfm_" + "Z".repeat(32))
+        }
+        val trial = buildJsonObject { put("trial_id", id) }
+        suspend fun start(args: JsonObject) = withManagedInvocation(ConfirmRun("run", "personal"), Origin.Model(0)) {
+            gate.call("trial_match_start", args)
+        }
+        assertTrue("already_current" in start(trial).text)
+        assertEquals(0, approvals)
+        assertEquals(setOf("trial_id", "request_id"), calls.single().keys)
+        assertTrue("queued" in start(JsonObject(trial + ("force" to JsonPrimitive(true)))).text)
+        assertEquals(1, approvals)
+        assertEquals(JsonPrimitive(true), calls[1]["force"])
+        assertFalse("confirm_token" in calls[1])
+        assertEquals(JsonPrimitive(true), calls.last()["force"])
+        assertTrue("confirm_token" in calls.last())
+        current = false
+        assertTrue("queued" in start(trial).text)
+        assertEquals(2, approvals)
+        assertEquals(5, calls.size)
+        assertFalse("force" in calls.last())
+        assertFalse("confirm_token" in calls[3])
+        assertTrue("confirm_token" in calls[4])
+    }
+
     @Test fun generatedCredentialNeverReachesTaskEventsOrLongResultStore() = runBlocking {
         val token = "cfm_" + "R".repeat(32)
         val received = mutableListOf<JsonObject>()

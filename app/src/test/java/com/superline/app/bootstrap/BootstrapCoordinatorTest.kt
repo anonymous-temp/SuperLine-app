@@ -168,6 +168,36 @@ class BootstrapCoordinatorTest {
         }
     }
 
+    @Test fun t9SendsAtNineToTwentySecondsReuseSuccessThroughSixtySeconds() = runBlocking {
+        localServer().use { server ->
+            var now = 0L
+            val settings = Settings()
+            val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
+            val coordinator = BootstrapCoordinator(client, settings, "scope", nowMs = { now })
+            repeat(4) { server.enqueue(MockResponse().setBody(server.bootstrap())) }
+            coordinator.ensureReady()
+            for (at in listOf(9_000L, 20_000L, 40_000L, 60_000L)) {
+                now = at
+                coordinator.beforeSend()
+                assertEquals(1, server.requestCount)
+            }
+            now++
+            List(4) { async { coordinator.beforeSend() } }.awaitAll()
+            assertEquals(2, server.requestCount)
+            now += 599_999
+            coordinator.periodicCheck()
+            assertEquals(2, server.requestCount)
+            now++
+            coordinator.periodicCheck()
+            coordinator.beforeSend()
+            assertEquals(3, server.requestCount)
+            val restarted = BootstrapCoordinator(client, settings, "scope", nowMs = { now })
+            restarted.ensureReady()
+            restarted.beforeSend()
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun failedInstallationKeepsPatientPinAndRepairsOnRestart() = runBlocking {
         localServer().use { server ->
             repeat(2) { server.enqueue(MockResponse().setBody(server.bootstrap())) }

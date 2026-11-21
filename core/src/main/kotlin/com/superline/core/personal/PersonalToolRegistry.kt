@@ -70,6 +70,10 @@ fun interface PersonalToolRegistry {
                     ?: return@ReadToolTurn unavailableRead()
                 val properties = modelProperties(descriptor)
                 val name = descriptor.name
+                if (name == "trial_match_start" && "force" in args &&
+                    (patient == null || PatientActions.parse(patient.messageId, patient.words, patient.today).none {
+                        it.tool == name && PatientActions.forceTrial(it.words)
+                    } || args["force"] != JsonPrimitive(true))) return@ReadToolTurn unavailableRead()
                 if (args.keys.any { it !in properties && it != "reason" && !(name in patientRecordTools && it == "source_text") }) {
                     return@ReadToolTurn unavailableRead()
                 }
@@ -132,7 +136,7 @@ private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
     val schema = descriptor.inputSchema
     if (!PersonalToolRegistry.writes(descriptor.name)) return schema
     return JsonObject(schema + buildMap {
-        put("properties", modelProperties(descriptor))
+        put("properties", if (descriptor.name == "trial_match_start") JsonObject(modelProperties(descriptor) - "force") else modelProperties(descriptor))
         (schema["required"] as? JsonArray)?.let { required ->
             put("required", JsonArray(required.filterNot { (it as? JsonPrimitive)?.content in ownedArguments(descriptor) }))
         }
@@ -187,9 +191,10 @@ private fun parseWriteResult(result: McpResult, name: String): McpResult {
 }
 
 private fun trialSummary(row: JsonObject): JsonObject = buildJsonObject {
-    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "truncated")) {
+    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "completed_at", "finished_at", "truncated")) {
         row[key]?.let { put(key, it) }
     }
+    for (key in listOf("summary", "result_summary")) row.wireString(key)?.let { put(key, it.take(300)) }
     if ("verdict" !in row) (row["result"] as? JsonObject)?.wireString("verdict")?.let { put("verdict", it) }
 }
 

@@ -52,6 +52,24 @@ class ServerPersonalMemoryTest {
         assertEquals(8, calls.last().second["limit"]?.jsonPrimitive?.int)
     }
 
+    @Test fun t9RecallPreservesReportedOriginAndHandlesEmptyAndUnavailableReads() = runBlocking {
+        val responses = listOf(
+            """{"ok":true,"data":{"items":[{"text":"喜欢听京剧"}]},"warnings":["云端暂时没连上，先显示本机记录。"]}""",
+            """{"ok":true,"data":{"items":[{"text":"喜欢听京剧"}],"cloud_verified":true}}""",
+            """{"ok":true,"data":{"items":[]}}""",
+            """{"ok":false,"error":{"code":"unavailable"}}""",
+        ).iterator()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
+            assertEquals("mem_recall", name)
+            assertEquals("京剧", args["query"]?.jsonPrimitive?.content)
+            McpResult("兼容文本", structuredContent = Json.parseToJsonElement(responses.next()).jsonObject)
+        }
+        assertEquals("之前的记忆里有“喜欢听京剧”。云端暂时没连上，先显示本机记录。", memory.recall("京剧"))
+        assertEquals("之前的记忆里有“喜欢听京剧”。这次查询已与云端核对。", memory.recall("京剧"))
+        assertEquals("没有找到相关的记忆。", memory.recall("京剧"))
+        assertTrue("现在取不到" in memory.recall("京剧"))
+    }
+
     @Test fun switchExplicitRequestAndUnavailableNeverFallBackToLocalMemory() = runBlocking {
         var enabled = false
         var calls = 0

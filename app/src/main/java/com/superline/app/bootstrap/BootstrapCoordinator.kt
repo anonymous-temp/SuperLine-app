@@ -42,9 +42,11 @@ class BootstrapCoordinator(
 
     private var checkedAt: Long? = null
 
+    private var verifiedAt: Long? = null
+
     suspend fun ensureReady(): BootstrapState = update(null)
 
-    internal suspend fun beforeSend() = revalidate(SEND_WINDOW_MS)
+    internal suspend fun beforeSend() = update(SEND_WINDOW_MS, sending = true)
     internal suspend fun periodicCheck() = revalidate(RESIDENT_INTERVAL_MS)
     internal suspend fun untilPeriodicCheck(): Long = mutex.withLock {
         checkedAt?.let { (RESIDENT_INTERVAL_MS - (nowMs() - it)).coerceIn(0L, RESIDENT_INTERVAL_MS) } ?: 0L
@@ -52,17 +54,24 @@ class BootstrapCoordinator(
 
     internal suspend fun revalidate(maxAgeMs: Long): BootstrapState = update(maxAgeMs)
 
-    private suspend fun update(maxAgeMs: Long?): BootstrapState {
+    private suspend fun update(maxAgeMs: Long?, sending: Boolean = false): BootstrapState {
         val observed = mutableState.value
         return mutex.withLock {
             val current = mutableState.value
             if (maxAgeMs == null && current is BootstrapState.Ready) return@withLock current
-            if (maxAgeMs != null && checkedAt?.let { nowMs() - it < maxAgeMs } == true) return@withLock current
+            if (sending) {
+                val now = nowMs()
+                if (current is BootstrapState.Ready && !current.offline &&
+                    verifiedAt?.let { now - it <= SEND_WINDOW_MS } == true) return@withLock current
+                if ((current is BootstrapState.Failed || current is BootstrapState.Ready && current.offline) &&
+                    checkedAt?.let { now - it < FAILURE_RETRY_MS } == true) return@withLock current
+            } else if (maxAgeMs != null && checkedAt?.let { nowMs() - it < maxAgeMs } == true) return@withLock current
             if (current !== observed && current is BootstrapState.Failed) return@withLock current
             if (current !is BootstrapState.Ready) mutableState.value = BootstrapState.Connecting
+            var fetched = false
             val result = withContext(Dispatchers.IO) {
                 try {
-                    loadOrInstall(refresh = maxAgeMs != null)
+                    loadOrInstall(refresh = maxAgeMs != null) { fetched = true }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: SuperlineHttpError) {
@@ -74,12 +83,13 @@ class BootstrapCoordinator(
             }
             if (result is BootstrapState.Ready) onReady(result.config) else onUnavailable()
             checkedAt = nowMs()
+            if (fetched && result is BootstrapState.Ready && !result.offline) verifiedAt = checkedAt
             mutableState.value = result
             result
         }
     }
 
-    private suspend fun loadOrInstall(refresh: Boolean): BootstrapState {
+    private suspend fun loadOrInstall(refresh: Boolean, onFetched: () -> Unit): BootstrapState {
         val saved = settings.load()
         val scoped = saved?.takeIf { it.scope == scope && it.version in 1..RECORD_VERSION && it.complete &&
             it.config.model.main == "deepseek-flash" }
@@ -87,7 +97,7 @@ class BootstrapCoordinator(
         if (ready != null && !refresh && !settings.shouldRefresh(ready)) return BootstrapState.Ready(ready.config)
         var offline = false
         val config = try {
-            client.bootstrap()
+            client.bootstrap().also { onFetched() }
         } catch (e: IOException) {
             // Never log the message, body, URL or credentials.
             onCheckFailure(if (e is SuperlineHttpError) "HTTP_${e.status}" else e.javaClass.simpleName)
@@ -121,6 +131,7 @@ class BootstrapCoordinator(
     private companion object {
         const val RECORD_VERSION = 2
         const val RESIDENT_INTERVAL_MS = 600_000L
-        const val SEND_WINDOW_MS = 5_000L
+        const val SEND_WINDOW_MS = 60_000L
+        const val FAILURE_RETRY_MS = 5_000L
     }
 }

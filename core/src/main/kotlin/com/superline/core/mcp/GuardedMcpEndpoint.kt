@@ -102,6 +102,30 @@ class GuardedMcpEndpoint(
             ?: return failure("确认项目编号有误。")
         val dispatch = coroutineContext[ActionDispatch]
         val requestId = dispatch?.requestId ?: if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
+        val force = kind == ConfirmKind.Trial && arguments["force"] == JsonPrimitive(true)
+        val supportsRerun = kind == ConfirmKind.Trial &&
+            (catalogue[name]?.singleOrNull()?.inputSchema?.get("properties") as? JsonObject)?.containsKey("force") == true
+        if (force && !supportsRerun) return failure(ConfirmFeedback.NotAccepted)
+        if (kind == ConfirmKind.Trial && (supportsRerun || dispatch != null)) {
+            // The tokenless start may return a current result before consent is needed.
+            val probe = withTimeoutOrNull(20_000) {
+                raw.call(name, buildJsonObject {
+                    put("trial_id", ref)
+                    put("request_id", "probe-$requestId")
+                    if (force) put("force", true)
+                })
+            } ?: return failure(ConfirmFeedback.Unverified)
+            coroutineContext.ensureActive()
+            if (!allowTool(name)) return failure(ConfirmFeedback.NoCard)
+            val envelope = probe.structuredContent ?: parseObject(probe.text) ?: return failure(ConfirmFeedback.Unverified)
+            val data = envelope["data"] as? JsonObject
+            val needsConsent = if (!probe.isError && envelope["ok"] == JsonPrimitive(true)) {
+                if (data?.wireString("trial_id") != ref) return failure(ConfirmFeedback.Unverified)
+                data.wireString("status") == "awaiting_confirmation"
+            } else (envelope["error"] as? JsonObject)?.wireString("code") == "confirm_required"
+            if (!needsConsent) return McpResult(safeConfirmationJson(envelope).toString(), probe.isError,
+                probe.costUnits, transportFailure = probe.transportFailure)
+        }
         val operation = ConfirmOperation(kind, ref, requestId)
         val grant = when (val decision = approve(run, operation)) {
             is ConfirmGrant.Approved -> decision
@@ -126,6 +150,7 @@ class GuardedMcpEndpoint(
                     put(kind.refField, ref)
                     put("request_id", actualId)
                     put("confirm_token", grant.token)
+                    if (force) put("force", true)
                 })
             } ?: McpResult("", isError = true, transportFailure = true)
             coroutineContext.ensureActive()
@@ -159,6 +184,8 @@ class GuardedMcpEndpoint(
                 // Retire the broken session, even if status lookup recovered the receipt.
                 return feedback.copy(transportFailure = result.transportFailure)
             }
+            if (kind == ConfirmKind.Trial && (envelope["data"] as? JsonObject)?.wireString("status") == "awaiting_confirmation")
+                return failure(ConfirmFeedback.Unverified)
             val allowed = setOf("ok", "server_time", "today", "as_of", "data", "say", "card", "cards", "warnings", "duplicate")
             val fields = JsonObject(envelope.filterKeys { it in allowed })
             val safe = if (kind == ConfirmKind.Proposal) bookingReceipt(fields, ref, grant.bookingItems)

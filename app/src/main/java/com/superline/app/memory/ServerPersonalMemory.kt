@@ -3,6 +3,7 @@ package com.superline.app.memory
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
+import com.superline.core.personal.ActionReplyPolicy
 import com.superline.core.personal.MemoryStage
 import com.superline.core.personal.MemoryWrite
 import com.superline.core.personal.PersonalMemory
@@ -106,23 +107,23 @@ internal class ServerPersonalMemory(
         if (!enabled()) return disabled
         val term = bounded(query.trim(), 120)
         if (term.isBlank()) return "请给出要回想的内容。"
-        val data = invoke("mem_recall", buildJsonObject {
+        val receipt = envelope("mem_recall", buildJsonObject {
             put("query", term)
             put("limit", 8)
         }) ?: return unavailable
-        val items = data["items"] as? JsonArray ?: return unavailable
-        return items.take(8).mapNotNull { element ->
-            (element as? JsonObject)?.wireString("text")?.let { bounded(it, 200) }
-        }.joinToString("\n").ifBlank { "没有找到相关的记忆。" }
+        return ActionReplyPolicy.memoryRecallAnswer(receipt) ?: unavailable
     }
 
-    private suspend fun invoke(name: String, args: JsonObject): JsonObject? {
-        if (!enabled() || owner() == null) return null
+    private suspend fun invoke(name: String, args: JsonObject): JsonObject? =
+        envelope(name, args)?.get("data") as? JsonObject
+
+    private suspend fun envelope(name: String, args: JsonObject): JsonObject? {
+        val subject = owner() ?: return null
+        if (!enabled()) return null
         return try {
             val response = call(name, args)
-            val root = parseObject(response.text)
-            if (response.isError || root?.get("ok") != JsonPrimitive(true)) null
-            else root["data"] as? JsonObject
+            val root = response.structuredContent ?: parseObject(response.text)
+            root?.takeIf { enabled() && owner() == subject && !response.isError && it["ok"] == JsonPrimitive(true) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { null }

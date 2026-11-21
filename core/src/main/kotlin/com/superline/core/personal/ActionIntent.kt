@@ -49,8 +49,10 @@ internal object PatientActions {
     private val reminder = Regex("($number)\\s*(分钟|个?小时)(?:以|之)?后\\s*提醒(?:我|一下我?)?\\s*(.*)")
     private val splitReminder = Regex("[，,；;。\\n、]|(?:并且|然后|同时|以及|还有|和|再|也)(?=(?:请|帮我)?$number\\s*(?:分钟|个?小时))")
     private val nextCommand = Regex("(?:[，,；;。、\\n]\\s*|然后|并且|同时|再帮我)(?:然后|并且|再|也)?(?=(?:请|帮我|给我|替我|麻烦你?)?(?:打开|记住|记一下|预约|约|逐条核对|核对|$number\\s*(?:分钟|个?小时)))")
-    private val question = Regex("怎么|如何|有没有|是不是|是否|能不能|可不可以|为什么|[？?]|[吗呢么](?:[，,。！!\\s]|$)|核对到哪")
+    private val question = Regex("怎么|如何|哪些|哪几个|有没有|是不是|是否|能不能|可不可以|为什么|[？?]|[吗呢么](?:[，,。！!\\s]|$)|核对到哪")
     fun isQuestion(words: String) = question.containsMatchIn(words) || progressQuery(words)
+    private val pastMemory = Regex("记过|记得|记下(?:来)?[了没]|记住[了没]|(?:之前|上回|上次|先前).{0,10}让[你您]记")
+    fun memoryQuestion(words: String) = isQuestion(words) && pastMemory.containsMatchIn(words)
     private val negative = Regex("(?:记住|预约|核对|打开)(?:过|了)|先别|暂时别|别(?:再|帮我|给我)?(?:办|设|约|提醒|记住|打开|核对|试)|(?:不用|不要|无需|不必)(?:再|帮我|给我)?(?:办|设|约|提醒|记|打开|核对|试)|取消刚才|撤回|算了|算啦|不用了|不必了|举例|举个例|比如|例如|只是转述|如果|假如|假设|要是|只是问|想了解|想知道|或者|或是|还是|大约|大概|曾经|听说|据说|假定|讨论|怎么|如何|是不是|是否|[？?]|[吗么]$|[“”「」『』‘’\"']|(?:他|她|医生|有人|朋友|我)(?:刚才)?说")
     private val stopTask = Regex("(?:先)?(?:取消|停止|停下)(?:这项|这个|刚才的|那个|手机)?任务(?:吧)?")
     private val deniedOpen = Regex("(?:不要|不用|别)(?:再)?打开([^，,。；;！？?\\s]{1,40})")
@@ -60,7 +62,8 @@ internal object PatientActions {
     val trialId = Regex("(?:NCT[0-9]{8}|SLT-[0-9]+|ChiCTR[0-9]+)", RegexOption.IGNORE_CASE)
     private val retry = Regex("(?:上次(?:试验)?核对失败了?[，, ]*)?再试一(?:次|下)")
     private val trialCommand = Regex("(?:逐条)?核对(?:一下)?(?:.*(?:试验|这一项|那一项|这项|那项|条件|入组|标准).*|[.…]*|\\s*(?:NCT|SLT-|ChiCTR).*)", RegexOption.IGNORE_CASE)
-    private val repeatCheck = Regex("""(?:再核对|重新核对|再核|重跑|再查一遍)(?:一次|一遍|一下)?\s*(?:(?:这(?:一)?项|这个|该|上次的|刚才的)(?:试验|核对)?|(?:NCT[0-9]{8}|ChiCTR[0-9]+|SLT-[0-9]+)(?:这个试验)?)?\s*(?:[，, ]*我同意)?""", RegexOption.IGNORE_CASE)
+    private val repeatCheck = Regex("""(?:再核对|重新核对|再核|(?:还是要)?重跑|再查一遍)(?:一次|一遍|一下)?\s*(?:(?:这(?:一)?项|这个|该|上次的|刚才的)(?:试验|核对)?|(?:NCT[0-9]{8}|ChiCTR[0-9]+|SLT-[0-9]+)(?:这个试验)?)?\s*(?:[，, ]*我同意)?""", RegexOption.IGNORE_CASE)
+    fun forceTrial(words: String) = repeatCheck.matches(words) && (words.startsWith("重新核对") || words.startsWith("还是要重跑"))
     fun repeatTrial(words: String) = retry.matches(words) || repeatCheck.matches(words)
     private val ordinal = Regex("第($number)(?:项|个)")
     private val namedPointer = Regex("""(?:核对|[，,])\s*([A-Za-z0-9一-鿿 /-]+?)(?:那一?项|这一?项)$""")
@@ -92,7 +95,7 @@ internal object PatientActions {
     private val dateWords = Regex("""\d{4}-\d\d-\d\d|今天|明天|后天|(?:下周|周|星期)[一二三四五六日天]""")
     private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?($number)(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
-    fun blocked(words: String) = isQuestion(words) || negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+    fun blocked(words: String) = isQuestion(words) || !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', ' '))
 
     fun withdrawal(words: String) = Regex("先别办|先别设|先别约|先别记|算了|撤回|不用了|不要再办|取消刚才").containsMatchIn(words)
 

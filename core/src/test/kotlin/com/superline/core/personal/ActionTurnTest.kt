@@ -402,7 +402,7 @@ class ActionTurnTest {
                 assertEquals(listOf("card_0123456789ab"), answer.cardIds)
                 assertTrue("同意卡" in answer.text)
             } else {
-                assertTrue("已经核对过" in answer.text && "符合" in answer.text && "再确认" in answer.text)
+                assertTrue("已经核对过" in answer.text && "符合" in answer.text && "再确认" !in answer.text)
                 assertTrue(answer.cardIds.isEmpty())
             }
         }
@@ -510,6 +510,78 @@ class ActionTurnTest {
         assertEquals(1, writes)
     }
 
+    @Test fun t9FullBookingReceiptAndAvailabilityFollowup() = runTest {
+        val message = "这个时段已约满。最近可约时段：2026-11-23 07:30、2026-11-23 08:30、2026-11-23 09:00。"
+        val full = """{"ok":false,"error":{"code":"invalid_argument","message":"$message","retry":false,"closed_reason":"这个时段已约满。","available_times":[{"date":"2026-11-23","time":"07:30"},{"date":"2026-11-23","time":"08:30"},{"date":"2026-11-23","time":"09:00"}]}}"""
+        val legacy = """{"ok":false,"error":{"code":"invalid_argument","message":"$message"}}"""
+        for (receipt in listOf(full, legacy)) {
+            val store = Store()
+            val calls = mutableListOf<String>()
+            val registry = PersonalToolRegistry {
+                val props = parseObject("""{"type":"object","properties":{"items":{}}}""")!!
+                val descriptors = listOf(
+                    McpToolDescriptor("booking_propose", "", props, McpAnnotations(readOnlyHint = false)),
+                    McpToolDescriptor("sched_constraints", "", props, McpAnnotations(readOnlyHint = true)),
+                )
+                PersonalToolRegistry.snapshot("superline", descriptors, emptySet(), null, true) { _, name, _ ->
+                    calls += name
+                    if (name == "booking_propose") McpResult("拒绝", true, structuredContent = parseObject(receipt))
+                    else McpResult("""{"ok":true,"today":"2026-11-21","server_time":"$time","data":{"times":["08:30"]}}""")
+                }
+            }
+            val agent = agent(store, registry) { specs, _ ->
+                when {
+                    specs.any { it.name == "booking_propose" } -> call("booking_propose", proposalArgs)
+                    receipt == legacy -> text("这轮没有可核实的办理结果。")
+                    calls.last() != "sched_constraints" -> call("sched_constraints", "{}")
+                    else -> text("还可以约 8:30。")
+                }
+            }
+            agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
+            assertEquals("下周一 8:00 已约满，最近可约 7:30、8:30、9:00，要约哪个？", store.state.value.messages.last().text)
+            agent.send("那有哪些时段可以约"); runCurrent()
+            val followup = store.state.value.messages.last().text
+            assertEquals(if (receipt == full) "还可以约 8:30。" else "刚才返回的可约时段是 7:30、8:30、9:00。", followup)
+            assertEquals(if (receipt == full) listOf("booking_propose", "sched_constraints") else listOf("booking_propose"), calls)
+        }
+        val policy = ActionReplyPolicy.Publication(request = "那有哪些时段可以约")
+        for (answer in listOf("您想约哪个时段？", "需要我帮您预约下周一吗？", "我来解释一下可约时段。", "可以先看看 8:30。")) {
+            assertEquals(answer, policy.finish(answer, "那有哪些时段可以约"))
+        }
+        assertEquals("还可以约 8:30。", policy.finish("这轮没有可核实的办理结果。还可以约 8:30。", "那有哪些时段可以约"))
+        assertFalse("这轮没有可核实的办理结果" in policy.finish("已经约好了。"))
+    }
+
+    @Test fun t9TrialUsesCurrentResultBeforeAnExplicitForcedRerun() = runTest {
+        val id = "NCT06723665"
+        val store = Store()
+        val sent = mutableListOf<JsonObject>()
+        val schema = parseObject("""{"type":"object","properties":{"trial_id":{},"force":{"type":"boolean"}}}""")!!
+        val registry = PersonalToolRegistry {
+            val descriptor = McpToolDescriptor("trial_match_start", "", schema, McpAnnotations(superlineConfirm = true))
+            PersonalToolRegistry.snapshot("superline", listOf(descriptor), emptySet(), null, true) { _, _, args ->
+                sent += args
+                if ("force" in args) McpResult("""{"ok":true,"data":{"trial_id":"$id","job_id":"new","status":"queued"}}""")
+                else McpResult("""{"ok":true,"server_time":"$time","data":{"trial_id":"$id","status":"already_current","completed_at":"2026-11-21T13:55:00+08:00","result_summary":"初步符合"},"card":"card_0123456789ab"}""")
+            }
+        }
+        store.update { it.copy(messages = listOf(PersonalMessage("p", "assistant", "核对了这项试验", 0, trialChoices = mapOf(id to "")))) }
+        val agent = agent(store, registry) { specs, _ ->
+            assertFalse("force" in specs.single().parametersJsonSchema)
+            call("trial_match_start", """{"trial_id":"$id"}""")
+        }
+        agent.send("再核对一次这个试验，我同意"); runCurrent()
+        val current = store.state.value.messages.last()
+        assertEquals("这项试验5分钟前核对过，资料没有变化，结果是初步符合。如果您想重新核对，跟我说“重新核对”。", current.text)
+        assertTrue(current.cardIds.isEmpty())
+        for (words in listOf("重新核对", "还是要重跑")) {
+            agent.send(words); runCurrent()
+            assertEquals("这项试验核对已排队。", store.state.value.messages.last().text)
+        }
+        assertEquals(listOf(null, JsonPrimitive(true), JsonPrimitive(true)), sent.map { it["force"] })
+        assertTrue(PatientActions.parse("p", "我还是要重跑吗？", null).isEmpty())
+    }
+
     @Test fun t7UnexecutedTrialDraftNeverReachesHistoryOrPreview() = runTest {
         val store = Store()
         val fake = "已开始核对这一项的入组条件。有结果我会告诉您…"
@@ -536,7 +608,7 @@ class ActionTurnTest {
         val registry = PersonalToolRegistry {
             ReadToolTurn(listOf(ToolSpec("mem_recall", "", "{}")), emptySet()) { _, _ ->
                 recalls++
-                McpResult("""{"ok":true,"data":{"text":"喜欢听京剧。"}}""")
+                McpResult("""{"ok":true,"data":{"items":[{"text":"喜欢听京剧。"}],"source":"local_only"}}""")
             }
         }
         val store = Store()
@@ -545,18 +617,41 @@ class ActionTurnTest {
             assertTrue(specs.all { it.name in setOf("mem_recall", "recall_history") })
             when (++steps) {
                 1 -> call("mem_recall", """{"query":"京剧"}""")
-                2 -> text("记下了，您喜欢听京剧。")
+                2 -> text("目前我无法确认之前的保存状态。")
                 else -> text("您喜欢听京剧。")
             }
         }
         for (words in listOf("上回让你记的京剧，真的记下了吗", "我之前让你记过我喜欢听什么吗", "你知道我喜欢听什么吗")) {
             agent.send(words); runCurrent()
-            assertEquals("您喜欢听京剧。", store.state.value.messages.last().text)
+            val expected = if (words.startsWith("你知道")) "您喜欢听京剧。" else "之前的记忆里有“喜欢听京剧”。本次查询使用的是本机记录。"
+            assertEquals(expected, store.state.value.messages.last().text)
         }
         for (words in listOf("怎么约", "怎么查", "预约呢", "预约流程挺复杂", "记住了您的建议", "有没有适合我的临床试验", "前列腺癌术后为什么要复查 PSA",
             "不要打开美团，我只是问怎么查药店")) assertTrue(PatientActions.parse("u", words, null).isEmpty())
-        assertEquals(1, recalls)
-        assertTrue(options.isEmpty())
+        assertEquals(2, recalls)
+        assertEquals(List(2) { ChatRequestOptions("mem_recall", false) }, options)
+        assertTrue(store.state.value.operations.isEmpty())
+    }
+
+    @Test fun t9MemoryQuestionsUseTheManagedReaderOnceAndReportItsSource() = runTest {
+        val queries = mutableListOf<String>()
+        val replies = listOf("本机记录里有喜欢听京剧，云端暂时没连上。", "已与云端核对，您喜欢听京剧。")
+        val memory = object : PersonalMemory {
+            override suspend fun open() = ""
+            override suspend fun remember(text: String, users: List<PersonalMessage>) = error("Unexpected write")
+            override suspend fun recall(query: String): String {
+                queries += query
+                return replies[queries.lastIndex]
+            }
+        }
+        val store = Store()
+        val agent = agent(store, memory = memory) { specs, _ -> call(specs.single().name, """{"query":"京剧"}""") }
+        for ((index, words) in listOf("上回让你记的京剧，真的记下了吗", "我之前让你记过我喜欢听什么吗").withIndex()) {
+            agent.send(words); runCurrent()
+            assertEquals(replies[index], store.state.value.messages.last().text)
+        }
+        assertEquals(List(2) { "京剧" }, queries)
+        assertEquals(List(2) { ChatRequestOptions("recall_history", false) }, options)
         assertTrue(store.state.value.operations.isEmpty())
     }
 

@@ -142,16 +142,20 @@ internal class PersonalActionTurn(
                 candidate.copy(argsJson = JsonObject(args - "reason").toString()) else candidate
             return businessCall.takeIf(intent::accepts)
         }
-        val call = if (intent.tool in setOf("reminder_set", "cancel_task")) {
+        val selected = if (intent.tool in setOf("reminder_set", "cancel_task")) {
             Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, intent.args.toString())
         } else select(false) ?: if (question != null || repaired) null else {
             repaired = true
             select(true)
         }
         question?.let { return it }
-        if (call == null && needsQuestion && intent.tool == "trial_match_start" && trialReferences.size > 1)
+        if (selected == null && needsQuestion && intent.tool == "trial_match_start" && trialReferences.size > 1)
             return "您想核对哪一项试验？请告诉我名称或登记号。"
-        if (call == null) return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
+        if (selected == null) return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
+        // Force belongs to the patient's explicit instruction, never to model-generated parameters.
+        val call = if (intent.tool == "trial_match_start" && PatientActions.forceTrial(intent.words)) {
+            selected.copy(argsJson = JsonObject(checkNotNull(parseObject(selected.argsJson)) + ("force" to JsonPrimitive(true))).toString())
+        } else selected
         val bound = if (contextual) intent.copy(args = checkNotNull(parseObject(call.argsJson))) else intent
         val target = bound.args.wireString("trial_id")
         val matching = records.filter { it.wireString("trial_id") == target }
@@ -166,8 +170,8 @@ internal class PersonalActionTurn(
         }
         if (target != null) trialReferences = mapOf(target to intent.trialCandidates[target].orEmpty())
         val proposed = dispatch(bound, call, latest?.wireString("job_id"), canRecover)
-        if (intent.tool != "booking_propose" || proposed.stage != "proposed") return ActionReplyPolicy.sentence(intent, proposed)
-        if (tools.none { it.name == "booking_submit" }) return ActionReplyPolicy.sentence(intent, proposed)
+        if (intent.tool != "booking_propose" || proposed.stage != "proposed") return ActionReplyPolicy.sentence(bound, proposed)
+        if (tools.none { it.name == "booking_submit" }) return ActionReplyPolicy.sentence(bound, proposed)
         val submit = intent.copy(tool = "booking_submit", args = buildJsonObject { put("proposal_id", proposed.ref) })
         val result = dispatch(submit, Part.ToolCall("app_" + UUID.randomUUID(), submit.tool, submit.args.toString()))
         return ActionReplyPolicy.sentence(submit, result)
@@ -212,12 +216,12 @@ internal class PersonalActionTurn(
                 else -> {
                     val result = reads?.call(call, PatientWriteTurn(patient.id, patient.text, today)) ?: return@journalAction ActionReceipt("missing")
                     val part = Part.ToolResult(call.id, result.text, result.isError)
-                    val observed = ActionReplyPolicy.fromResult(intent, part)
+                    val observed = ActionReplyPolicy.fromResult(intent, part, patient.serverTime)
                     // A broken submission can have committed. Look up only the same trial; never start again.
                     val fact = if (canRecover && intent.tool == "trial_match_start" && observed.stage == "unknown" && current()) {
                         recoverTrial(intent, previousJob) ?: observed
                     } else observed
-                    if (current()) accept(call, part)
+                    if (current() && fact.stage != "trial_current") accept(call, part)
                     fact
                 }
             }
@@ -226,7 +230,7 @@ internal class PersonalActionTurn(
 
     private suspend fun recoverTrial(intent: ActionIntent, previousJob: String?): ActionReceipt? {
         val id = intent.args.wireString("trial_id") ?: return null
-        val query = Part.ToolCall("read_" + UUID.randomUUID(), "trial_match_result", intent.args.toString())
+        val query = Part.ToolCall("read_" + UUID.randomUUID(), "trial_match_result", buildJsonObject { put("trial_id", id) }.toString())
         onDispatch()
         val result = reads?.call(query)?.takeUnless { it.isError } ?: return null
         val envelope = parseObject(result.text)?.takeIf { it["ok"] == JsonPrimitive(true) } ?: return null
