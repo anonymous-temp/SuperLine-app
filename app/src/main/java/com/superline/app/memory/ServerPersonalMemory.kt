@@ -88,7 +88,7 @@ internal class ServerPersonalMemory(
                     data["readable"] == JsonPrimitive(true) || requestId != null && owner() == identity &&
                         confirmedReadable(ref, content) ->
                         MemoryWrite(MemoryStage.Readable, "记下了，在「我的记忆」里能看到。", ref)
-                    else -> MemoryWrite(MemoryStage.Accepted, "好，记下了。", ref)
+                    else -> MemoryWrite(MemoryStage.Accepted, "记下了。", ref)
                 }
             }
             "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这是身体情况上的事，没放进记忆。")
