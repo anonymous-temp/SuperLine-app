@@ -225,10 +225,10 @@ internal fun AttachPanel(
     val c = MikaTheme.colors
     Column(modifier.fillMaxSize().testTag("attach-panel").padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(MikaIcons.PhotoCamera, AttachCopy.CAMERA, onCamera)
-            Tile(MikaIcons.Photo, AttachCopy.ALBUM, onAlbum)
-            Tile(MikaIcons.Paperclip, AttachCopy.FILES, onFiles)
-            if (onDeviceFiles != null) Tile(MikaIcons.Paperclip, stringResource(R.string.device_browser_title), onDeviceFiles)
+            Tile(MikaIcons.PhotoCamera, AttachCopy.CAMERA, onClick = onCamera)
+            Tile(MikaIcons.Photo, AttachCopy.ALBUM, onClick = onAlbum)
+            Tile(MikaIcons.Paperclip, AttachCopy.FILES, onClick = onFiles)
+            if (onDeviceFiles != null) Tile(MikaIcons.Paperclip, stringResource(R.string.device_browser_title), onClick = onDeviceFiles)
         }
         if (access == PhotoAccess.None) {
             Column(
@@ -269,15 +269,16 @@ internal fun AttachPanel(
 }
 
 @Composable
-private fun RowScope.Tile(icon: ImageVector, label: String, onClick: () -> Unit) {
+// Super-Line: Share the original attachment tile with the personal composer.
+internal fun RowScope.Tile(icon: ImageVector, label: String, patientStyle: Boolean = false, onClick: () -> Unit) {
     val c = MikaTheme.colors
     Column(
-        Modifier.weight(1f).height(76.dp).cardSurface(c, TileShape).clip(TileShape).clickable(role = Role.Button, onClick = onClick),
+        Modifier.weight(1f).height(if (patientStyle) 96.dp else 76.dp).cardSurface(c, TileShape).clip(TileShape).clickable(role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = c.ink)
-        Text(label, style = TileText, color = c.ink)
+        Icon(icon, null, Modifier.size(if (patientStyle) 22.dp else 24.dp), tint = c.ink)
+        Text(label, style = if (patientStyle) MikaType.Caption else TileText, color = c.ink)
     }
 }
 

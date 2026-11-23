@@ -29,7 +29,7 @@ class CardMappingTest {
         val both = JsonObject(base + ("data" to JsonObject(data + ("scenario" to scenario) + ("history" to history))))
         val plotted = CardDto.decode(id, both)
         assertEquals("每天三组", plotted.recovery?.scenario?.label)
-        assertTrue(plotted.plainText().contains("历史记录：第 11 周 2.3 片"))
+        assertTrue(plotted.plainText().contains("之前记的：第 11 周 2.3 片"))
         val bad = JsonObject(data + ("current" to JsonObject(scenario + ("p10" to JsonArray(listOf(JsonPrimitive(9)))))))
         assertThrows(IllegalArgumentException::class.java) { CardDto.decode(id, JsonObject(base + ("data" to bad))) }
     }
@@ -40,8 +40,8 @@ class CardMappingTest {
             Triple("confirm.trial", """{"trial_id":"SLT-0007","title":"随访研究","what_happens":"研究医生核对","duration_min_est":5}""", "研究医生核对"),
             Triple("push.trial", """{"trial_id":"SLT-0007","title":"随访研究","why":["已有资料符合"],"unknown":["需要复核"],"next_step":"询问研究医生"}""", "需要复核"),
             Triple("receipt", """{"what":"预约已提交","when":"2026-11-22 09:00","where":"临江医院","reminders":["空腹"],"booking_id":"book_123"}""", "空腹"),
-            Triple("lab.diff", """{"panel":"随访检验","items":[{"name":"空腹血糖","value":6.2,"unit":"mmol/L","last":null,"baseline":5.5,"flag":"↑"}]}""", "上次：暂无记录"),
-            Triple("future.card", "{}", "这张卡片的详细内容暂时打不开"),
+            Triple("lab.diff", """{"panel":"随访检验","items":[{"name":"空腹血糖","value":6.2,"unit":"mmol/L","last":null,"baseline":5.5,"flag":"↑"}]}""", "上次：还没有记录"),
+            Triple("future.card", "{}", "这张卡片打不开"),
         )
         for ((type, data, expected) in cases) {
             val json = Json.parseToJsonElement("""{"card_id":"$id","type":"$type","title":"标题","created_at":"2026-11-20T08:30:00+08:00","data":$data}""").jsonObject
@@ -59,7 +59,7 @@ class CardMappingTest {
             标题
             研究盆底肌训练。 还需核对病历。
             不符合
-            主要不符合
+            不符合的地方
             排除标准：病历中已有这项记录
             还需要补的资料
             最近的用药清单

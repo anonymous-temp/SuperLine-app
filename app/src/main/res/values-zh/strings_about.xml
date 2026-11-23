@@ -32,7 +32,7 @@
     <string name="about_repo_sub">%1$s · 欢迎点星</string>
     <string name="about_guide">使用说明与参与方式</string>
     <string name="about_guide_sub">上手指南；不会写代码也能补充 App 知识</string>
-    <string name="about_data_note">Super-Line 使用本机授权，经服务端转发模型请求。此版本的对话记忆保存在本机。</string>
+    <string name="about_data_note">你和小茵说的话，会经过我们的服务器交给大模型来回答。</string>
     <string name="about_license_link">Apache-2.0 开源许可</string>
     <string name="about_author">由 王赞 开发 · © 2026</string>
     <string name="about_license_title">Apache-2.0 许可证</string>

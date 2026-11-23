@@ -19,7 +19,7 @@ class PersonalSystemTextTest {
         fun context(locale: Locale) = base.createConfigurationContext(Configuration(base.resources.configuration).apply { setLocale(locale) })
         val english = context(Locale.ENGLISH)
         val chinese = context(Locale.SIMPLIFIED_CHINESE)
-        val known = PersonalSystemException("stop_not_ready", "任务还未就绪或已经结束，请查看任务详情。")
+        val known = PersonalSystemException("stop_not_ready", "这件事还没开始或已经办完了，点开看看。")
         assertNotEquals(personalStopErrorText(english, known), personalStopErrorText(chinese, known))
         assertEquals(known.message, personalStopErrorText(chinese, known))
         assertNotEquals(personalStopErrorText(english, Exception()), personalStopErrorText(chinese, Exception()))
@@ -44,7 +44,7 @@ class PersonalSystemTextTest {
         fun context(locale: Locale) = base.createConfigurationContext(Configuration(base.resources.configuration).apply { setLocale(locale) })
         val english = context(Locale.ENGLISH)
         val chinese = context(Locale.SIMPLIFIED_CHINESE)
-        val text = "这次回复超时了。已有任务不会因此重做，你可以继续发消息。"
+        val text = "这次回得太慢，断了。接着说就行，刚才的事不会重做。"
         val message = PersonalMessage("id", "assistant", text, 0, systemType = "timeout")
         assertNotEquals(message.displayText(english), message.displayText(chinese))
         assertEquals(text, message.displayText(chinese))

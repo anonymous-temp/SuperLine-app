@@ -36,6 +36,9 @@ internal class CardRepository(
     private val cache = LinkedHashMap<String, CardLoad.Available>(64, 0.75f, true)
     private val pending = mutableMapOf<String, Deferred<CardLoad>>()
 
+    suspend fun hasBookingProposal(proposal: String, olderCards: List<String>): Boolean =
+        olderCards.asReversed().any { id -> (get(id) as? CardLoad.Available)?.card?.bookingProposalId == proposal }
+
     suspend fun get(id: String): CardLoad {
         if (!isCurrent() || !CardReference.valid(id)) return CardLoad.Missing
         val request = mutex.withLock {

@@ -46,7 +46,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -812,7 +814,9 @@ private fun ChatCard(
         }
         if (r != null) Pinned(card.content, r.run.key, actions)
         QueuedLine(queuedCount, onQueued)
-        if (r == null) TeachShelf(actions::teach)
+        // Super-Line: Keep teaching out of the patient capsule.
+        val medical by com.superline.app.MedicalLayer.observe(LocalContext.current).collectAsState()
+        if (r == null && !medical) TeachShelf(actions::teach)
         input()
         FooterLinks(actions, card.target?.let { id -> CardCopy.BACK_TO_MIKA to { actions.openMika(id) } })
     }

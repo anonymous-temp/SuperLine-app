@@ -35,7 +35,7 @@ internal fun MockWebServer.bootstrap(
 """.trimIndent()
 
 class BootstrapCoordinatorTest {
-    private val fallbackGreeting = "周叔，我是小茵。记打卡和化验、约检查、记住您的习惯、看看适合您的新进展，都可以跟我说。"
+    private val fallbackGreeting = "周叔，我是小茵。今天感觉怎么样？"
 
     private class Settings : BootstrapSettings {
         var record: BootstrapRecord? = null

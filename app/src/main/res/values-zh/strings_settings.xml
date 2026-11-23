@@ -7,7 +7,7 @@
     <string name="settings_personal_start">启动时打开个人助手</string>
     <string name="settings_personal_start_sub">把个人助手设为 Super-Line 首屏</string>
     <string name="settings_model">模型</string>
-    <string name="settings_model_sub">模型、服务商与 Token 用量</string>
+    <string name="settings_model_sub">小茵用的大模型（已由我们设好）</string>
     <string name="settings_not_set">未设置</string>
     <string name="settings_phone_ops">手机操作</string>
     <string name="settings_during_work">任务运行</string>
@@ -38,7 +38,7 @@
     <string name="sandbox_ready">已就绪</string>
     <string name="sandbox_preparing">准备中</string>
     <string name="sandbox_not_prepared">未准备</string>
-    <string name="settings_all_ready_detail">模型已配置 · 手机操作可用</string>
+    <string name="settings_all_ready_detail">模型已配置 · 手机已连好</string>
     <string name="settings_status">状态</string>
     <string name="settings_a11y">无障碍服务</string>
     <string name="settings_a11y_sub">读取和操作 Super-Line 的虚拟屏</string>

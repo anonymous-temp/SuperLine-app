@@ -423,6 +423,7 @@ fun ChatDrawer(
     phoneStatus: DrawerPhoneStatus? = null,
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
+    medical: Boolean = false,
 ) {
     val c = MikaTheme.colors
     // 能勾的就是此刻列在侧栏里、已经存过的对话(还没存过的当前草稿没有编号,删不了);归档视图里是归档的那些
@@ -445,17 +446,19 @@ fun ChatDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MikaLogo(36.dp, corner = 10.dp)
+            // Super-Line: The patient drawer is headed by the same assistant as chat.
+            if (medical) com.superline.app.personal.XiaoyinAvatar(40.dp) else MikaLogo(36.dp, corner = 10.dp)
             Column(Modifier.weight(1f)) {
-                Text(Product.NAME, style = MikaType.Title, color = c.ink)
+                Text(if (medical) Product.ASSISTANT else Product.NAME, style = MikaType.Title, color = c.ink)
                 // Super-Line: Show phone readiness and open the native guide directly.
                 val setup = onPhoneSetup?.takeIf { phoneStatus == DrawerPhoneStatus.EnableAccessibility || phoneStatus != DrawerPhoneStatus.Available && !check.phoneReady && check.canStartTask }
-                Row(
+                if (!medical || !ok) Row(
                     modifier = if (setup == null) Modifier else Modifier.clickable(role = Role.Button, onClick = setup),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(Modifier.size(6.dp).background(if (ok) c.ok else c.warnSolid, CircleShape))
-                    Text(state, style = MikaType.Hint, fontWeight = FontWeight.Medium, color = c.ink3)
+                    Text(if (medical) "手机操作还没设好" else state, style = MikaType.Caption,
+                        fontWeight = FontWeight.Medium, color = if (medical) c.warn else c.ink3)
                     if (setup != null) Text(stringResource(when (phoneStatus) {
                         DrawerPhoneStatus.EnableAccessibility -> R.string.superline_phone_enable
                         DrawerPhoneStatus.ReconnectAccessibility -> R.string.superline_phone_check
@@ -467,7 +470,7 @@ fun ChatDrawer(
             if (selecting) HeaderAction(stringResource(R.string.cancel), "drawer-select-cancel", c.ink2, onExitSelect)
         }
         // 搜索框和新对话并成一行:搜索框占满,右边一个中性圆加号(没在搜时才有);没有可搜的对话时也留那个加号
-        val newConversation = onNew?.takeIf { !searchActive && !selecting && !archivedView }
+        val newConversation = onNew?.takeIf { !medical && !searchActive && !selecting && !archivedView }
         if (canSearch && !selecting && !archivedView) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1088,6 +1091,8 @@ fun ChatWithDrawer(
     phoneStatus: DrawerPhoneStatus? = null,
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
+    medical: Boolean = false,
+    delegatedTaskIds: Set<String> = emptySet(),
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1282,7 +1287,9 @@ fun ChatWithDrawer(
                     // 草稿元数据也在后台合并;输入草稿时只合并快照,不为每个字重新遍历会话目录。
                     value = withContext(Dispatchers.IO) { vm.withDrafts(history) }
                 }
-                val all = if (open) cached else emptyList()
+                // Super-Line: Personal tasks remain reachable from chat and task history.
+                val all = if (open) cached.filterNot { it.id in delegatedTaskIds } else emptyList()
+                val drawerOthers = others.filterNot { it in delegatedTaskIds }
                 val readTitle by rememberUpdatedState(conversationTitle)
                 val stored by produceState<String?>(null, open, revision, ui.conversationId) {
                     val id = ui.conversationId
@@ -1291,7 +1298,7 @@ fun ChatWithDrawer(
                 val last = ui.exchanges.lastOrNull()
                 val running = vm.busy()
                 val current = CurrentConversation(
-                    ui.conversationId, running,
+                    ui.conversationId?.takeUnless { it in delegatedTaskIds }, running && ui.conversationId !in delegatedTaskIds,
                     stored ?: ChatCopy.title(ui.exchanges),
                     if (running) ChatCopy.subtitle(last, last?.let(vm::livePlace))?.first.orEmpty() else "",
                 )
@@ -1343,9 +1350,9 @@ fun ChatWithDrawer(
                     )
                 }
                 // 删掉的对话当场不列,不等后台删完
-                val sections = remember(all, current, others, canSwitch, deleted) {
+                val sections = remember(all, current, drawerOthers, canSwitch, deleted) {
                     drawerSections(all.filter { it.id !in deleted }, current,
-                        others.filter { it !in deleted },
+                        drawerOthers.filter { it !in deleted },
                         vm::runningGoal, canSwitch, now)
                 }
                 // 归档视图里的行:按归档时间倒序,最近收起来的在前;副标题写清归档了多久
@@ -1391,6 +1398,7 @@ fun ChatWithDrawer(
                     onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
                     patientPageTitle = patientPageTitle,
                     phoneStatus = phoneStatus,
+                    medical = medical,
                     onPhoneSetup = onPhoneSetup?.let { open -> { leave(open) } },
                     onPersonalChat = onPersonalChat?.let { open -> { close(open) } },
                     onScreens = { leave(onScreens) },

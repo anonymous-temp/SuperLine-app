@@ -105,6 +105,7 @@ fun SettingsScreen(
     medicalEnabled: Boolean? = null,
     onMedicalEnabled: (Boolean) -> Unit = {},
     serverAllowsMedical: Boolean = true,
+    onOpenTaskHistory: () -> Unit = {},
 ) {
     val configs by store.configs.collectAsState()
     val roles by store.roles.collectAsState()
@@ -183,10 +184,15 @@ fun SettingsScreen(
     val showDeveloper = com.wangzan101.mika.record.DetailedTraces.supportedBuild
     val toHome = { page = SettingsPage.Home }
     val toAdvanced = { page = SettingsPage.Advanced }
+    // Super-Line: Capability screens opened from Advanced return to the same section.
+    val capabilityBack = if (medicalEnabled == true) toAdvanced else toHome
     val back = {
         page = when (page) {
             SettingsPage.RunStats, SettingsPage.DeviceDirectories -> SettingsPage.Developer
             SettingsPage.SelfCheck -> SettingsPage.Recovery
+            SettingsPage.Calls, SettingsPage.Wechat, SettingsPage.Proactive, SettingsPage.DuringWork,
+            SettingsPage.Recommendations, SettingsPage.AppAccess, SettingsPage.SmsLogin ->
+                if (medicalEnabled == true) SettingsPage.Advanced else SettingsPage.Home
             SettingsPage.Sandbox, SettingsPage.Recovery, SettingsPage.ComputerAccess,
             SettingsPage.McpServers, SettingsPage.Root, SettingsPage.Developer -> SettingsPage.Advanced
             else -> SettingsPage.Home
@@ -208,8 +214,6 @@ fun SettingsScreen(
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
             onOpenPhoneSetup = if (medicalEnabled != null) ({ onFix(Fix.OpenPhoneSetup) }) else null,
             medicalEnabled = medicalEnabled,
-            onMedicalEnabled = onMedicalEnabled,
-            serverAllowsMedical = serverAllowsMedical,
             onOpenCalls = { page = SettingsPage.Calls },
             wechatState = wechatState, wechatBound = wechat.store.account() != null,
             onOpenWechat = { page = SettingsPage.Wechat },
@@ -245,20 +249,61 @@ fun SettingsScreen(
             showDeveloper = showDeveloper, onOpenDeveloper = { page = SettingsPage.Developer },
             onBack = toHome,
             onQuit = { confirmingQuit = true },
+            managedOptions = {
+                medicalEnabled?.let { enabled ->
+                    GroupCard {
+                        val label = stringResource(R.string.superline_medical_layer)
+                        val detail = stringResource(if (serverAllowsMedical) R.string.superline_medical_layer_sub else R.string.superline_medical_layer_server_off)
+                        ListRow(MikaIcons.Heart, label, detail, first = true) {
+                            MikaSwitch(enabled, onMedicalEnabled, Modifier.semantics { contentDescription = label },
+                                enabled = serverAllowsMedical)
+                        }
+                    }
+                }
+                if (medicalEnabled == true) {
+                    GroupLabel(stringResource(R.string.settings_capabilities))
+                    GroupCard {
+                        ListRow(MikaIcons.Spark, stringResource(R.string.settings_model), stringResource(R.string.settings_model_sub), first = true, onClick = onOpenModels) { RowChevron() }
+                        ListRow(MikaIcons.Clock, stringResource(R.string.drawer_plans), onClick = onOpenPlans) { RowChevron() }
+                        ListRow(MikaIcons.Globe, stringResource(R.string.drawer_browser), onClick = onOpenBrowser) { RowChevron() }
+                        ListRow(MikaIcons.Paperclip, stringResource(R.string.file_library_title), onClick = onOpenFiles) { RowChevron() }
+                        ListRow(MikaIcons.Phone, stringResource(R.string.calls_title), onClick = { page = SettingsPage.Calls }) { RowChevron() }
+                        ListRow(MikaIcons.Chats, stringResource(R.string.wechat_title), stringResource(R.string.wechat_settings_sub), onClick = { page = SettingsPage.Wechat }) {
+                            WechatEntryStatus(wechatState, wechat.store.account() != null)
+                            RowChevron()
+                        }
+                        ListRow(MikaIcons.Ripple, stringResource(R.string.proactive_title), onClick = { page = SettingsPage.Proactive }) { RowChevron() }
+                        ListRow(MikaIcons.Message, stringResource(R.string.personal_view_activity), onClick = onOpenTaskHistory) { RowChevron() }
+                        ListRow(MikaIcons.Moon, stringResource(R.string.settings_during_work), onClick = { page = SettingsPage.DuringWork }) { RowChevron() }
+                    }
+                    GroupLabel(stringResource(R.string.settings_data))
+                    GroupCard {
+                        val label = stringResource(R.string.settings_personal_start)
+                        ListRow(MikaIcons.Spark, label, stringResource(R.string.settings_personal_start_sub), first = true) {
+                            MikaSwitch(personalStart, { flags.setPersonalStart(it); personalStart = it },
+                                Modifier.semantics { contentDescription = label })
+                        }
+                        ListRow(MikaIcons.Archive, stringResource(R.string.settings_auto_archive), onClick = { editingAutoArchive = true }) { RowChevron() }
+                        ListRow(MikaIcons.Message, stringResource(R.string.recommendations_title), onClick = { page = SettingsPage.Recommendations }) { RowChevron() }
+                        ListRow(MikaIcons.Shield, stringResource(R.string.appaccess_title), onClick = { page = SettingsPage.AppAccess }) { RowChevron() }
+                        ListRow(MikaIcons.Shield, stringResource(R.string.sms_login_title), onClick = { page = SettingsPage.SmsLogin }) { RowChevron() }
+                    }
+                }
+            },
         )
-        SettingsPage.AppAccess -> AppAccessScreen(onBack = toHome)
-        SettingsPage.SmsLogin -> SmsLoginSettingsScreen(onBack = toHome)
-        SettingsPage.Wechat -> WechatSettingsScreen(wechat, onBack = toHome)
+        SettingsPage.AppAccess -> AppAccessScreen(onBack = capabilityBack)
+        SettingsPage.SmsLogin -> SmsLoginSettingsScreen(onBack = capabilityBack)
+        SettingsPage.Wechat -> WechatSettingsScreen(wechat, onBack = capabilityBack)
         SettingsPage.PhoneOps -> PhoneOpsScreen(
             status, androidRelease, onProblem,
             onRepair = { onFix(Fix.RepairPhoneHelper) }, onUnpair = { onFix(Fix.UnpairPhoneHelper) }, onBack = toHome,
         )
-        SettingsPage.Calls -> CallSettingsScreen((context.applicationContext as com.wangzan101.mika.MikaApp).calls, onBack = toHome)
+        SettingsPage.Calls -> CallSettingsScreen((context.applicationContext as com.wangzan101.mika.MikaApp).calls, onBack = capabilityBack)
         SettingsPage.Notifications -> NotificationsScreen(status, onFix = ::fix, onBack = back)
         SettingsPage.DuringWork -> DuringWorkScreen(
             keepScreenOn, onKeepScreenOn = { flags.setKeepScreenOn(it); keepScreenOn = it },
             muteTarget, onMuteTarget = { flags.setMuteTarget(it); muteTarget = it },
-            parallel, onParallelMax = { flags.setParallelMax(it); parallelMax = it }, onBack = toHome,
+            parallel, onParallelMax = { flags.setParallelMax(it); parallelMax = it }, onBack = capabilityBack,
             autonomous = autonomous, onAutonomous = onAutonomous,
             operatingPace = operatingPace, onOperatingPace = { flags.setOperatingPace(it); operatingPace = it },
             stepLimit = stepLimit, onStepLimit = { flags.setTaskStepLimit(it); stepLimit = it },
@@ -271,7 +316,7 @@ fun SettingsScreen(
             externalSchedule = externalSchedule, onExternalSchedule = { flags.setExternalSchedule(it); externalSchedule = it },
         )
         SettingsPage.Language -> LanguageScreen(language, onLanguage = { AppLanguage.set(context, it) }, onBack = toHome)
-        SettingsPage.Recommendations -> RecommendedTasksScreen(recommendedTasks, onBack = toHome)
+        SettingsPage.Recommendations -> RecommendedTasksScreen(recommendedTasks, onBack = capabilityBack)
         SettingsPage.Capsule -> CapsuleScreen(
             capsuleMode, onMode = {
                 flags.setCapsuleMode(it)
@@ -399,8 +444,6 @@ fun SettingsContent(
     onOpenPhoneOps: () -> Unit = {},
     onOpenPhoneSetup: (() -> Unit)? = null,
     medicalEnabled: Boolean? = null,
-    onMedicalEnabled: (Boolean) -> Unit = {},
-    serverAllowsMedical: Boolean = true,
     onOpenCalls: () -> Unit = {},
     wechatState: WechatConnectionState = WechatConnectionState.NeedsBinding,
     wechatBound: Boolean = false,
@@ -435,7 +478,10 @@ fun SettingsContent(
 ) {
     val check = Prerequisites.check(status, hasMainModel = mainModel != null)
     PageScaffold(stringResource(R.string.settings_title), onBack) {
-        StatusSummary(check, onProblem)
+        // Super-Line: Keep patient shortcuts on the home screen and place other capabilities in Advanced.
+        val patientHome = medicalEnabled == true
+        if (!patientHome) {
+            StatusSummary(check, onProblem)
 
         GroupLabel(stringResource(R.string.settings_model))
         GroupCard {
@@ -443,6 +489,8 @@ fun SettingsContent(
                 RowValue(mainModel ?: stringResource(R.string.settings_not_set))
                 RowChevron()
             }
+        }
+
         }
 
         GroupLabel(stringResource(R.string.settings_capabilities))
@@ -455,6 +503,7 @@ fun SettingsContent(
             onOpenPhoneSetup?.let { open ->
                 ListRow(MikaIcons.Link, stringResource(R.string.superline_phone_setup), onClick = open) { RowChevron() }
             }
+            if (!patientHome) {
             ListRow(MikaIcons.Clock, stringResource(R.string.drawer_plans), onClick = onOpenPlans) { RowChevron() }
             ListRow(MikaIcons.Globe, stringResource(R.string.drawer_browser), onClick = onOpenBrowser) { RowChevron() }
             ListRow(MikaIcons.Paperclip, stringResource(R.string.file_library_title), onClick = onOpenFiles) { RowChevron() }
@@ -467,11 +516,12 @@ fun SettingsContent(
             if (personalStart) {
                 ListRow(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = onOpenPersonal) { RowChevron() }
             }
+            }
         }
 
         GroupLabel(stringResource(R.string.settings_preferences))
         GroupCard {
-            ListRow(MikaIcons.Moon, stringResource(R.string.settings_during_work), stringResource(R.string.settings_during_work_sub), first = true, onClick = onOpenDuringWork) { RowChevron() }
+            if (!patientHome) ListRow(MikaIcons.Moon, stringResource(R.string.settings_during_work), stringResource(R.string.settings_during_work_sub), first = true, onClick = onOpenDuringWork) { RowChevron() }
             ListRow(MikaIcons.Message, CapsuleSettingsCopy.TITLE, CapsuleSettingsCopy.SUBTITLE, onClick = onOpenCapsule) {
                 RowValue(CapsuleSettingsCopy.label(capsuleMode))
                 RowChevron()
@@ -485,15 +535,7 @@ fun SettingsContent(
                 RowValue(notifText, notifTone)
                 RowChevron()
             }
-            medicalEnabled?.let { enabled ->
-                val label = stringResource(R.string.superline_medical_layer)
-                val detail = stringResource(if (serverAllowsMedical) R.string.superline_medical_layer_sub else R.string.superline_medical_layer_server_off)
-                ListRow(MikaIcons.Heart, label, detail) {
-                    MikaSwitch(enabled, onMedicalEnabled, Modifier.semantics { contentDescription = label },
-                        enabled = serverAllowsMedical)
-                }
-            }
-            onPersonalStart?.let { change ->
+            if (!patientHome) onPersonalStart?.let { change ->
                 val label = stringResource(R.string.settings_personal_start)
                 ListRow(MikaIcons.Spark, label, stringResource(R.string.settings_personal_start_sub)) {
                     MikaSwitch(personalStart, change, Modifier.semantics { contentDescription = label })
@@ -501,11 +543,14 @@ fun SettingsContent(
             }
         }
 
+        if (!patientHome || onOpenMemory != null) {
         GroupLabel(stringResource(R.string.settings_data))
         GroupCard {
             onOpenMemory?.let {
-                ListRow(MikaIcons.Heart, stringResource(R.string.memory_and_skills), stringResource(R.string.settings_memory_sub), first = true, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Heart, if (patientHome) "我的记忆" else stringResource(R.string.memory_and_skills),
+                    if (patientHome) null else stringResource(R.string.settings_memory_sub), first = true, onClick = it) { RowChevron() }
             }
+            if (!patientHome) {
             ListRow(
                 MikaIcons.Archive,
                 stringResource(R.string.settings_auto_archive),
@@ -527,11 +572,14 @@ fun SettingsContent(
             ) { RowChevron() }
             ListRow(MikaIcons.Shield, stringResource(R.string.appaccess_title), stringResource(R.string.appaccess_row_sub), onClick = onOpenAppAccess) { RowChevron() }
             ListRow(MikaIcons.Shield, stringResource(R.string.sms_login_title), stringResource(R.string.sms_login_default_off), onClick = onOpenSmsLogin) { RowChevron() }
+            }
+        }
+
         }
 
         GroupLabel(stringResource(R.string.settings_advanced))
         GroupCard {
-            ListRow(MikaIcons.Wrench, stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_sub), first = true, onClick = onOpenAdvanced) { RowChevron() }
+            ListRow(MikaIcons.Wrench, stringResource(R.string.settings_advanced), if (patientHome) null else stringResource(R.string.settings_advanced_sub), first = true, onClick = onOpenAdvanced) { RowChevron() }
         }
         GroupCard {
             ListRow(MikaIcons.Info, stringResource(R.string.settings_about), first = true, onClick = onOpenAbout) {
@@ -567,8 +615,11 @@ fun AdvancedSettingsContent(
     showDeveloper: Boolean = false,
     onOpenDeveloper: () -> Unit = {},
     onQuit: () -> Unit = {},
+    managedOptions: @Composable () -> Unit = {},
 ) {
     PageScaffold(stringResource(R.string.settings_advanced), onBack) {
+        // Super-Line: Managed controls use the same settings scaffold.
+        managedOptions()
         val sandboxRow = sandbox?.takeIf { it !is SandboxStatus.Unsupported }
         if (computerAccess != null || mcpServersCount != null || pluginsCount != null || showRoot) {
             GroupLabel(stringResource(R.string.settings_extensions))

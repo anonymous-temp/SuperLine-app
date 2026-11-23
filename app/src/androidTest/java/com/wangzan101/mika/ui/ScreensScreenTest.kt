@@ -46,7 +46,7 @@ class ScreensScreenTest {
         compose.onNodeWithText("正在用设置").assertIsDisplayed()
         compose.onNodeWithText("还没打开 App").assertIsDisplayed()
         compose.onAllNodesWithText("打开设置看一下电池").assertCountEquals(2)
-        compose.onAllNodesWithText("正在执行").assertCountEquals(2)
+        compose.onAllNodesWithText("正在办").assertCountEquals(2)
         compose.onNodeWithText("正在用设置").performClick()
         assertEquals(listOf("open conv-k12"), calls)
     }

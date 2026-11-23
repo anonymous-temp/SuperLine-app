@@ -196,7 +196,8 @@ fun SpeechModelScreen(store: ProviderStore, onBack: () -> Unit) {
             ui, probe, actions, onBack, doubaoConfigured, funAsrLast != null,
             companyAvailable = companyAvailable,
             companyDebug = companyDebug,
-            onCompanyDebugChange = if (ManagedInstallation.enabled && settings != null) { checked ->
+            // Super-Line: Voice diagnostics stay in the original settings mode.
+            onCompanyDebugChange = if (ManagedInstallation.enabled && settings != null && !com.superline.app.MedicalLayer.isEnabled(context)) { checked ->
                 settings.companyVoiceDebug = checked
                 companyDebug = checked
             } else null,

@@ -101,7 +101,7 @@ class RunTimelineViewModel(
      */
     private val alive: (runId: String) -> Boolean = { false },
     // Super-Line: The medical display uses patient-facing activity labels.
-    private val patientFacing: Boolean = false,
+    val patientFacing: Boolean = false,
     private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
 ) {
     fun load(): TimelineUi {

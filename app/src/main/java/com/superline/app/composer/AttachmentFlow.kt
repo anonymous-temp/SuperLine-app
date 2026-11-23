@@ -51,7 +51,7 @@ internal fun rememberAttachmentFlow(
         if (target == AttachmentTarget.Native) {
             if (!onNativeAttachment(uri, draft)) {
                 if (captured) AttachFiles.discardCamera(context, uri)
-                status.message = "暂时无法添加附件，请检查手机设置后重试。"
+                status.message = "这个文件加不上，再试一次。"
             }
             return
         }
@@ -63,7 +63,7 @@ internal fun rememberAttachmentFlow(
         val owner = managed?.memoryOwner()
         if (uploadUrl == null || managed == null || api == null || coordinator == null || session == null || owner == null) {
             if (captured) AttachFiles.discardCamera(context, uri)
-            status.message = "暂时无法上传，请稍后重试。"
+            status.message = "发不出去，等一会儿再试。"
             return
         }
         fun active() = managed.isMedicalSession(session)
@@ -97,20 +97,20 @@ internal fun rememberAttachmentFlow(
                         LabDocuments.declineMessage(synced = false)
                     }
                     LabOutcome.Dismissed -> null
-                    LabOutcome.TimedOut -> "确认已超时，没有写入。"
-                    LabOutcome.Unavailable -> "暂时无法打开确认卡，没有写入。"
+                    LabOutcome.TimedOut -> "太久没确认，这次没记。"
+                    LabOutcome.Unavailable -> "确认卡打不开，这次没记。"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: LabAttachmentTooLarge) {
-                status.message = "文件太大，最多可上传 10 MiB。"
+                status.message = "文件太大了，不能超过 10 兆。"
             } catch (_: UnsupportedLabAttachment) {
-                status.message = "请选择图片、PDF、DOCX 或 TXT 文件。"
+                status.message = "请发照片，或 PDF、Word、TXT 文件。"
             } catch (_: Exception) {
                 status.message = when {
                     !active() -> null
-                    status.message != null -> "识别失败，请重试。"
-                    else -> "暂时无法核实写入结果。"
+                    status.message != null -> "没认出来，再试一次。"
+                    else -> "现在不确定记上没有。"
                 }
             } finally {
                 if (captured) AttachFiles.discardCamera(context, uri)

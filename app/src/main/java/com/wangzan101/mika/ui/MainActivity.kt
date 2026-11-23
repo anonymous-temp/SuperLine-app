@@ -156,9 +156,7 @@ class MainActivity : ComponentActivity() {
                         // Super-Line: Show when the current configuration came from the local cache.
                         val offline = (state as? BootstrapState.Ready)?.showOfflineNotice == true
                         LaunchedEffect(offline) {
-                            if (offline) android.widget.Toast.makeText(
-                                this@MainActivity, "暂时无法复验配置，正在使用上次保存的配置。", android.widget.Toast.LENGTH_LONG,
-                            ).show()
+                            if (offline) android.util.Log.i("SuperLine", "Using cached managed configuration")
                         }
                         if (state !is BootstrapState.Ready) {
                             BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
@@ -458,6 +456,8 @@ private fun MikaRoot(
     val medicalTasks = personalState?.tasks.orEmpty().takeIf { medical }.orEmpty()
     val medicalTaskDetail = medicalTasks.any { it.conversationId == chatUi.conversationId }
     fun openRegularChat() = nav.show(Route.Chat)
+    // Super-Line: Open the existing task history from Advanced settings.
+    var openPersonalTasks by rememberSaveable { mutableStateOf(false) }
     fun openPersonalChat() = nav.show(Route.Personal)
     var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
     var filesFromDrawer by rememberSaveable { mutableStateOf(false) }
@@ -642,7 +642,9 @@ private fun MikaRoot(
                 onPhoneSetup = if (managed) ({
                     onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup)
                 }) else null,
-                onPersonalChat = if (nav.current == Route.Chat && managed) ::openPersonalChat else null,
+                onPersonalChat = if (medical || nav.current == Route.Chat && managed) ::openPersonalChat else null,
+                medical = medical,
+                delegatedTaskIds = medicalTasks.map { it.conversationId }.toSet(),
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
@@ -665,6 +667,8 @@ private fun MikaRoot(
                             },
                             memoryRuntime = memoryRuntime,
                             // Super-Line: The profile and drawer use the same managed memory page.
+                            showTaskHistory = openPersonalTasks,
+                            onTaskHistoryOpened = { openPersonalTasks = false },
                             onPatientMemory = if (medical && installation.patientPageTitle(PatientPage.Memory) != null) {
                                 { PatientPageActivity.open(context, PatientPage.Memory) }
                             } else null,
@@ -740,11 +744,16 @@ private fun MikaRoot(
         }
         Route.Settings -> {
             val autonomous by app.approvals.autonomous.collectAsState()
-            SettingsScreen(store, status, release, onFix, onBack = back, onOpenMemory = { nav.push(Route.Memory) },
+            SettingsScreen(store, status, release, onFix, onBack = back,
+                // Super-Line: Settings and the drawer open the same patient memory.
+                onOpenMemory = if (medical) {
+                    { PatientPageActivity.open(context, PatientPage.Memory) }.takeIf { installation.patientPageTitle(PatientPage.Memory) != null }
+                } else ({ nav.push(Route.Memory) }),
                 onOpenModels = { nav.push(Route.Models) },
                 onOpenBrowser = { nav.push(Route.Browser) },
                 onOpenFiles = { filesFromDrawer = false; filesConversation = app.chat.ui.value.conversationId; nav.push(Route.Files) },
                 onOpenPersonal = { nav.show(Route.Personal) },
+                onOpenTaskHistory = { openPersonalTasks = true; openPersonalChat() },
                 onOpenPlans = { nav.push(Route.Plans) },
                 autonomous = autonomous, onAutonomous = app.approvalControl::setAutonomous,
                 updateVersion = updateState.update?.version, onOpenAbout = { nav.push(Route.About) },

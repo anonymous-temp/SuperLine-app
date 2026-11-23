@@ -2,12 +2,12 @@ package com.superline.app.cards
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -22,53 +22,69 @@ import androidx.compose.ui.unit.dp
 import com.superline.app.confirm.BookingStatus
 import com.superline.core.cards.CardDto
 import com.superline.core.cards.RecoveryCard
+import com.superline.app.bootstrap.PatientLoadingDots
+import com.wangzan101.mika.ui.components.ListRow
+import com.wangzan101.mika.ui.components.MikaCard
+import com.wangzan101.mika.ui.components.PillTone
+import com.wangzan101.mika.ui.components.RowChevron
+import com.wangzan101.mika.ui.components.StatusPill
+import com.wangzan101.mika.ui.theme.MikaShapes
+import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.MikaType
 import kotlin.math.ceil
 
 @Composable
 internal fun SuperlineCardContent(state: CardLoad, bookingStatus: BookingStatus?, retry: () -> Unit) {
-    val c = MikaTheme.colors
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier.fillMaxWidth().background(c.surface, shape).border(1.dp, c.fill, shape).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        when (state) {
-            CardLoad.Loading -> Body("正在取卡片")
-            CardLoad.Missing -> Body("卡片暂时打不开")
-            CardLoad.Failed -> {
-                Body("卡片暂时打不开")
-                TextButton(onClick = retry) { Body("重试") }
+    MikaCard {
+        Column(Modifier.fillMaxWidth().padding(MikaSpace.S16), verticalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+            when (state) {
+                CardLoad.Loading -> PatientLoadingDots()
+                CardLoad.Missing, CardLoad.Failed -> {
+                    Body("这张卡没打开")
+                    TextButton(onClick = retry) { Text("再试一次", style = MikaType.BodyStrong, color = MikaTheme.colors.accent) }
+                }
+                is CardLoad.Available -> CardDetails(state.card, bookingStatus)
             }
-            is CardLoad.Available -> CardDetails(state.card, bookingStatus)
         }
     }
 }
 
 @Composable
 private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
-    Text(card.title, Modifier.semantics { heading() }, style = MikaType.Body.copy(fontWeight = FontWeight.Bold),
-        color = MikaTheme.colors.ink)
-    if (card.bookingProposalId != null) Body(bookingStatus?.label ?: "暂时无法查看预约状态", strong = true)
+    val colors = MikaTheme.colors
+    Text(bookingCardTitle(card, bookingStatus), Modifier.semantics { heading() },
+        style = MikaType.BodyStrong, color = colors.ink)
     card.recovery?.let { RecoveryPlot(it) }
-    card.trialPlain?.let { Body(it) }
     card.trialFitLabel?.let { label ->
-        val colors = MikaTheme.colors
-        Text(label, Modifier.background(colors.fill, RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 3.dp),
-            style = MikaType.Label, color = colors.ink)
+        StatusPill(label, when (label) {
+            "可能符合" -> PillTone.Ok
+            "还说不准" -> PillTone.Warn
+            else -> PillTone.Neutral
+        })
     }
-    card.sections.filter { it.values.isNotEmpty() }.forEach { section ->
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            section.label?.let { Body(it, strong = true) }
-            section.values.forEach { Body(it) }
+    card.trialPlain?.let { Text(it, style = MikaType.Body, color = colors.ink, maxLines = 3,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+    val sections = card.sections.filter { it.values.isNotEmpty() }
+    val trialDetails = card.trialFitLabel != null
+    var more by remember(card.id) { mutableStateOf(false) }
+    sections.forEach { section ->
+        Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+            section.label?.let { Text(it, style = MikaType.Label, color = colors.ink3) }
+            val visible = if (trialDetails && !more) section.values.take(1) else section.values
+            visible.forEach { Body(it) }
         }
     }
+    if (trialDetails && (sections.any { it.values.size > 1 } || card.trialPlain != null)) {
+        ListRow(null, if (more) "收起专业信息" else "专业信息", onClick = { more = !more }) { RowChevron() }
+        if (more) card.trialPlain?.let { Body(it) }
+    }
     card.source?.let { source ->
-        Body("出处：${source.name} · ${source.date}")
+        Text("${source.name} · ${source.date}", style = MikaType.Caption, color = colors.ink2)
         source.url?.let { url ->
             val handler = LocalUriHandler.current
-            TextButton(onClick = { runCatching { handler.openUri(url) } }) { Body("打开出处") }
+            HorizontalDivider(color = colors.hair)
+            ListRow(null, "看原文", onClick = { runCatching { handler.openUri(url) } }) { RowChevron() }
         }
     }
 }
@@ -82,7 +98,7 @@ private fun Body(text: String, strong: Boolean = false) {
 @Composable
 private fun RecoveryPlot(chart: RecoveryCard) {
     val colors = MikaTheme.colors
-    val bandColors = listOf(colors.accent, colors.bad)
+    val bandColors = colors.series
     val xValues = chart.weeks + chart.history.map { it.week } + listOfNotNull(chart.start?.week)
     val first = xValues.min()
     val last = xValues.max()
@@ -93,9 +109,9 @@ private fun RecoveryPlot(chart: RecoveryCard) {
     Body("估计 · 每天用几片尿垫", strong = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.height(132.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Body(label(maxPads))
-            Body(label(maxPads / 2))
-            Body("0")
+            Text(label(maxPads), style = MikaType.Hint, color = colors.ink3)
+            Text(label(maxPads / 2), style = MikaType.Hint, color = colors.ink3)
+            Text("0", style = MikaType.Hint, color = colors.ink3)
         }
         Canvas(Modifier.weight(1f).height(132.dp)) {
             val inset = 8.dp.toPx()
@@ -140,18 +156,27 @@ private fun RecoveryPlot(chart: RecoveryCard) {
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Body("第 ${label(first)} 周")
-        if (last != first) Body("第 ${label(last)} 周")
+        Text("第 ${label(first)} 周", style = MikaType.Hint, color = colors.ink3)
+        if (last != first) Text("第 ${label(last)} 周", style = MikaType.Hint, color = colors.ink3)
     }
-    Body(chart.bands.mapIndexed { i, band ->
-        "${if (i == 0) "实线" else "虚线"}：${band.label}"
-    }.joinToString("；") + "。色带为估计区间。")
+    Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+        chart.bands.forEachIndexed { i, band ->
+            Row(
+                Modifier.background(colors.fill, MikaShapes.Pill).padding(horizontal = MikaSpace.S8, vertical = MikaSpace.S4),
+                horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp, 3.dp).background(bandColors[i], MikaShapes.Pill))
+                Text(band.label, style = MikaType.Caption, color = colors.ink2)
+            }
+        }
+    }
     chart.summary().forEach { Body(it) }
     if (chart.weeks.size > 1) {
-        TextButton(onClick = { showWeeks = !showWeeks }) { Body(if (showWeeks) "收起每周估计" else "查看每周估计") }
+        ListRow(null, if (showWeeks) "收起每周估计" else "查看每周估计", onClick = { showWeeks = !showWeeks }) { RowChevron() }
         if (showWeeks) chart.weeks.forEachIndexed { i, week ->
             Body("第 ${label(week)} 周 · " + chart.bands.joinToString("；") {
-                "${it.label}每天 ${label(it.median[i])} 片，区间 ${label(it.low[i])}–${label(it.high[i])} 片"
+                "${it.label}每天大约 ${label(it.median[i])} 片（${label(it.low[i])} 到 ${label(it.high[i])} 片）"
             })
         }
     }

@@ -1,0 +1,68 @@
+package com.superline.app.copy
+
+import com.superline.app.projectRoot
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Scans patient-visible copy in the Super-Line layer for banned words, the polite "您", internal words and the old assistant name. */
+class PatientCopyScanTest {
+    private val banned = Regex("[\u5c9b\u5cf6]|\u5c0f\u6ee1|\u6f14\u793a|\\b(?:island|mingri)\\b", RegexOption.IGNORE_CASE)
+    private val internal = Regex("回执|复验|云端|Token|同步|模拟医院")
+    private val literal = Regex("\"([^\"\\n]*[\u4e00-\u9fff][^\"\\n]*)\"")
+    private val layerDirs = listOf("bootstrap", "confirm", "cards", "composer", "inbox", "personal", "memory", "progress", "pages", "reminders")
+
+    private fun layerSources(): List<File> {
+        val root = projectRoot().resolve("app/src/main/java/com/superline/app")
+        return layerDirs.flatMap { root.resolve(it).walkTopDown().filter { f -> f.isFile && f.extension == "kt" }.toList() }
+    }
+
+    private fun literals(file: File): List<String> = file.readLines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") }
+        .filterNot { "replace(\"您" in it }
+        .flatMap { line -> literal.findAll(line).map { it.groupValues[1] }.toList() }
+
+    private fun zhFile(name: String) = projectRoot().resolve("app/src/main/res/values-zh/$name").readText()
+
+    @Test fun patientLayerLiteralsHaveNoBannedWordsHonorificOrInternalTerms() {
+        val bad = layerSources().flatMap { file ->
+            literals(file).filter { banned.containsMatchIn(it) || "您" in it || internal.containsMatchIn(it) }.map { "${file.name}: $it" }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun chineseResourcesUseNiNotNinExceptTheCallPages() {
+        val dir = projectRoot().resolve("app/src/main/res/values-zh")
+        val bad = dir.listFiles().orEmpty().filter { it.name.startsWith("strings") && it.name != "strings_calls.xml" && "您" in it.readText() }.map { it.name }
+        assertTrue(bad.toString(), bad.isEmpty())
+    }
+
+    @Test fun patientFacingResourceFilesCarryNoInternalTerms() {
+        val files = listOf("strings_capsule.xml", "strings_personal_system.xml", "strings_personal_screen.xml", "strings_plans.xml")
+        val bad = files.filter { internal.containsMatchIn(zhFile(it)) }
+        assertTrue(bad.toString(), bad.isEmpty())
+        val medical = projectRoot().resolve("app/src/main/res/values/strings_superline_medical.xml").readText()
+        assertTrue(!internal.containsMatchIn(medical) && !banned.containsMatchIn(medical))
+    }
+
+    @Test fun theAssistantIsCalledXiaoyinWhereItSpeaksOrActs() {
+        val capsule = zhFile("strings_capsule.xml")
+        for (key in listOf("capsule_talk", "capsule_desc_running", "capsule_desc_other", "capsule_asks", "card_back_to_mika", "card_zoom_hint", "card_hint_answer")) {
+            val value = Regex("name=\"$key\">([^<]*)<").find(capsule)?.groupValues?.get(1).orEmpty()
+            assertTrue("$key: $value", value.isNotEmpty() && "Super-Line" !in value && "小茵" in value)
+        }
+        val chat = zhFile("strings_chat.xml")
+        assertTrue("想让小茵帮你做什么？" in chat && "和小茵聊天" in chat)
+        val task = zhFile("strings_task.xml")
+        for (key in listOf("task_notif_title", "notif_result_title", "notif_preparing", "skill_learned", "gate_user_on_page")) {
+            val value = Regex("name=\"$key\">([^<]*)<").find(task)?.groupValues?.get(1).orEmpty()
+            assertTrue("$key: $value", "Super-Line" !in value && "小茵" in value)
+        }
+        val medical = projectRoot().resolve("app/src/main/res/values/strings_superline_medical.xml").readText()
+        assertTrue("设置手机操作" in medical && "手机已连好" in medical)
+    }
+
+    @Test fun exampleTitlesMatchTheirTexts() {
+        val chat = zhFile("strings_chat.xml")
+        assertTrue("GitHub" !in chat && "小红书" !in chat)
+    }
+}

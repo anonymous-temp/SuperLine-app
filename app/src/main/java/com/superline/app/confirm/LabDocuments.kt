@@ -20,10 +20,10 @@ internal data class LabReceipt(
     val alreadyRecorded: Boolean = false,
 ) {
     fun display(): String = when {
-        alreadyRecorded -> "该采样日的化验已记录，本次没有新增。"
+        alreadyRecorded -> "这天的化验之前记过了，这次没有新内容。"
         items != null -> labResultsWritten(items)
-        totalFacts != null -> "原回执记录已写入 ${totalFacts} 条事实。"
-        else -> "已处理，暂时无法读取原回执。"
+        totalFacts != null -> "记下了 ${totalFacts} 项。"
+        else -> "处理好了，但现在看不到记了哪几项。"
     }
 }
 
@@ -65,7 +65,7 @@ internal class LabDocuments(
                 val receipt = receipt(upload) ?: upload.wireString("doc_id")?.let { receipt(readReceipt(it)) }
                 return Proposal.Finished(ref, receipt?.display() ?: LabReceipt(null, null, null).display())
             }
-            "expired" -> return Proposal.Finished(ref, "这份确认已过期。")
+            "expired" -> return Proposal.Finished(ref, "这次确认过期了。")
         }
         val cardId = upload.requiredText("card_id")
         val card = client.card(cardId)
@@ -85,19 +85,19 @@ internal class LabDocuments(
         val writableRows = items.count { (it as? JsonObject)?.get("writable") == JsonPrimitive(true) }
         val canApprove = (writableCount ?: writableRows) > 0 && writableRows > 0
         val lines = buildList {
-            add("文件：$sourceName" + (pages?.let { " · ${it} 页" } ?: ""))
+            add("来自：$sourceName" + (pages?.let { "（${it} 页）" } ?: ""))
             items.forEach {
                 val item = it as? JsonObject ?: error("Invalid lab item")
                 val writable = item["writable"] == JsonPrimitive(true) && writableCount != 0
                 val nameText = if (writable) safeConfirmationText(item.requiredText("name"))
-                    else item.detail("name") ?: "名称未识别"
-                val value = item.detail("value") ?: if (writable) error("Missing lab value") else "数值未识别"
+                    else item.detail("name") ?: "没认出名称"
+                val value = item.detail("value") ?: if (writable) error("Missing lab value") else "没认出数值"
                 add(buildString {
                     append(nameText).append("：").append(value)
                     item.detail("unit")?.let { append(" ").append(it) }
                     item.detail("ref_range")?.let { append("\n参考范围：").append(it) }
                     item.detail("date")?.let { append("\n日期：").append(it) }
-                    append("\n").append(if (writable) "会写入：已核对并对应到病程项目" else "只展示：${item.readOnlyReason()}")
+                    append("\n").append(if (writable) "会记下" else "不记，只给你看：${item.readOnlyReason()}")
                 })
             }
             val unmatched = (data["unmatched"] as? JsonArray).orEmpty() + (upload["unmatched"] as? JsonArray).orEmpty()
@@ -108,11 +108,11 @@ internal class LabDocuments(
                     is JsonPrimitive -> entry.takeUnless { it == JsonNull }?.content?.let(::safeConfirmationText)
                     else -> null
                 }
-                detail?.let { add("$it\n只展示：${(entry as? JsonObject)?.readOnlyReason() ?: "未对应到病程项目"}") }
+                detail?.let { add("$it\n不记，只给你看：${(entry as? JsonObject)?.readOnlyReason() ?: "不在要跟踪的项目里"}") }
             }
-            if (!canApprove) add("没有可写入的化验项目。")
+            if (!canApprove) add("这张单子上没有能记下的项目。")
         }
-        return Proposal.Pending(ref, digest, ConfirmSummary("请确认化验结果", lines, "同意写入", canApprove = canApprove),
+        return Proposal.Pending(ref, digest, ConfirmSummary("核对一下化验单", lines, "确认记下", canApprove = canApprove),
             writableRows)
     }
 
@@ -147,20 +147,20 @@ internal class LabDocuments(
         ?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
 
     private fun JsonObject.readOnlyReason() = when (wireString("reason")) {
-        "unknown_point" -> "未对应到病程项目"
-        "missing_date" -> "无法核对采样日期"
-        "unit_mismatch" -> "无法核对单位"
-        "unsupported_value" -> "数值格式不支持写入"
-        "source_row_mismatch" -> "无法在原件同一行核对"
-        "conflicting_values" -> "原件数值有冲突"
-        "value_not_in_text" -> "原件中未找到该数值"
-        "missing_name" -> "缺少化验项目名称"
-        else -> "未通过写入核对"
+        "unknown_point" -> "不在要跟踪的项目里"
+        "missing_date" -> "看不出抽血日期"
+        "unit_mismatch" -> "单位对不上"
+        "unsupported_value" -> "数值的写法认不出"
+        "source_row_mismatch" -> "名称和数值不在同一行，没法确认"
+        "conflicting_values" -> "单子上数值前后不一致"
+        "value_not_in_text" -> "单子上没找到这个数"
+        "missing_name" -> "没认出项目名称"
+        else -> "没核对上"
     }
 
     companion object {
         fun declineMessage(synced: Boolean) =
-            if (synced) "已拒绝这份化验方案，没有写入。" else "已拒绝这份化验方案，联网后会同步。"
+            if (synced) "好，这张化验单先不记。" else "好，这张化验单先不记。"
     }
 
     private fun JsonObject.requiredText(key: String) = wireString(key)?.takeIf(String::isNotBlank)

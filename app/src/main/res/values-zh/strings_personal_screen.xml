@@ -20,14 +20,14 @@
     <string name="personal_close">关闭</string>
     <string name="personal_no_tasks">还没有任务。</string>
     <string name="personal_open_sidebar">打开侧栏</string>
-    <string name="personal_view_activity">查看活动</string>
+    <string name="personal_view_activity">查看任务</string>
     <string name="personal_expand_phone">放大手机操作画面</string>
     <string name="personal_task_details">查看任务详情</string>
     <string name="personal_goal">任务目标</string>
     <string name="personal_progress">进展</string>
     <string name="personal_result">任务结果</string>
-    <string name="personal_handle_task">打开任务处理</string>
-    <string name="personal_view_execution">查看执行过程</string>
+    <string name="personal_handle_task">去处理</string>
+    <string name="personal_view_execution">看看是怎么办的</string>
     <string name="personal_view_replay">查看回放</string>
     <string name="personal_stop_task">停止这项任务</string>
     <string name="personal_tab_tasks">任务</string>

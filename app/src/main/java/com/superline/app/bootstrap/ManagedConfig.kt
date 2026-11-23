@@ -35,6 +35,11 @@ data class QuickAction(val id: String, val label: String, val action: String, va
     }
 }
 
+internal fun patientQuickActions(actions: List<QuickAction>): List<QuickAction> =
+    listOf("lab_photo", "checkin", "booking", "trials").mapNotNull { id ->
+        actions.firstOrNull { it.id == id && it.valid() }
+    }
+
 private val defaultQuickActions = listOf(
     QuickAction("lab_photo", "拍化验单", "camera"),
     QuickAction("checkin", "今天打卡", "fill", "今天打卡："),
