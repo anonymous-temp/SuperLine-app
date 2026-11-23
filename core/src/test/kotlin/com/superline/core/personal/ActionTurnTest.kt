@@ -172,7 +172,8 @@ class ActionTurnTest {
     @Test fun r5DelegatesBrowserWithoutWaitingForPhoneAccess() = runTest {
         val url = "https://85.189.66.192/hospital/clinic?dept=urology"
         for (goal in listOf("帮我打开 $url 看看泌尿外科这周的专家门诊", "访问 $url 查一下门诊安排",
-            "用浏览器看看 $url 的专家出诊时间", "上网查查泌尿外科这周哪些专家坐诊")) {
+            "用浏览器看看 $url 的专家出诊时间", "上网查查泌尿外科这周哪些专家坐诊",
+            "到 $url 上查查这周的门诊", "帮我在 $url 看看今天谁出诊", "查一下这个链接 $url 上的排班")) {
             val store = Store()
             agent(store, phoneAccessibility = MutableStateFlow(A11yObservation(true, false))) { _, _ -> text("好的") }.send(goal)
             runCurrent()

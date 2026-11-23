@@ -127,7 +127,10 @@ internal object PatientActions {
     fun withdrawal(words: String) = Regex("先别办|先别设|先别约|先别记|算了|撤回|不用了|不要再办|取消刚才").containsMatchIn(words)
 
     private val webAddress = Regex("""https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+""", RegexOption.IGNORE_CASE)
-    private val browse = Regex("^(?:打开|访问|浏览|查看|看看|进入|去|点开)\\s*(?:这个|一下|网址|网站|网页|链接|页面|[：: ])*网页|^(?:用浏览器|在浏览器|上网|到网上|在网上|去网上).*(?:查|看|搜索|访问|打开|浏览)")
+    private val webTarget = "(?:这个|一下|网址|网站|网页|链接|页面|[：:\\s])*网页"
+    private val browse = Regex("^(?:打开|访问|浏览|查看|看看|进入|点开|查询|查查|查|搜索)\\s*$webTarget" +
+        "|^(?:去|到|在)\\s*$webTarget.*(?:查|看|浏览|搜索)" +
+        "|^(?:用浏览器|在浏览器|上网|到网上|在网上|去网上).*(?:查|看|搜索|访问|打开|浏览)")
     private val device = Regex("^(?:(?:打开|启动|进入).{0,32}(?:应用|软件|手机|时钟|App)|(?:在|用|到)?手机(?:上|里|时钟|的).{0,32}(?:设|定|打开|启动|查|看|建))", RegexOption.IGNORE_CASE)
     fun browserTask(words: String) = browse.containsMatchIn(webAddress.replace(command(words), "网页"))
     fun explicitTask(words: String) = browserTask(words) || device.containsMatchIn(command(words))
