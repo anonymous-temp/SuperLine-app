@@ -107,7 +107,7 @@ class ActionSelectionTransportTest {
                 agent.send("记住，我喜欢听京剧")
                 val state = withTimeout(10_000) { store.state.first { s -> s.messages.any { it.role == "assistant" } } }
                 assertEquals(1, memory.writes)
-                assertEquals("正在记。", state.messages.last().text)
+                assertEquals("正在记：我喜欢听京剧。", state.messages.last().text)
                 assertEquals(2, server.requestCount)
                 assertEquals(server.takeRequest().body.readUtf8(), server.takeRequest().body.readUtf8())
             } finally { scope.cancel() }
