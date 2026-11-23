@@ -26,6 +26,6 @@ class AttachmentPrivacyTest {
     @Test fun redactsBothCredentialsInsideTheReplyText() {
         val cfm = "cfm_" + "A".repeat(32)
         val token = "fake-device-token"
-        assertEquals("前[凭证已隐藏]中[凭证已隐藏]后", redactReply("前${token}中${cfm}后", token))
+        assertEquals("前[已隐藏]中[已隐藏]后", redactReply("前${token}中${cfm}后", token))
     }
 }

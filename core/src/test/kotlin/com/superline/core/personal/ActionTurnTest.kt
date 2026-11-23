@@ -307,7 +307,7 @@ class ActionTurnTest {
         assertEquals("正在办…", agent.preview.value)
         assertTrue(store.state.value.messages.none { it.role == "assistant" })
         release.complete(Unit); runCurrent()
-        assertEquals("正在保存您的偏好。", store.state.value.messages.last().text)
+        assertEquals("正在记。", store.state.value.messages.last().text)
         agent.send("聊聊花脸"); runCurrent()
         assertEquals("花脸", agent.preview.value)
         chat.complete(Unit); runCurrent()
@@ -365,11 +365,11 @@ class ActionTurnTest {
                 runCurrent()
                 assertEquals(listOf(words), started)
                 assertEquals("handed_off", store.state.value.operations.single().receipt.stage)
-                assertEquals("已交给手机任务，结果出来后可在活动里查看。", store.state.value.messages.last().text)
+                assertEquals("我在后台办，好了告诉你。", store.state.value.messages.last().text)
             } else {
                 advanceTimeBy(1)
                 runCurrent()
-                assertEquals("手机操作服务正在重新连接，请稍后再说一次", store.state.value.messages.last().text)
+                assertEquals("手机正在重新连上，过一会儿再说一次。", store.state.value.messages.last().text)
                 service.value = A11yObservation(enabled = true, connected = true)
                 runCurrent()
                 assertTrue(started.isEmpty() && options.isEmpty())
@@ -555,7 +555,7 @@ class ActionTurnTest {
         agent.send("有没有适合我的临床试验"); runCurrent()
         for (words in listOf("好，请逐条核对这一项", "再试一次，请核对…", "核对一下那个前列腺癌术后的试验")) {
             agent.send(words); runCurrent()
-            assertEquals("这项试验核对还在等您确认。", store.state.value.messages.last().text)
+            assertEquals("这个试验的核对还等你点同意。", store.state.value.messages.last().text)
         }
         assertTrue(selectionPrompts.all { trial in it })
         assertTrue(selectionHistory.first().flatMap { it.parts }.filterIsInstance<Part.Text>().any { title in it.text })
@@ -673,7 +673,7 @@ class ActionTurnTest {
         store.update { it.copy(tasks = it.tasks + task.copy(id = "other", conversationId = "other", title = "下载文件", goal = "下载文件")) }
         agent.send("停下"); runCurrent()
         assertEquals(listOf(task.conversationId), cancellations)
-        assertEquals("已请求停止这项手机任务，正在等手机确认。", store.state.value.messages.last().text)
+        assertEquals("正在停，等手机那边停下来。", store.state.value.messages.last().text)
 
         for (unsupported in listOf("这次核对要重跑一遍才能出结果，已在办理，好了告诉您。",
             "这份试验核对交由我处理", "这个预约我会替您落实", "已重新提交", "已经在核对", "正在办理")) {
@@ -696,7 +696,7 @@ class ActionTurnTest {
         agent.send("更正昨天的病程记录"); runCurrent()
         assertEquals(ActionReplyPolicy.busy, agent.preview.value)
         release.complete(Unit); runCurrent()
-        assertEquals("这轮没有办理新的操作。", store.state.value.messages.last().text)
+        assertEquals("这次没办新的事。", store.state.value.messages.last().text)
         assertTrue(store.state.value.operations.isEmpty())
     }
 
@@ -712,7 +712,7 @@ class ActionTurnTest {
         val agent = agent(store, registry) { _, _ -> call("booking_propose", proposalArgs) }
         agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
         val answer = store.state.value.messages.last()
-        assertEquals("下周一 8:00 没有号。可以约7:30、8:30、9:00，要约哪个？", answer.text)
+        assertEquals("下周一 8:00 没有号。能约7:30、8:30、9:00，约哪个？", answer.text)
         assertTrue(answer.cardIds.isEmpty())
         assertEquals(1, writes)
     }
@@ -741,21 +741,21 @@ class ActionTurnTest {
                     specs.any { it.name == "booking_propose" } -> call("booking_propose", proposalArgs)
                     receipt == legacy -> text("这轮没有可核实的办理结果。")
                     calls.last() != "sched_constraints" -> call("sched_constraints", "{}")
-                    else -> text("还可以约 8:30。")
+                    else -> text("还能约 8:30。")
                 }
             }
             agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
-            assertEquals("下周一 8:00 已约满，最近可约 7:30、8:30、9:00，要约哪个？", store.state.value.messages.last().text)
-            agent.send("那有哪些时段可以约"); runCurrent()
+            assertEquals("下周一 8:00 已约满，最近可约 7:30、8:30、9:00，约哪个？", store.state.value.messages.last().text)
+            agent.send("那有哪些时段能约"); runCurrent()
             val followup = store.state.value.messages.last().text
             assertEquals("2026-11-23 可约时段有 08:30。", followup)
             assertEquals(listOf("booking_propose", "sched_constraints"), calls)
         }
-        val policy = ActionReplyPolicy.Publication(request = "那有哪些时段可以约")
+        val policy = ActionReplyPolicy.Publication(request = "那有哪些时段能约")
         for (answer in listOf("您想约哪个时段？", "需要我帮您预约下周一吗？", "我来解释一下可约时段。", "可以先看看 8:30。")) {
-            assertEquals(answer, policy.finish(answer, "那有哪些时段可以约"))
+            assertEquals(answer, policy.finish(answer, "那有哪些时段能约"))
         }
-        assertEquals("还可以约 8:30。", policy.finish("这轮没有可核实的办理结果。还可以约 8:30。", "那有哪些时段可以约"))
+        assertEquals("还能约 8:30。", policy.finish("这轮没有可核实的办理结果。还能约 8:30。", "那有哪些时段能约"))
         assertFalse("这轮没有可核实的办理结果" in policy.finish("已经约好了。"))
     }
 
@@ -771,7 +771,7 @@ class ActionTurnTest {
                 if (name == "trial_match_result") return@snapshot McpResult("""{"ok":true,"today":"2026-11-21","server_time":"$time","data":{"runs":[{"trial_id":"$id","status":"already_current"}]}}""")
                 sent += args
                 if ("force" in args) McpResult("""{"ok":true,"data":{"trial_id":"$id","job_id":"new","status":"queued"}}""")
-                else McpResult("""{"ok":true,"server_time":"$time","data":{"trial_id":"$id","status":"already_current","completed_at":"2026-11-21T13:55:00+08:00","result_summary":"初步符合"},"card":"card_0123456789ab"}""")
+                else McpResult("""{"ok":true,"server_time":"$time","data":{"trial_id":"$id","status":"already_current","completed_at":"2026-11-21T13:55:00+08:00","result_summary":"可能符合"},"card":"card_0123456789ab"}""")
             }
         }
         store.update { it.copy(messages = listOf(PersonalMessage("p", "assistant", "核对了这项试验", 0, trialChoices = mapOf(id to "")))) }
@@ -781,14 +781,14 @@ class ActionTurnTest {
         }
         agent.send("再核对一次这个试验，我同意"); runCurrent()
         val current = store.state.value.messages.last()
-        assertEquals("这项试验5分钟前核对过，资料没有变化，结果是初步符合。如果您想重新核对，跟我说“重新核对”。", current.text)
+        assertEquals("这项试验5分钟前核对过，资料没有变化，结果是可能符合。想重来就跟我说「重新核对」。", current.text)
         assertTrue(current.cardIds.isEmpty())
         agent.send("核对第一项"); runCurrent()
         assertTrue("资料没有变化" in store.state.value.messages.last().text)
         val reruns = listOf("重新核对", "重新核对这个试验", "资料有更新，请重新发起一次核对，我同意", "资料有更新请再核对", "还是要重跑")
         for (words in reruns) {
             agent.send(words); runCurrent()
-            assertEquals("这项试验核对已排队。", store.state.value.messages.last().text)
+            assertEquals("这个试验排上队了，等着核对。", store.state.value.messages.last().text)
         }
         assertEquals(listOf(null, null) + reruns.map { JsonPrimitive(true) }, sent.map { it["force"] })
         assertTrue(PatientActions.parse("p", "我还是要重跑吗？", null).isEmpty())
@@ -805,10 +805,10 @@ class ActionTurnTest {
         val agent = agent(store, registry) { _, preview -> preview(fake); text(fake) }
         agent.send("好，请逐条核对这一项"); runCurrent()
         assertEquals(List(2) { ChatRequestOptions("trial_match_start", false) }, options)
-        assertEquals("您想核对哪一项试验？请告诉我名称或登记号。", store.state.value.messages.last().text)
+        assertEquals("核对哪个试验？告诉我名称或登记号。", store.state.value.messages.last().text)
         assertTrue(store.state.value.operations.isEmpty())
         for (claim in listOf(fake, "开始核对", "已提交", "已为您安排", "已经帮您安排", "正在核对", "已安排抽血",
-            "方案已经放在确认卡上", "提醒已设好，13:20 起来活动", "正在保存您的偏好", "已交给手机任务，结果出来后可在活动里查看。")) {
+            "方案已经放在确认卡上", "提醒好了，13:20 起来活动", "正在保存您的偏好", "我在后台办，好了告诉你。")) {
             val gate = ActionReplyPolicy.Publication()
             for (prefix in claim.indices.map { claim.take(it + 1) }) assertFalse(claim == gate.preview(prefix))
             assertFalse(claim == gate.finish(claim))
@@ -829,13 +829,13 @@ class ActionTurnTest {
             assertTrue(specs.all { it.name in setOf("mem_recall", "recall_history") })
             when (++steps) {
                 1 -> call("mem_recall", """{"query":"京剧"}""")
-                2 -> text("目前我无法确认之前的保存状态。")
+                2 -> text("我说不准之前记上没有。")
                 else -> text("您喜欢听京剧。")
             }
         }
         for (words in listOf("上回让你记的京剧，真的记下了吗", "我之前让你记过我喜欢听什么吗", "你知道我喜欢听什么吗")) {
             agent.send(words); runCurrent()
-            val expected = if (words.startsWith("你知道")) "您喜欢听京剧。" else "之前的记忆里有“喜欢听京剧”。本次查询使用的是本机记录。"
+            val expected = if (words.startsWith("你知道")) "您喜欢听京剧。" else "我记得的有：「喜欢听京剧」。"
             assertEquals(expected, store.state.value.messages.last().text)
         }
         for (words in listOf("怎么约", "怎么查", "预约呢", "预约流程挺复杂", "记住了您的建议", "有没有适合我的临床试验", "前列腺癌术后为什么要复查 PSA",
@@ -872,7 +872,7 @@ class ActionTurnTest {
         val question = "上回让你记的京剧，真的记下了吗"
         val result = Part.ToolResult("read", """{"ok":true,"data":{"items":[{"text":"喜欢听京剧。"}]}}""", false)
         val answer = ActionReplyPolicy.readAnswer(question, "mem_recall", result)
-        assertEquals("之前的记忆里有“喜欢听京剧”。", gate.finish("是的，记下了。", question, answer))
+        assertEquals("我记得的有：「喜欢听京剧」。", gate.finish("是的，记下了。", question, answer))
         assertNull(ActionReplyPolicy.readAnswer(question, "mem_recall", result.copy(isError = true)))
         val adapted = result.copy(content = """{"memory":"喜欢听京剧。"}""")
         assertTrue(ActionReplyPolicy.readAnswer(question, "recall_history", adapted).orEmpty().contains("喜欢听京剧"))
@@ -910,7 +910,7 @@ class ActionTurnTest {
         assertEquals(listOf("喝水", "走走", "起来活动"), sent)
         assertEquals(listOf("reminder_set", "delegate_task"), store.state.value.operations.takeLast(2).map { it.tool })
         assertEquals(listOf("打开美团看看附近药店，只看不下单"), started)
-        assertEquals("提醒已设好，11月21日 14:01 提醒您起来活动。\n已交给手机任务，结果出来后可在活动里查看。",
+        assertEquals("提醒好了，11月21日 14:01 提醒您起来活动。\n我在后台办，好了告诉你。",
             store.state.value.messages.last().text)
     }
 
@@ -1051,7 +1051,7 @@ class ActionTurnTest {
             }
             agent.send("有没有适合我的临床试验")
             runCurrent()
-            assertEquals(if (emptySuccess) "这次初筛没有返回候选试验。" else fallback,
+            assertEquals(if (emptySuccess) "这次没筛到合适的试验。" else fallback,
                 store.state.value.messages.single { it.role == "assistant" }.text)
             assertEquals(1, reads)
         }
@@ -1142,7 +1142,7 @@ class ActionTurnTest {
                 override suspend fun open() = ""
                 override suspend fun recall(query: String): String {
                     recalls++
-                    return "之前的记忆里有“$t11Title（$t11Id）”。本次查询使用的是本机记录。"
+                    return "我记得的有：「$t11Title（$t11Id）」。"
                 }
                 override suspend fun remember(text: String, users: List<PersonalMessage>) = error("Unexpected write")
             }
@@ -1208,7 +1208,7 @@ class ActionTurnTest {
                 classified("trial_start", "SLT-0002", confidence)
             }
             agent.send("能帮我逐个过一遍条件"); runCurrent()
-            val expected = if (confidence < 0.85) "您想让我查什么，或具体办理哪一项？" else "您指的是哪项试验？请告诉我名称或登记号。"
+            val expected = if (confidence < 0.85) "你想让我查什么，还是办什么事？" else "是哪个试验？告诉我名称或登记号。"
             assertEquals(expected, store.state.value.messages.last().text)
             assertTrue(store.state.value.operations.isEmpty())
         }
@@ -1256,7 +1256,7 @@ class ActionTurnTest {
         }
         agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
         assertEquals("2026-11-23", store.state.value.messages.last().schedule?.date)
-        agent.send("那有哪些时段可以约"); runCurrent()
+        agent.send("那有哪些时段能约"); runCurrent()
         assertEquals("2026-11-23 可约时段有 07:30、09:00。", store.state.value.messages.last().text)
         agent.send("下周一早上其他时间能约吗，给我看看可约的时间"); runCurrent()
         agent.send("约 9:00 吧"); runCurrent()
@@ -1280,7 +1280,7 @@ class ActionTurnTest {
         for (words in listOf("我现在去查", "马上帮您查", "这就查")) {
             val gate = ActionReplyPolicy.Publication()
             for (i in 1..words.length) assertFalse(gate.preview(words.take(i)).contains(words))
-            assertFalse(gate.finish(words, "那有哪些时段可以约").contains(words))
+            assertFalse(gate.finish(words, "那有哪些时段能约").contains(words))
         }
     }
 

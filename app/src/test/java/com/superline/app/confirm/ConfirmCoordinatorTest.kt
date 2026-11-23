@@ -232,7 +232,7 @@ class ConfirmCoordinatorTest {
                 agent.send("帮我约抽血")
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("看一下这次预约", card.summary.title)
-                assertEquals("在等您确认…", agent.preview.value)
+                assertEquals("等你确认…", agent.preview.value)
                 assertEquals(listOf(cardId), agent.pendingCards.value)
                 assertEquals(listOf(cardId), fetched)
                 val cards = CardRepository("patient", scope, {

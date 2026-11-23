@@ -61,6 +61,6 @@ class R2ProbeTaskPrivacyTest {
         val content = "结果".repeat(300) + marker
         val result = ConversationMcpResultStore(dirs, "conversation").save("superline", "tool", content)
         val file = File(dirs.workspace("conversation"), result.removePrefix("${SandboxPaths.WORKSPACE}/"))
-        assertEquals("结果".repeat(300) + "[凭证已隐藏]", file.readText())
+        assertEquals("结果".repeat(300) + "[已隐藏]", file.readText())
     }
 }

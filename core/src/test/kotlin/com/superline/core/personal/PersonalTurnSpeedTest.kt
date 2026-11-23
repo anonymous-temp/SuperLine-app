@@ -34,7 +34,7 @@ class PersonalTurnSpeedTest {
         }
         assertEquals(listOf("baseline", "ledger_query", "booking_submit", "trial_match_start", "status_read"), finished)
         assertEquals(calls.map { it.id }, paired)
-        assertEquals("在等您确认…", personalToolProgress("booking_submit"))
+        assertEquals("等你确认…", personalToolProgress("booking_submit"))
         assertTrue(personalToolProgress("ledger_query").contains("化验"))
     }
 

@@ -64,9 +64,9 @@ class ServerPersonalMemoryTest {
             assertEquals("京剧", args["query"]?.jsonPrimitive?.content)
             McpResult("兼容文本", structuredContent = Json.parseToJsonElement(responses.next()).jsonObject)
         }
-        assertEquals("之前的记忆里有“喜欢听京剧”。云端暂时没连上，先显示本机记录。", memory.recall("京剧"))
-        assertEquals("之前的记忆里有“喜欢听京剧”。这次查询已与云端核对。", memory.recall("京剧"))
-        assertEquals("没有找到相关的记忆。", memory.recall("京剧"))
+        assertEquals("我记得的有：「喜欢听京剧」。云端暂时没连上，先显示本机记录。", memory.recall("京剧"))
+        assertEquals("我记得的有：「喜欢听京剧」。这次查询已与云端核对。", memory.recall("京剧"))
+        assertEquals("我没记过这件事。", memory.recall("京剧"))
         assertTrue("想不起来" in memory.recall("京剧"))
     }
 
