@@ -334,7 +334,7 @@ class LabDocumentsTest {
             server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
             server.queueLab()
             val api = LabDocuments(
-                SuperlineClient(loopbackUrl("/").toString(), { FAKE_TOKEN }, uploadTimeoutSeconds = 1),
+                SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }, uploadTimeoutSeconds = 1),
                 LabDeclines({ journal[it].orEmpty() }, { owner, records -> journal[owner] = records }),
             )
             val proposal = api.read(server.uploadUrl())
