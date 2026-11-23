@@ -93,6 +93,7 @@ class ActionTurnTest {
             "帮我记一下今天的打卡：夜尿三次，尿垫两片" to """{"pads":2,"nocturia":3}""",
             "盆底肌练了三组，请记入今天的打卡" to """{"pfmt_sets":3}""",
             "今日起夜一次，换了三片尿垫" to """{"nocturia":1,"pads":3}""",
+            "今天用垫两片，夜里上了两趟厕所" to """{"pads":2,"nocturia":2}""",
             "今天小便有点疼" to """{"symptoms":"小便有点疼"}""",
         )
         for ((words, json) in cases) {
@@ -136,19 +137,19 @@ class ActionTurnTest {
         val store = Store()
         val agent = agent(store, registry)
         for (words in listOf("今天用了两片垫，夜里起了两次", "我今天记过了吗", "今天打过卡没有？",
-            "查查我今天有没有打卡", "今天用垫记了几片？")) {
+            "查查我今天有没有打卡", "今天用垫记了几片？", "查一下今天的打卡记录")) {
             agent.send(words)
             runCurrent()
             val answer = store.state.value.messages.last().text
             assertTrue(answer, "用垫4片" in answer && "起夜2次" !in answer)
         }
-        assertEquals(listOf("checkin") + List(4) { "ledger_query" }, calls)
+        assertEquals(listOf("checkin") + List(5) { "ledger_query" }, calls)
         assertEquals(1, store.state.value.operations.size)
     }
 
     @Test fun r5QuestionsConditionalsAndReportedSpeechCannotWrite() {
         for (words in listOf("我今天记过了吗", "今天用了两片垫吗", "要是今天用了两片垫", "我爸今天用了两片垫",
-            "护士说今天夜尿两次", "今天打算练三组盆底肌", "今天用了两片垫，先别记")) {
+            "护士说今天夜尿两次", "今天打算练三组盆底肌", "今天做了三组", "今天用了两片垫，先别记")) {
             assertTrue(words, PatientActions.parse("u", words, time.toLocalDate()).isEmpty())
         }
         assertEquals("ledger_query", ActionClassifier.readTool("我今天记过了吗"))
