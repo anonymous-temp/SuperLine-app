@@ -190,14 +190,14 @@ internal object PatientActions {
         val clauses = splitReminder.split(cmd).filter(String::isNotBlank)
         if (clauses.any { reminder.matches(command(it)) }) {
             if (!clauses.all { reminder.matches(command(it)) }) {
-                return listOf(ActionIntent(id, 0, "reminder_set", clarification = "请分别说一下每条提醒的时间和事项。"))
+                return listOf(ActionIntent(id, 0, "reminder_set", clarification = "几个提醒请一条一条说：什么时候、什么事。"))
             }
             return clauses.mapIndexed { i, clause ->
                 val (amount, unit, target) = reminder.matchEntire(command(clause))!!.destructured
                 val value = whole(amount)?.toLong()?.times(if (unit.endsWith("小时")) 60 else 1)
                 val reason = when {
-                    value == null || value !in 1L..1440L -> "请告诉我 1 到 1440 分钟之间的提醒时间。"
-                    target.isBlank() || target.length > 80 -> "您想让我提醒什么事？"
+                    value == null || value !in 1L..1440L -> "提醒时间要在 1 分钟到 24 小时以内。"
+                    target.isBlank() || target.length > 80 -> "提醒你什么事？"
                     else -> null
                 }
                 ActionIntent(id, i, "reminder_set", buildJsonObject {
@@ -207,11 +207,11 @@ internal object PatientActions {
         }
         DailyCheckin.intent(id, cmd, actionWords, today)?.let { return listOf(it) }
         if (cmd in setOf("记住", "记一下", "记下来")) return listOf(ActionIntent(id, 0, "remember",
-            clarification = "您想让我记住哪一项？"))
+            clarification = "你想让我记哪件事？"))
         val preference = memory.matchEntire(cmd)?.groupValues?.get(1)
             ?: Regex("(.+?)[，, ]+(?:记住|记一下)").matchEntire(cmd)?.groupValues?.get(1)
         if (preference != null && preference.length > 190) return listOf(ActionIntent(id, 0, "remember",
-            clarification = "请单独说一下最想记住的那一项。"))
+            clarification = "一次说一件要记的事就行。"))
         if (preference != null) return listOf(ActionIntent(id, 0, "remember", field("text", preference.trim())))
         if ((phone.matches(cmd) || nativeCommand.matches(clean(actionWords)) || webOrFile.matches(clean(actionWords))) &&
             (!medicalCommand.containsMatchIn(cmd) || "闹钟" in cmd)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", clean(actionWords))))
@@ -228,7 +228,7 @@ internal object PatientActions {
             val body = clockWords.find(target)?.let { target.substring(it.range.last + 1).trim() }.orEmpty()
             if (slot != null && body.isNotBlank() && body.length <= 80) return listOf(ActionIntent(id, 0, "reminder_set",
                 buildJsonObject { put("at", "${slot.first}T${slot.second}:00+08:00"); put("text", body) }))
-            return listOf(ActionIntent(id, 0, "reminder_set", clarification = "您想哪天几点提醒，提醒什么事？"))
+            return listOf(ActionIntent(id, 0, "reminder_set", clarification = "哪天几点提醒你、提醒什么？"))
         }
         return emptyList()
     }

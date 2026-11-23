@@ -19,7 +19,7 @@ fun visibleToolText(text: String, streaming: Boolean = false): String {
     return if (streaming) partialToolPrefix.replace(safe, "") else safe
 }
 
-fun safeConfirmationText(text: String) = confirmationToken.replace(text, "[凭证已隐藏]")
+fun safeConfirmationText(text: String) = confirmationToken.replace(text, "[已隐藏]")
 
 fun safeConfirmationJson(value: JsonElement): JsonElement = when (value) {
     is JsonObject -> JsonObject(value.filterKeys { !it.equals(TOKEN_KEY, ignoreCase = true) }

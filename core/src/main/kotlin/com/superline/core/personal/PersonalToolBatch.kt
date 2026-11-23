@@ -33,14 +33,14 @@ internal suspend fun dispatchPersonalTools(
 }
 
 internal fun personalToolProgress(name: String): String = when (name) {
-    "ledger_query", "ledger_timeline", "baseline" -> "在查您最近的化验和记录…"
-    "health_overview", "status_read", "patient_snapshot" -> "在查您最近的身体情况…"
-    "sched_constraints", "sched_rollout", "booking_propose" -> "在查可预约的时段…"
-    "booking_submit", "trial_match_start" -> "在等您确认…"
+    "ledger_query", "ledger_timeline", "baseline" -> "在查你最近的化验和记录…"
+    "health_overview", "status_read", "patient_snapshot" -> "在查你最近的身体情况…"
+    "sched_constraints", "sched_rollout", "booking_propose" -> "在查能约的时间…"
+    "booking_submit", "trial_match_start" -> "等你确认…"
     "trial_prescreen", "trial_match_result" -> "在查试验资料…"
-    "remember", "checkin", "ledger_add", "scale_submit", "ledger_correct" -> "在保存您的记录…"
+    "remember", "checkin", "ledger_add", "scale_submit", "ledger_correct" -> "在记…"
     "recall_history", "mem_recall" -> "在查以前的记录…"
     "news_for_me", "news_search" -> "在查最近的新进展…"
-    "delegate_task" -> "在启动任务…"
-    else -> "正在处理…"
+    "delegate_task" -> "在交给手机办…"
+    else -> "正在办…"
 }

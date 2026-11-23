@@ -74,7 +74,7 @@ internal object DailyCheckin {
         if (!recognized && values.isEmpty() && !checkinLabel.containsMatchIn(instruction.replaceFirst(cmd, ""))) return null
         val bound = if (incomplete) null else bindPatientRecord("checkin", JsonObject(values), PatientWriteTurn(id, words, today))
         return ActionIntent(id, 0, "checkin", JsonObject(bound?.minus("source_text").orEmpty()), words = cmd,
-            clarification = if (bound == null) "请说一下要打卡的日期和情况，例如用了几片垫、起夜几次或哪里不舒服。" else null)
+            clarification = if (bound == null) "哪天、什么情况？比如用了几片垫、起夜几次、哪里不舒服。" else null)
     }
 
     fun receipt(intent: ActionIntent, data: JsonObject): ActionReceipt {
@@ -101,7 +101,7 @@ internal object DailyCheckin {
     }
 
     fun readAnswer(date: LocalDate, data: JsonObject?): String {
-        val facts = data?.get("facts") as? JsonArray ?: return "暂时无法核实这一天的打卡记录。"
+        val facts = data?.get("facts") as? JsonArray ?: return "这天的打卡记录现在查不到。"
         val records = facts.filterIsInstance<JsonObject>().mapNotNull { row ->
             if (row.wireString("observed_at")?.take(10) != date.toString()) return@mapNotNull null
             val key = points.entries.find { it.value == row.wireString("point") }?.key ?: return@mapNotNull null
@@ -109,9 +109,9 @@ internal object DailyCheckin {
             description(key, value)
         }
         return when {
-            records.isNotEmpty() -> "$date 查到的打卡记录有：${records.joinToString("、")}。"
-            facts.size >= 50 || data["truncated"] == JsonPrimitive(true) -> "暂时无法确认这一天有没有打卡。"
-            else -> "$date 没有查到打卡记录。"
+            records.isNotEmpty() -> "$date 记过的有：${records.joinToString("、")}。"
+            facts.size >= 50 || data["truncated"] == JsonPrimitive(true) -> "说不准这天打过卡没有。"
+            else -> "$date 没有打卡记录。"
         }
     }
 

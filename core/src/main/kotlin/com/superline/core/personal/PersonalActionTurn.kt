@@ -48,10 +48,10 @@ internal class PersonalActionTurn(
 
     suspend fun run(intent: ActionIntent): String {
         intent.clarification?.let { return it }
-        if (intent.tool == "trial_match_start" && confirmationPending()) return "已有一项操作等待您确认。"
+        if (intent.tool == "trial_match_start" && confirmationPending()) return "还有一张确认卡等你点。"
         if (intent.tool.startsWith("trial_match")) return resolveTrial(intent)
         if (intent.tool == "ledger_query") {
-            val date = recordQueryDate(intent.words, today) ?: return "请告诉我要查哪一天的打卡记录。"
+            val date = recordQueryDate(intent.words, today) ?: return "要查哪天的打卡记录？"
             val result = readEnvelope("ledger_query", buildJsonObject {
                 put("since", date.toString())
                 put("limit", 50)
@@ -61,9 +61,9 @@ internal class PersonalActionTurn(
         if (intent.tool == "cancel_task") {
             val target = intent.args.wireString("task_id")
             val tasks = store.state.value.tasks.filter { !it.terminal && (target == null || target == it.id) }
-            if (target != null && tasks.isEmpty()) return "刚才那项任务已不在进行中。"
-            val task = tasks.singleOrNull() ?: return if (tasks.isEmpty()) "当前没有进行中的手机任务。"
-                else "有多项任务在进行，请在要停止的任务卡上点停止。"
+            if (target != null && tasks.isEmpty()) return "刚才那件事已经不在办了。"
+            val task = tasks.singleOrNull() ?: return if (tasks.isEmpty()) "手机上现在没有在办的事。"
+                else "有几件事在办，要停哪件，就在那件的卡片上点停止。"
             return perform(intent.copy(args = buildJsonObject { put("task_id", task.id) }))
         }
         if (intent.tool == "delegate_task" && requiresPhoneAccess(intent.args.wireString("goal").orEmpty())) {
@@ -71,7 +71,7 @@ internal class PersonalActionTurn(
             val initial = service?.value
             if (service != null && initial?.enabled == true && !initial.connected &&
                 withTimeoutOrNull(5_000L) { service.first { it.connected } } == null) {
-                return "手机操作服务正在重新连接，请稍后再说一次"
+                return "手机正在重新连上，过一会儿再说一次。"
             }
         }
         return perform(intent)
@@ -99,7 +99,7 @@ internal class PersonalActionTurn(
         }
         val query = buildJsonObject { (ref ?: mentioned)?.let { put("trial_id", it) } }
         if (original.tool == "trial_match_result") {
-            val spec = tools.singleOrNull { it.name == original.tool } ?: return "现在取不到核对进度。"
+            val spec = tools.singleOrNull { it.name == original.tool } ?: return "现在查不到核对进度。"
             // Request the named reader, then pin its reference even if the model answers with prose.
             try { choose(original.copy(args = query), spec, false) } catch (_: ModelError) { }
         }
@@ -114,17 +114,17 @@ internal class PersonalActionTurn(
         if (original.tool == "trial_match_result" || retryOnly) {
             if ((original.tool == "trial_match_result" || priorTrials.isEmpty() && explicit.isEmpty()) &&
                 data?.completeTrialRuns() != true)
-                return "暂时查不到完整的核对记录。"
+                return "核对记录还不全，现在查不到。"
             if (retryOnly && known.isEmpty() && priorTrials.isEmpty() && explicit.isEmpty() && verifiedMention == null)
-                return "还查不到此前要重试的试验，请告诉我试验名称或登记号。"
+                return "没找到你要重试的是哪个试验，告诉我名称或登记号。"
             if (retryOnly && known.size > 1 && explicit.isEmpty() && original.words == "再试一次")
-                return "此前有多项核对，您要重试哪一项？请告诉我登记号。"
-            if (known.size > 1 && ref == null && explicit.isEmpty() && reviewedChoices.size != 1) return "您想核对哪项试验？请告诉我登记号。"
+                return "之前核对过好几个，重试哪个？告诉我登记号。"
+            if (known.size > 1 && ref == null && explicit.isEmpty() && reviewedChoices.size != 1) return "核对哪个试验？告诉我登记号就行。"
             if (original.tool == "trial_match_result") {
                 val target = ref ?: verifiedMention ?: reviewedChoices.singleOrNull() ?: known.singleOrNull()
-                    ?: return "暂时查不到这项核对的进度。"
+                    ?: return "这个核对的进度现在查不到。"
                 val row = records.firstOrNull { it.wireString("trial_id") == target }
-                if (row == null) return "暂时查不到这项核对的进度。"
+                if (row == null) return "这个核对的进度现在查不到。"
                 focusedTrial = target
                 trialReferences = mapOf(target to row.wireString("title").orEmpty())
                 val receipt = ActionReplyPolicy.trial(row, target, row.wireString("status") == "awaiting_confirmation")
@@ -133,7 +133,7 @@ internal class PersonalActionTurn(
                 val result = row["result"] as? JsonObject
                 val summary = row.wireString("result_summary") ?: row.wireString("summary") ?: result?.wireString("summary")
                     ?: when (row.wireString("verdict") ?: result?.wireString("verdict")) {
-                        "eligible", "met" -> "初步符合"
+                        "eligible", "met" -> "可能符合"
                         "ineligible", "not_met" -> "不符合"
                         "uncertain", "unknown" -> "待确认"
                         else -> null
@@ -179,22 +179,22 @@ internal class PersonalActionTurn(
                 val duration = when (elapsed) {
                     null -> ""
                     0L -> "（刚开始）"
-                    else -> "（已 ${elapsed} 分钟）"
+                    else -> "（已经 ${elapsed} 分钟）"
                 }
-                return "这项核对还在进行$duration，出结果后如需重新核对再跟我说。"
+                return "还在核对$duration，出了结果想重来再跟我说。"
             }
             return ActionReplyPolicy.sentence(original, stage)
         }
         if (retryOnly && tools.any { it.name == "trial_match_result" } && data?.completeTrialRuns() != true)
-            return "暂时查不到完整的核对记录。"
+            return "核对记录还不全，现在查不到。"
         val intent = original.copy(trialCandidates = selection.takeIf { target != null }.orEmpty())
         return perform(intent, latest?.wireString("job_id"), canRecover = data?.completeTrialRuns() == true)
     }
 
     private suspend fun perform(intent: ActionIntent, previousJob: String? = null, canRecover: Boolean = false): String {
         val spec = tools.singleOrNull { it.name == intent.tool }
-            ?: return "当前无法使用这项功能。"
-        if (owner == null || !current()) return "当前无法确认这项功能的使用状态。"
+            ?: return "这个现在用不了。"
+        if (owner == null || !current()) return "现在说不准这个能不能用。"
         val booking = intent.tool == "booking_propose"
         val date = if (booking) ScheduleBinding.date(intent.words, today, priorSchedule) else null
         val time = if (booking) PatientActions.explicitTime(intent.words) else null
@@ -206,9 +206,9 @@ internal class PersonalActionTurn(
                 putJsonArray("services") { services.forEach { add(it) } }
             }
             val data = readEnvelope("sched_constraints", query)?.get("data") as? JsonObject
-                ?: return "暂时查不到 $date 的可约时段。"
+                ?: return "$date 能约的时间现在查不到。"
             ScheduleBinding.availableProposal(data, date, services, intent.words)
-                ?: return "$date 没有查到符合要求的时段，您想换到哪一天？"
+                ?: return "$date 没有合适的时间，想换哪天？"
         } else null
         val contextual = intent.tool in setOf("booking_propose", "trial_match_start")
         val needsQuestion = when (intent.tool) {
@@ -264,8 +264,8 @@ internal class PersonalActionTurn(
         }
         question?.let { return it }
         if (selected == null && needsQuestion && intent.tool == "trial_match_start")
-            return "您想核对哪一项试验？请告诉我名称或登记号。"
-        if (selected == null && needsQuestion && booking) return "您想约哪一天、几点的哪个项目？"
+            return "核对哪个试验？告诉我名称或登记号。"
+        if (selected == null && needsQuestion && booking) return "想约哪天几点、约什么？"
         if (selected == null) return ActionReplyPolicy.sentence(intent, ActionReceipt("missing"))
         // Force belongs to the patient's explicit instruction, never to model-generated parameters.
         val call = if (intent.tool == "trial_match_start" && (intent.force || PatientActions.forceTrial(intent.words))) {
@@ -352,7 +352,7 @@ private fun clarificationChoice(spec: ToolSpec): ToolSpec {
     val properties = buildJsonObject {
         putJsonObject("clarification") {
             put("type", "string")
-            put("description", "缺少预约时段或无法确定所指试验时，只填一句中文追问。")
+            put("description", "缺少预约时段或无法确定所指试验时，只填一句口语追问，用“你”，比如“想约哪天几点？”。")
         }
     }
     val shape = buildJsonObject {

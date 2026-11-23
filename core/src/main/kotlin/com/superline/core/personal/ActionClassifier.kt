@@ -38,7 +38,7 @@ internal object ActionClassifier {
         focusedTrial: String?, schedule: ScheduleEvidence?, tasks: List<String>, today: LocalDate?, log: (String) -> Unit,
     ): ActionIntent? {
         val words = patient.text
-        fun ask(message: String = "您想让我查什么，或具体办理哪一项？") =
+        fun ask(message: String = "你想让我查什么，还是办什么事？") =
             ActionIntent(patient.id, 0, "", clarification = message)
         val data = buildJsonObject {
             put("request", words)
@@ -89,25 +89,25 @@ internal object ActionClassifier {
                 val id = choices.singleOrNull() ?: focusedTrial?.takeIf {
                     it in choices && (force || action == "trial_result") && !PatientActions.hasOrdinal(words)
                 }
-                if (choices.size > 1 && id == null || target != null && id != target) return ask("您指的是哪项试验？请告诉我名称或登记号。")
+                if (choices.size > 1 && id == null || target != null && id != target) return ask("是哪个试验？告诉我名称或登记号。")
                 intent(if (action == "trial_result") "trial_match_result" else "trial_match_start")
                     .copy(force = action == "trial_start" && force && rerun.containsMatchIn(words))
             }
             "stop_task" -> {
                 val id = tasks.singleOrNull() ?: target?.takeIf { it in tasks && it in words }
-                if (id == null || target != null && target != id) ask("您想停止哪一项手机任务？")
+                if (id == null || target != null && target != id) ask("要停手机上的哪件事？")
                 else intent("cancel_task", buildJsonObject { put("task_id", id) })
             }
             "delegate" -> if (target != null && target in words)
-                intent("delegate_task", buildJsonObject { put("goal", words) }) else ask("您想让手机办理哪一项任务？")
+                intent("delegate_task", buildJsonObject { put("goal", words) }) else ask("想让手机帮你办什么？")
             "remember" -> if (target != null && target in words && target.length <= 190)
-                intent("remember", buildJsonObject { put("text", target) }) else ask("您想让我记住哪一项？")
+                intent("remember", buildJsonObject { put("text", target) }) else ask("你想让我记哪件事？")
             "reminder" -> {
-                if (target == null || target !in words) return ask("您想在什么时候提醒什么事？")
+                if (target == null || target !in words) return ask("什么时候提醒你、提醒什么？")
                 val delay = Regex("([0-9一二两三四五六七八九十百]+)\\s*(分钟|小时)(?:以|之)?后").findAll(words).singleOrNull()
                 val command = if (delay != null) delay.value + "提醒我" + target else
                     "提醒我" + listOfNotNull(body.wireString("date"), body.wireString("time")).filter { it in words }.joinToString("") + target
-                PatientActions.parse(patient.id, command, today).singleOrNull() ?: ask("您想在什么时候提醒什么事？")
+                PatientActions.parse(patient.id, command, today).singleOrNull() ?: ask("什么时候提醒你、提醒什么？")
             }
             else -> ask()
         }

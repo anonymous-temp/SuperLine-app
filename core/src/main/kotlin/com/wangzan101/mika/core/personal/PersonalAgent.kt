@@ -246,9 +246,9 @@ class PersonalAgent(
                         ActionReplyPolicy.sentence(intent, op?.receipt ?: ActionReceipt("missing"))
                     }
                 }.joinToString("\n")
-                completePersonalTurn(s, pending, entry("assistant", evidence.ifBlank { "暂时无法确认上次的办理结果。" }), null)
+                completePersonalTurn(s, pending, entry("assistant", evidence.ifBlank { "说不准上次办成没有。" }), null)
             } else s.copy(messages = s.messages.map { it.copy(handled = true) } +
-                entry("assistant", "上次的回复中断了。聊天记录已保留，你可以接着说；已有任务可在活动里查看。", error = true, systemType = "interrupted"))
+                entry("assistant", "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。", error = true, systemType = "interrupted"))
         }
         scope.launch {
             // Super-Line: Keep patient turns and replayable assistant follow-ups on one queue.
@@ -605,7 +605,7 @@ class PersonalAgent(
                     // Super-Line: The date also applies to a read selected in the ordinary chat loop.
                     val call = if (requested.name == "sched_constraints" && actionOwner != null) {
                         val date = boundDay ?: ScheduleBinding.date(latestPatient.text, today, priorSchedule)
-                            ?: return Part.ToolResult(requested.id, jsonResult("error", "请先确定要查询的日期。"), true)
+                            ?: return Part.ToolResult(requested.id, jsonResult("error", "先说一下要查哪天。"), true)
                         val args = parseObject(requested.argsJson) ?: return Part.ToolResult(requested.id, "参数无效", true)
                         requested.copy(argsJson = JsonObject(args + ("date" to JsonPrimitive(date.toString()))).toString())
                     } else requested
@@ -638,7 +638,7 @@ class PersonalAgent(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            Part.ToolResult(call.id, jsonResult("error", if (local) e.message ?: "操作未完成" else "现在取不到查询结果"), true)
+                            Part.ToolResult(call.id, jsonResult("error", if (local) e.message ?: "操作未完成" else "现在查不到"), true)
                         }
                     }.copy(callId = call.id)
                 }
@@ -680,12 +680,12 @@ class PersonalAgent(
                     if (date == null) {
                         clarifiesMessage = latestPatient.id
                         clarifiesTool = single.tool
-                        finish("您想查哪一天的可约时段？")
+                        finish("想查哪天能约？")
                         return@withTimeout
                     }
                     val spec = reads?.specs?.singleOrNull { it.name == single.tool }
                     if (spec == null || !sameSession()) {
-                        finish("现在取不到可约时段。")
+                        finish("现在查不到能约的时间。")
                         return@withTimeout
                     }
                     // Both accepted arguments are bound locally even if the named selection returns only prose.
@@ -701,11 +701,11 @@ class PersonalAgent(
                     val envelope = result?.takeUnless { it.isError }?.let { parseObject(it.content) }
                     val data = envelope?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject
                     if (data == null || !sameSession() || data.wireString("date")?.let { it != date.toString() } == true) {
-                        finish("现在取不到这一天的可约时段。")
+                        finish("这天能约的时间现在查不到。")
                     } else {
                         val times = ScheduleBinding.times(data, date.toString(), service)
                         nextSchedule = ScheduleEvidence(date.toString(), service, times, boundServices)
-                        val answer = if (times.isNotEmpty()) "${date} 可约时段有 ${times.joinToString("、")}。" else {
+                        val answer = if (times.isNotEmpty()) "${date} 能约的时间有：${times.joinToString("、")}。" else {
                             // The live service may return a calendar grouped by department. Answer from this receipt alone.
                             val prompt = "只依据这条排期回执回答 ${date} 的可约时段。资料不足就说明，不要承诺稍后查询。"
                             val replyText = requireModel().complete(prompt, listOf(Message(Role.User, listOf(Part.Text(
@@ -805,10 +805,10 @@ class PersonalAgent(
                         val call = Part.ToolCall("read_" + UUID.randomUUID(), reader.name, jsonResult("query", term))
                         val result = if (sameSession()) toolResult(call, reader.name == "recall_history") else null
                         val answer = if (sameSession() && result != null) ActionReplyPolicy.readAnswer(memoryQuestion, reader.name, result, recallRequested = true) else null
-                        finish(answer ?: "现在取不到相关的记忆，请稍后再试。")
+                        finish(answer ?: "现在查不到，等会儿再问我。")
                         return@withTimeout
                     }
-                    finish("现在取不到相关的记忆，请稍后再试。")
+                    finish("现在查不到，等会儿再问我。")
                     return@withTimeout
                 }
                 // Super-Line: Even an unfamiliar paraphrase cannot close a recognized command with
@@ -871,13 +871,13 @@ class PersonalAgent(
                             return@repeat
                         }
                         _preview.value = ActionReplyPolicy.busy
-                        finish(if (actionAttempted) "这项额外操作没有办理。" else "这轮没有办理新的操作。")
+                        finish(if (actionAttempted) "另外那件事我没办。" else "这次没办新的事。")
                     } else if (previousMemory != null && (calls.any { it.name == "remember" } ||
                             !memorySaved && calls.isNotEmpty() || calls.isEmpty() && raw.isBlank())) {
-                        finish(memoryFeedback?.wireString("result") ?: memoryFeedback?.wireString("error") ?: "这次没能保存记忆。")
+                        finish(memoryFeedback?.wireString("result") ?: memoryFeedback?.wireString("error") ?: "这次没记上。")
                     } else if (calls.isEmpty()) {
                         finish(when {
-                            missingWriteReceipt() -> if (actionAttempted) "暂时无法确认这项请求的办理结果。" else "这轮没有办理新的操作。"
+                            missingWriteReceipt() -> if (actionAttempted) "暂时无法确认这项请求的办理结果。" else "这次没办新的事。"
                             deniedApp != null -> phoneAdvice(raw)
                             actionOwner != null -> publication.finish(raw, question, readAnswer)
                             else -> raw

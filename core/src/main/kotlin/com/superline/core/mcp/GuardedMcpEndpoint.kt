@@ -74,10 +74,10 @@ class GuardedMcpEndpoint(
     }
 
     override suspend fun call(name: String, arguments: JsonObject): McpResult {
-        if (!allowTool(name)) return failure("这项操作当前不可用。")
+        if (!allowTool(name)) return failure("这个现在用不了。")
         val annotation = catalogue[name]?.singleOrNull()?.annotations
         if (annotation == null || annotation.malformedRisk) {
-            return failure("暂时无法确认这项操作，请重新同步后再试。")
+            return failure("现在确认不了，等一会儿再试。")
         }
         val kind = protected[name]
         if (kind == null && annotation.superlineConfirm != true) {
@@ -87,19 +87,19 @@ class GuardedMcpEndpoint(
                 if (annotation.readOnlyHint != true) afterWrite()
             }
             coroutineContext.ensureActive()
-            if (!allowTool(name)) return failure("这项操作当前不可用。")
+            if (!allowTool(name)) return failure("这个现在用不了。")
             val text = (result.structuredContent ?: parseObject(result.text))
                 ?.let { safeConfirmationJson(it).toString() } ?: safeConfirmationText(result.text)
             return McpResult(text, result.isError, result.costUnits, transportFailure = result.transportFailure)
                 .also { onResult(name, it) }
         }
         if (kind == null || annotation.superlineConfirm != true || annotation.readOnlyHint == true) {
-            return failure("暂时无法确认这项操作，请重新同步后再试。")
+            return failure("现在确认不了，等一会儿再试。")
         }
         val run = coroutineContext[ConfirmInvocation]?.run
             ?: return failure(ConfirmFeedback.NoCard)
         val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
-            ?: return failure("确认项目编号有误。")
+            ?: return failure("这次确认对不上，没提交。")
         val dispatch = coroutineContext[ActionDispatch]
         val requestId = dispatch?.requestId ?: if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
         val force = kind == ConfirmKind.Trial && arguments["force"] == JsonPrimitive(true)

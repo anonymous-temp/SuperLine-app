@@ -84,7 +84,7 @@ object ActionReplyPolicy {
     fun stockCardText(text: String, medicalRequest: Boolean): String {
         val medical = medicalRequest || medicalCardRequest(text)
         val unsupported = if (medical) claim(text) else "卡" in text && claim(text, cardWords)
-        return if (unsupported) "请在小茵对话里办理预约或试验核对。" else text
+        return if (unsupported) "约检查、核对试验，请回到和小茵的聊天里说。" else text
     }
 
     private val medicalContext = Regex("临床试验|试验|入组|入选|抽血|采血|验血|复诊|注射|打针|医院|就诊")
@@ -97,11 +97,11 @@ object ActionReplyPolicy {
             .filter { it.isNotEmpty() && !stopDraft.containsMatchIn(it) && !unsupported(it) }
         val status = when (active) {
             0 -> ""
-            1 -> "刚才交给手机的那个任务还在进行，要停下吗？"
-            else -> "还有多项相关手机任务在进行。要停止哪项，可以在对应任务卡上选择。"
+            1 -> "刚才让手机办的事还在办，要停吗？"
+            else -> "手机上还有几件事在办。要停哪件，就在那件的卡片上点停止。"
         }
         return (listOf(status) + instructions).filter(String::isNotBlank).joinToString("\n")
-            .ifEmpty { "这次没有打开新的手机任务。" }
+            .ifEmpty { "这次没让手机去办新的事。" }
     }
 
     private fun asksAboutMemory(question: String) = PatientActions.memoryQuestion(question) || "记忆" in question
@@ -129,7 +129,7 @@ object ActionReplyPolicy {
             if (text.isNotEmpty() && !unverified(text)) return text
             if (question == null && readAnswer == null && draft.isBlank()) return draft
             if (!readAnswer.isNullOrBlank()) return readAnswer
-            if (question == null) return "我还没有可核实的记录，暂时无法确认这件事是否办成。"
+            if (question == null) return "我这边查不到记录，说不准办成没有。"
             // Only an independent memory answer can survive removal of an unsupported write claim.
             // Other clauses may depend on it (for example, instructions to attend a nonexistent booking).
             if (asksAboutMemory(question) || "喜欢" in question) {
@@ -137,7 +137,7 @@ object ActionReplyPolicy {
                     .findAll(text).map { it.groupValues[1] }.firstOrNull { !unverified(it) }
                 if (preference != null) return "$preference。"
             }
-            return if (asksAboutMemory(question)) "目前我无法确认之前的保存状态。" else noReadRecord
+            return if (asksAboutMemory(question)) "我说不准之前记上没有。" else noReadRecord
         }
     }
 
@@ -157,9 +157,9 @@ object ActionReplyPolicy {
             val trials = trialChoices(data)
             if (trials.isNotEmpty()) {
                 val names = trials.entries.joinToString("、") { (id, title) -> if (title.isBlank()) id else "$title（$id）" }
-                return "初筛返回的试验有：$names。是否适合入组，还需研究医生确认。"
+                return "初步筛到这几个试验：$names。能不能参加，要研究医生定。"
             }
-            if (data["trials"] == JsonArray(emptyList())) return "这次初筛没有返回候选试验。"
+            if (data["trials"] == JsonArray(emptyList())) return "这次没筛到合适的试验。"
         }
         if (tool == "mem_recall" && (recallRequested || asksAboutMemory(question) || "喜欢" in question)) {
             return memoryRecallAnswer(envelope)
@@ -178,8 +178,8 @@ object ActionReplyPolicy {
         val summary = envelope.wireString("say")?.takeIf { it.isNotBlank() && noReadRecord !in it && !unsupported(it) }
         return when {
             summary != null -> summary
-            CardMarkers.fromTool(envelope).isNotEmpty() -> "可以在下方卡片查看本次查询结果。"
-            payload != JsonNull && (data == null || data.keys.any { it != "truncated" }) -> "查询已有结果，暂时无法从中确认更多细节。"
+            CardMarkers.fromTool(envelope).isNotEmpty() -> "结果在下面的卡片里。"
+            payload != JsonNull && (data == null || data.keys.any { it != "truncated" }) -> "查到了，但看不出更多细节。"
             else -> null
         }
     }
@@ -192,14 +192,14 @@ object ActionReplyPolicy {
         val rows = data["items"] as? JsonArray ?: return null
         val items = rows.filterIsInstance<JsonObject>().mapNotNull { it.wireString("text")?.takeIf(String::isNotBlank) }
         if (rows.isNotEmpty() && items.isEmpty()) return null
-        val answer = if (items.isEmpty()) "没有找到相关的记忆。" else
-            "之前的记忆里有" + items.take(3).joinToString("、") { "“${it.take(200).trimEnd('。')}”" } + "。"
+        val answer = if (items.isEmpty()) "我没记过这件事。" else
+            "我记得的有：" + items.take(3).joinToString("") { "「${it.take(200).trimEnd('。')}」" } + "。"
         val source = data.wireString("source") ?: data.wireString("read_source")
         val warnings = (envelope["warnings"] as? JsonArray).orEmpty().filterIsInstance<JsonPrimitive>().map { it.content }
         val note = (listOfNotNull(data.wireString("source_label"), envelope.wireString("say"), source) + warnings)
             .firstOrNull { "云端" in it || "本机" in it || "本地" in it || "平台" in it }?.take(300) ?: when {
-                source in setOf("local", "local_only", "local_mirror", "mirror") || data["local_only"] == JsonPrimitive(true) -> "本次查询使用的是本机记录。"
-                data["cloud_verified"] == JsonPrimitive(true) || source in setOf("platform", "cloud", "platform_readable") -> "这次查询已与云端核对。"
+                source in setOf("local", "local_only", "local_mirror", "mirror") || data["local_only"] == JsonPrimitive(true) -> ""
+                data["cloud_verified"] == JsonPrimitive(true) || source in setOf("platform", "cloud", "platform_readable") -> ""
                 else -> ""
             }
         return com.superline.core.mcp.safeConfirmationText(answer + note)
@@ -317,7 +317,7 @@ object ActionReplyPolicy {
             status == "done") {
             val result = data["result"] as? JsonObject
             val verdict = when (data.wireString("verdict") ?: result?.wireString("verdict")) {
-                "eligible", "met" -> "初步符合"
+                "eligible", "met" -> "可能符合"
                 "ineligible", "not_met" -> "不符合"
                 "uncertain", "unknown" -> "待确认"
                 else -> null
@@ -348,58 +348,58 @@ object ActionReplyPolicy {
         return when (receipt.stage) {
             "set", "existing" -> {
                 val due = receipt.at?.let { runCatching { OffsetDateTime.parse(it) }.getOrNull() }
-                    ?: return "暂时无法确认提醒时间。"
+                    ?: return "不确定提醒设在几点了。"
                 val time = due.withOffsetSameInstant(ZoneOffset.ofHours(8))
                     .format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
-                val label = if (receipt.stage == "existing") "已有提醒" else "提醒已设好"
-                "$label，$time 提醒您$target。"
+                val label = if (receipt.stage == "existing") "这个提醒之前就有" else "提醒好了"
+                "$label：$time 提醒你$target。"
             }
-            "daily_recorded" -> "已记入病程，${receipt.at}：${receipt.detail}。"
-            "existing_checkin" -> "${receipt.at} 已有记录：${receipt.detail}。本次没有新增打卡项，如需修改请说更正。"
-            "already_recorded" -> "这天已有记录，用了${receipt.value}片垫子。"
-            "recorded" -> "已记入病程，这天用了${receipt.value}片垫子。"
-            "proposed" -> "预约方案已生成，尚未确认提交。"
+            "daily_recorded" -> "记下了，${receipt.at}：${receipt.detail}。"
+            "existing_checkin" -> "${receipt.at} 记过了：${receipt.detail}。这次没有新的，要改就说“更正”。"
+            "already_recorded" -> "这天记过了：用了 ${receipt.value} 片垫子。"
+            "recorded" -> "记下了，这天用了 ${receipt.value} 片垫子。"
+            "proposed" -> "时间排好了，还没约上，等你确认。"
             "booked" -> "已经约好了。"
             "declined" -> if (intent.tool.startsWith("booking")) "好，那先不约了。" else "好，那先不核对了。"
-            "stopped" -> "这项手机任务已停止。"
-            "stop_requested" -> "已请求停止这项手机任务，正在等手机确认。"
-            "handed_off" -> "已交给手机任务，结果出来后可在活动里查看。"
-            "awaiting_confirmation" -> if (PatientActions.repeatTrial(intent.words)) "请在同意卡上再次确认这项试验的核对。"
-                else "这项试验核对还在等您确认。"
-            "trial_queued" -> "这项试验核对已排队。"
-            "trial_running" -> "这项试验正在核对。"
-            "trial_existing" -> "这项试验已经核对过" + (receipt.detail?.let { "，上次结果为“$it”" } ?: "") +
-                "。如果您想重新核对，跟我说“重新核对”。"
-            "trial_current" -> "这项试验${receipt.at.orEmpty()}核对过，资料没有变化" +
-                (receipt.detail?.let { "，结果是${it.trimEnd('。')}" } ?: "") + "。如果您想重新核对，跟我说“重新核对”。"
-            "trial_done" -> "这项试验的核对已完成。"
-            "trial_failed" -> "这项试验的核对失败了。"
-            "Saving" -> "正在保存您的偏好。"
-            "PendingSync" -> "已接收您的偏好，正在等待同步。"
-            "Disabled" -> "长期记忆已关闭，可在记忆与技能里开启。"
-            "Accepted" -> "已接收您的偏好。"
-            "Readable" -> "已记住，可以在“我的记忆”里查看。"
-            "NotRemembered" -> "这条属于病程记录，本次没有存为偏好。"
-            "Clarify" -> "请明确告诉我要记住哪一项。"
-            "Unavailable" -> "长期记忆当前不可用。"
+            "stopped" -> "手机上的这件事停了。"
+            "stop_requested" -> "正在停，等手机那边停下来。"
+            "handed_off" -> "我在后台办，好了告诉你。"
+            "awaiting_confirmation" -> if (PatientActions.repeatTrial(intent.words)) "请在确认卡上再点一次同意。"
+                else "这个试验的核对还等你点同意。"
+            "trial_queued" -> "这个试验排上队了，等着核对。"
+            "trial_running" -> "这个试验正在核对。"
+            "trial_existing" -> "这个试验核对过了" + (receipt.detail?.let { "，上次结果是「$it」" } ?: "") +
+                "。想重来就跟我说「重新核对」。"
+            "trial_current" -> "这个试验${receipt.at.orEmpty()}核对过，资料没变" +
+                (receipt.detail?.let { "，结果是${it.trimEnd('。')}" } ?: "") + "。想重来就跟我说「重新核对」。"
+            "trial_done" -> "这个试验核对完了。"
+            "trial_failed" -> "这个试验没核对成。"
+            "Saving" -> "正在记。"
+            "PendingSync" -> "记下了，过一会儿能在「我的记忆」里看到。"
+            "Disabled" -> "记忆功能关着，在设置的「记忆与技能」里能打开。"
+            "Accepted" -> "好，记下了。"
+            "Readable" -> "记下了，在「我的记忆」里能看到。"
+            "NotRemembered" -> "这是身体情况上的事，没放进记忆。"
+            "Clarify" -> "你想让我记哪件事？"
+            "Unavailable" -> "现在记不了，等会儿再试。"
             "missing", "failed" -> when (intent.tool) {
-                "reminder_set" -> "这次没设上“$target”的提醒。"
-                "remember" -> "这次没能保存这条偏好。"
-                "delegate_task" -> "这次没能启动手机任务。"
+                "reminder_set" -> "这次没设上「$target」的提醒。"
+                "remember" -> "这次没记上。"
+                "delegate_task" -> "这次没能让手机去办。"
                 "booking_propose", "booking_submit" -> buildString {
                     if (receipt.availableTimes.isNotEmpty() && receipt.detail?.trimEnd('。')?.endsWith("已约满") == true) {
-                        append(receipt.detail.trimEnd('。')).append("，最近可约 ").append(receipt.availableTimes.joinToString("、"))
-                        append("，要约哪个？")
+                        append(receipt.detail.trimEnd('。').replace("已约满", "约满了")).append("，最近能约 ").append(receipt.availableTimes.joinToString("、"))
+                        append("，约哪个？")
                         return@buildString
                     }
                     append(receipt.detail?.let { it.trimEnd('。', '，', '；') + "。" } ?: "这次没约成。")
                     if (receipt.availableTimes.isNotEmpty()) {
-                        append("可以约").append(receipt.availableTimes.joinToString("、")).append("，要约哪个？")
+                        append("能约").append(receipt.availableTimes.joinToString("、")).append("，要约哪个？")
                     }
                 }
                 else -> "这次没办成。"
             }
-            else -> if (target.isNotBlank()) "暂时无法确认“$target”的办理结果。" else "暂时无法确认这项请求的办理结果。"
+            else -> if (target.isNotBlank()) "说不准「$target」办成没有。" else "说不准这件事办成没有。"
         }
     }
 }

@@ -30,6 +30,47 @@ class PatientCopyScanTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
+
+    private val coreFiles = listOf(
+        "com/superline/core/personal/ActionReplyPolicy.kt", "com/superline/core/personal/PersonalActionTurn.kt",
+        "com/superline/core/personal/ActionClassifier.kt", "com/superline/core/personal/ActionIntent.kt",
+        "com/superline/core/personal/PersonalToolBatch.kt", "com/superline/core/personal/DailyCheckin.kt",
+        "com/superline/core/personal/LabReceiptText.kt", "com/superline/core/personal/ManagedTaskTitle.kt",
+        "com/superline/core/mcp/GuardedMcpEndpoint.kt", "com/superline/core/mcp/ConfirmationPrivacy.kt")
+    private val coreInternal = Regex("回执|复验|云端|Token|同步|模拟|凭证|排队|已排队|活动里|已交给手机任务")
+    private val shown = Regex("finish\\(|entry\\(\"assistant\"|PersonalSystemException\\(|-> \"|return \"|failure\\(|\\?: \"|ifEmpty \\{")
+
+    /** Literals that are shown to the patient: matching tables (Regex/listOf/setOf blocks) and "x" in y checks are skipped. */
+    private fun shownLiterals(file: File, onlyShown: Boolean): List<String> {
+        var depth = 0
+        val out = mutableListOf<String>()
+        for (line in file.readLines()) {
+            val t = line.trim()
+            if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) continue
+            val table = depth > 0 || Regex("Regex\\(|listOf\\(|setOf\\(|mapOf\\(").containsMatchIn(line)
+            if (table) depth = (depth + line.count { it == '(' } - line.count { it == ')' }).coerceAtLeast(0)
+            if (table || Regex("\"\\s+in\\s|\\bin\\s+\"|replace\\(|removePrefix|removeSuffix|startsWith|endsWith").containsMatchIn(line)) continue
+            if (onlyShown && !shown.containsMatchIn(line)) continue
+            out += literal.findAll(line).map { it.groupValues[1] }
+        }
+        return out
+    }
+
+    @Test fun coreActionAndReceiptCopyIsPlainNiAndFreeOfInternalWords() {
+        val root = projectRoot().resolve("core/src/main/kotlin")
+        val bad = coreFiles.map { root.resolve(it) }.filter { it.exists() }.flatMap { file ->
+            shownLiterals(file, onlyShown = false).filter { banned.containsMatchIn(it) || "您" in it || coreInternal.containsMatchIn(it) }
+                .map { "${file.name}: $it" }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun personalAgentFixedSentencesAreNiAndPlain() {
+        val file = projectRoot().resolve("core/src/main/kotlin/com/wangzan101/mika/core/personal/PersonalAgent.kt")
+        val bad = shownLiterals(file, onlyShown = true).filter { banned.containsMatchIn(it) || "您" in it || coreInternal.containsMatchIn(it) }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test fun chineseResourcesUseNiNotNinExceptTheCallPages() {
         val dir = projectRoot().resolve("app/src/main/res/values-zh")
         val bad = dir.listFiles().orEmpty().filter { it.name.startsWith("strings") && it.name != "strings_calls.xml" && "您" in it.readText() }.map { it.name }
