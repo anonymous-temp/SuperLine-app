@@ -47,7 +47,8 @@ class TaskReportViewModel(private val store: RunStore, val runId: String,
         val raw = summary?.answerOrReason ?: ended?.answerOrReason.orEmpty()
         val answer = if (task != null && (summary?.outcome ?: ended?.outcome) == "failed") {
             val failure = com.superline.app.personal.managedTaskFailure(raw, task.goal)
-            "${failure.summary}\n\n${failure.detail}"
+            // Super-Line: The summary already says why and what next; add the detail only when it says more.
+            if (failure.hasMoreDetail) "${failure.summary}\n\n${failure.detail}" else failure.summary
         } else raw
         val steps = playbackSteps(events, patientFacing = task != null)
         val all = steps.flatMapIndexed { index, step -> step.frames.map {
