@@ -4,6 +4,7 @@ import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
 import com.superline.core.personal.ActionReplyPolicy
+import com.superline.core.personal.MemoryChange
 import com.superline.core.personal.MemoryStage
 import com.superline.core.personal.MemoryWrite
 import com.superline.core.personal.PersonalMemory
@@ -93,6 +94,62 @@ internal class ServerPersonalMemory(
             }
             "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这是身体情况上的事，没放进记忆。")
             else -> MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
+        }
+    }
+
+    override suspend fun forget(text: String, requestId: String?): MemoryChange {
+        if (!enabled()) return MemoryChange("disabled")
+        val topic = bounded(text.trim(), 200)
+        if (topic.isBlank()) return MemoryChange("not_found")
+        return change("mem_forget", buildJsonObject {
+            put("text", topic)
+            put("request_id", requestId ?: "forget-${UUID.nameUUIDFromBytes(topic.toByteArray())}")
+        })
+    }
+
+    override suspend fun update(
+        text: String, oldValue: String?, newValue: String, newText: String, source: String, requestId: String?,
+    ): MemoryChange {
+        if (!enabled()) return MemoryChange("disabled")
+        val topic = bounded(text.trim(), 200)
+        val value = bounded(newValue.trim(), 100)
+        if (topic.isBlank() || value.isBlank()) return MemoryChange("not_found")
+        return change("mem_update", buildJsonObject {
+            put("text", topic)
+            oldValue?.takeIf { it.isNotBlank() }?.let { put("old_value", bounded(it.trim(), 100)) }
+            put("new_value", value)
+            newText.takeIf { it.isNotBlank() }?.let { put("new_text", bounded(it.trim(), 200)) }
+            source.takeIf { it.isNotBlank() }?.let { put("source_text", bounded(it.trim(), 200)) }
+            put("request_id", requestId ?: "update-${UUID.nameUUIDFromBytes((topic + value).toByteArray())}")
+        })
+    }
+
+    /** One write call and its receipt: nothing but the service's own status counts as done. */
+    private suspend fun change(tool: String, arguments: JsonObject): MemoryChange {
+        val identity = owner() ?: return MemoryChange("unavailable")
+        val result = try {
+            call(tool, arguments)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (owner() != identity) return MemoryChange("unavailable")
+        val envelope = result?.let { it.structuredContent ?: parseObject(it.text) }
+        if (result == null || result.transportFailure || envelope == null) return MemoryChange("unknown")
+        if (result.isError || envelope["ok"] != JsonPrimitive(true)) {
+            val code = (envelope["error"] as? JsonObject)?.wireString("code")
+            return MemoryChange(if (code == "not_found") "not_found" else "unavailable")
+        }
+        val data = envelope["data"] as? JsonObject ?: return MemoryChange("unknown")
+        return when (val status = data.wireString("status")) {
+            "forgotten", "updated" -> MemoryChange(status, data.wireString("text")?.let { bounded(it, 200) },
+                data.wireString("original")?.let { bounded(it, 200) },
+                previous = data.wireString("old_text")?.let { bounded(it, 200) })
+            "unchanged" -> MemoryChange(status, data.wireString("text")?.let { bounded(it, 200) })
+            "ambiguous" -> MemoryChange(status, candidates = (data["candidates"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.wireString("text")?.let { t -> "「${bounded(t, 40)}」" } }.take(4))
+            else -> MemoryChange("unknown")
         }
     }
 

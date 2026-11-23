@@ -58,6 +58,7 @@ internal class PersonalActionTurn(
             })
             return DailyCheckin.readAnswer(date, result?.get("data") as? JsonObject)
         }
+        if (intent.tool in MemoryCommands.tools) return changeMemory(intent)
         if (intent.tool == "cancel_task") {
             val target = intent.args.wireString("task_id")
             val tasks = store.state.value.tasks.filter { !it.terminal && (target == null || target == it.id) }
@@ -75,6 +76,54 @@ internal class PersonalActionTurn(
             }
         }
         return perform(intent)
+    }
+
+    /** Forget or change one remembered line. Only the memory service's receipt can say it was done. */
+    private suspend fun changeMemory(intent: ActionIntent): String {
+        if (owner == null || !current()) return "现在说不准这个能不能用。"
+        val call = Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, intent.args.toString())
+        val receipt = journalAction(store, owner, intent, call) { op ->
+            if (!current()) return@journalAction ActionReceipt("missing")
+            val service = memory ?: return@journalAction ActionReceipt("memory_disabled")
+            onDispatch()
+            val args = intent.args
+            val change = if (intent.tool == MemoryCommands.FORGET) service.forget(args.wireString("text").orEmpty(), op.requestId)
+            else service.update(args.wireString("text").orEmpty(), args.wireString("old_value"),
+                args.wireString("new_value").orEmpty(), args.wireString("new_text").orEmpty(),
+                args.wireString("source_text").orEmpty(), op.requestId)
+            if (current() && change.stage in setOf("forgotten", "updated")) stopRepeating(change, args.wireString("text"))
+            ActionReceipt("memory_" + change.stage, detail = (change.text?.let { listOf(it) } ?: change.candidates)
+                .joinToString("；").take(400).takeIf { it.isNotEmpty() })
+        }
+        return ActionReplyPolicy.sentence(intent, receipt)
+    }
+
+    /** What was just forgotten or replaced must not come back from this device's own transcript or summary. */
+    private suspend fun stopRepeating(change: MemoryChange, topic: String?) {
+        val gone = if (change.stage == "updated") change.previous else change.text
+        val phrases = listOfNotNull(gone, change.original).map(String::trim).filter { it.length >= 4 }.distinct()
+        if (phrases.isEmpty() && topic == null) return
+        fun redact(text: String, withTopic: Boolean): String {
+            var out = text
+            for (phrase in phrases) out = out.replace(phrase, REDACTED)
+            if (withTopic && topic != null && topic.length >= 3) {
+                out = out.split(Regex("(?<=[。！？!?；;\\n])")).joinToString("") { sentence ->
+                    if (topic in sentence) REDACTED_SENTENCE else sentence
+                }
+            }
+            return out
+        }
+        store.update { s ->
+            s.copy(
+                messages = s.messages.map { m -> if (m.id == patient.id || phrases.none { it in m.text }) m else m.copy(text = redact(m.text, false)) },
+                summary = redact(s.summary, true),
+                // A turn still waiting to be delivered must not teach the platform the forgotten line again.
+                turnOutbox = s.turnOutbox.mapNotNull { turn ->
+                    val kept = turn.parts.filter { part -> phrases.none { it in part.text } }
+                    if (kept.size == turn.parts.size) turn else if (kept.none { it.role == "user" }) null else turn.copy(parts = kept)
+                },
+            )
+        }
     }
 
     private suspend fun readEnvelope(name: String, args: JsonObject = JsonObject(emptyMap())): JsonObject? {
@@ -409,3 +458,6 @@ internal suspend fun journalAction(
     update { it.copy(receipt = receipt) }
     return receipt
 }
+
+private const val REDACTED = "（已忘掉的内容）"
+private const val REDACTED_SENTENCE = "（这一条已忘掉。）"

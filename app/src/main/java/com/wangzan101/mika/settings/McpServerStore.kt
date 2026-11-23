@@ -320,7 +320,7 @@ class McpServerStore(
     // Super-Line: Internal memory and trial recovery share the protected transport.
     internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
         check(managedLayerEnabled())
-        require(name in setOf("mem_open", "mem_remember", "mem_recall", "trial_match_result", "today", "doc_recognize"))
+        require(name in setOf("mem_open", "mem_remember", "mem_recall", "mem_forget", "mem_update", "trial_match_result", "today", "doc_recognize"))
         val config = _servers.value.single { it.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID && it.enabled }
         check(config.url == managedUrl?.invoke())
         val endpoint = open(config, authHeaders(config), SETTINGS_WORKSPACE, internalMemory = true).getOrThrow()
@@ -379,7 +379,7 @@ class McpServerStore(
                         (!taskChat || com.superline.app.confirm.availableInTaskChat(name,
                             endpoint.tools().firstOrNull { it.name == name }?.annotations?.superlineConfirm)) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&
-                            (internalMemory || name !in setOf("mem_remember", "mem_forget")))
+                            (internalMemory || name !in setOf("mem_remember", "mem_forget", "mem_update")))
                 }, afterWrite = managedWrite, onResult = managedReminder, approve = managedConfirm)
             }
         } else when (config.transport) {

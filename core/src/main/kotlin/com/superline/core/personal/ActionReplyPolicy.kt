@@ -43,7 +43,10 @@ object ActionReplyPolicy {
         "已经开始核对", "正在逐条核对", "已启动核对", "已创建", "已写入", "已登记", "正在写入",
         "已在办理", "正在办理", "要重跑", "已重新提交", "已经在核对", "好了告诉您", "好了告诉你",
         "先停下", "已停下", "已停止", "已取消", "停下了", "停止了", "取消了",
-        "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理") + nativeCardClaims + readPromises
+        "已经保存", "已经记下", "已添加", "已设置", "正在提交", "已经交给手机", "任务已受理",
+        // Forgetting and changing a memory are writes too: only the memory service's receipt can say they happened.
+        "忘掉了", "已忘掉", "忘记了", "已忘记", "已经忘", "删掉了", "已删掉", "已删除", "已经删", "改好了", "已改好", "已改成",
+        "已更新", "更新好了", "已修改", "已经改", "不会再提到", "不会再透露", "不再提到", "不再透露") + nativeCardClaims + readPromises
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
     private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
     private const val obsoleteFallback = "这轮没有可核实的办理结果"
@@ -367,6 +370,14 @@ object ActionReplyPolicy {
                 (receipt.detail?.let { "，结果是${it.trimEnd('。')}" } ?: "") + "。想重来就跟我说「重新核对」。"
             "trial_done" -> "这个试验核对完了。"
             "trial_failed" -> "这个试验没核对成。"
+            "memory_forgotten" -> "好，这条忘掉了。"
+            "memory_updated" -> receipt.detail?.let { "改好了，现在记的是「${it.take(120).trimEnd('。')}」。" } ?: "改好了。"
+            "memory_unchanged" -> "这条本来就是这样。"
+            "memory_ambiguous" -> receipt.detail?.let { "有几条像：$it。是哪一条？" } ?: "有几条像，是哪一条？"
+            "memory_not_found" -> if (intent.tool == MemoryCommands.UPDATE) "没找到你说的这一条，我没记过。" else "我没记过这一条，没有可忘的。"
+            "memory_disabled" -> "记忆功能关着，在设置的「记忆与技能」里能打开。"
+            "memory_unavailable", "memory_unknown", "memory_missing" ->
+                if (intent.tool == MemoryCommands.UPDATE) "这次没改成，再说一次。" else "这次没忘成，再说一次。"
             "Saving" -> "正在记。"
             "PendingSync" -> "记下了，过一会儿能在「我的记忆」里看到。"
             "Disabled" -> "记忆功能关着，在设置的「记忆与技能」里能打开。"
@@ -378,6 +389,8 @@ object ActionReplyPolicy {
             "missing", "failed" -> when (intent.tool) {
                 "reminder_set" -> "这次没设上「$target」的提醒。"
                 "remember" -> "这次没记上。"
+                MemoryCommands.FORGET -> "这次没忘成，再说一次。"
+                MemoryCommands.UPDATE -> "这次没改成，再说一次。"
                 "delegate_task" -> "这次没能让手机去办。"
                 "booking_propose", "booking_submit" -> buildString {
                     if (receipt.availableTimes.isNotEmpty() && receipt.detail?.trimEnd('。')?.endsWith("已约满") == true) {

@@ -102,6 +102,8 @@ internal object PatientActions {
     private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?\\s*($number)\\s*(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
     fun blocked(words: String): Boolean {
+        // Super-Line: A direct instruction to forget or change a memory is a command, whatever negative words it carries.
+        if (MemoryCommands.isCommand(words)) return false
         val body = webAddress.replace(words, "网页")
         if (explicitTask(words)) {
             // Search terms may themselves be a question. Only the imperative authorizes a handoff.
@@ -156,6 +158,7 @@ internal object PatientActions {
     private fun field(key: String, value: String) = buildJsonObject { put(key, value) }
 
     fun parse(id: String, words: String, today: LocalDate?): List<ActionIntent> {
+        MemoryCommands.intent(id, words)?.let { return listOf(it) }
         val actionWords = extraChat.find(words)?.let { words.take(it.range.first) } ?: words
         if (blocked(words)) return emptyList()
         // Acknowledgements and retry qualifiers introduce the following command.

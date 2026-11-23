@@ -226,4 +226,50 @@ class ServerPersonalMemoryTest {
         }
     }
 
+
+    @Test fun fx1ForgetAndUpdateSendTypedWritesAndReadOnlyTheServiceReceipt() = runBlocking {
+        val calls = mutableListOf<Pair<String, JsonObject>>()
+        val replies = listOf(
+            """{"ok":true,"data":{"status":"forgotten","text":"复诊陪同人称呼是哥哥","original":"我的复诊陪同人称呼是哥哥"}}""",
+            """{"ok":true,"data":{"status":"ambiguous","candidates":[{"line_id":"mem:1","text":"复诊时间偏好是周一下午"},{"line_id":"mem:2","text":"复查时间偏好是周三上午"}]}}""",
+            """{"ok":false,"error":{"code":"not_found","message":"没找到"}}""",
+            """{"ok":true,"data":{"status":"updated","text":"复查偏好的时间是周三上午","old_text":"复查偏好的时间是周一下午","original":"复查偏好的时间是周一下午"}}""",
+            """{"ok":true,"data":{"status":"remembered"}}""",
+        ).iterator()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
+            calls += name to args
+            McpResult("兼容文本", structuredContent = Json.parseToJsonElement(replies.next()).jsonObject)
+        }
+        val forgotten = memory.forget("复诊陪同人称呼", "pw-forget-1")
+        assertEquals("forgotten", forgotten.stage)
+        assertEquals("复诊陪同人称呼是哥哥", forgotten.text)
+        assertEquals("mem_forget", calls[0].first)
+        assertEquals("复诊陪同人称呼", calls[0].second["text"]?.jsonPrimitive?.content)
+        assertEquals("pw-forget-1", calls[0].second["request_id"]?.jsonPrimitive?.content)
+        val ambiguous = memory.forget("时间偏好", "pw-forget-2")
+        assertEquals("ambiguous", ambiguous.stage)
+        assertEquals(listOf("「复诊时间偏好是周一下午」", "「复查时间偏好是周三上午」"), ambiguous.candidates)
+        assertEquals("not_found", memory.forget("宠物名字", "pw-forget-3").stage)
+        val updated = memory.update("复查偏好的时间", "周一下午", "周三上午", "复查偏好的时间是周三上午", "把复查偏好从周一下午改为周三上午", "pw-update-1")
+        assertEquals("updated", updated.stage)
+        assertEquals("复查偏好的时间是周三上午", updated.text)
+        assertEquals("复查偏好的时间是周一下午", updated.previous)
+        assertEquals("mem_update", calls[3].first)
+        assertEquals("周一下午", calls[3].second["old_value"]?.jsonPrimitive?.content)
+        assertEquals("周三上午", calls[3].second["new_value"]?.jsonPrimitive?.content)
+        // A status the service did not report as forgotten is never read as done.
+        assertEquals("unknown", memory.forget("称呼", "pw-forget-4").stage)
+    }
+
+    @Test fun fx1ForgetNeverClaimsSuccessWithoutAReceipt() = runBlocking {
+        val broken = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> throw java.io.IOException("down") }
+        assertEquals("unknown", broken.forget("称呼", "pw-x-1").stage)
+        val failed = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> McpResult("坏了", isError = true) }
+        assertEquals("unavailable", failed.forget("称呼", "pw-x-2").stage)
+        assertEquals("unavailable", failed.update("称呼", null, "老周", "称呼是老周", "把称呼改成老周", "pw-x-3").stage)
+        val off = ServerPersonalMemory({ false }, { "subject" }) { _, _ -> error("must not be called") }
+        assertEquals("disabled", off.forget("称呼", "pw-x-4").stage)
+        val noOwner = ServerPersonalMemory({ true }, { null }) { _, _ -> error("must not be called") }
+        assertEquals("unavailable", noOwner.forget("称呼", "pw-x-5").stage)
+    }
 }

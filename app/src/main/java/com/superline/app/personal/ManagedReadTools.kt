@@ -75,7 +75,7 @@ internal class ManagedReadTools(
 
     /** Internal memory calls share the retained session without entering the model catalogue. */
     suspend fun internalCall(name: String, args: JsonObject): McpResult {
-        require(name in setOf("mem_open", "mem_recall", "mem_remember", "trial_match_result"))
+        require(name in setOf("mem_open", "mem_recall", "mem_remember", "mem_forget", "mem_update", "trial_match_result"))
         val generation = medicalSession()
         val config = current() ?: return unavailableRead()
         val tool = mutex.withLock { acquire(config, generation)?.tools()?.singleOrNull { it.name == name } }

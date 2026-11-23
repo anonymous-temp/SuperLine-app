@@ -1296,4 +1296,93 @@ class ActionTurnTest {
         assertEquals("unknown", stage("""{"proposal_id":"other","status":"submitted","booking_ids":["booking-1"]}"""))
         assertEquals("booked", stage("""{"proposal_id":"prop_0123456789ab","status":"submitted","booking_ids":["booking-1"]}"""))
     }
+
+    private class ScriptedMemory(val change: (String, Map<String, String?>) -> MemoryChange) : PersonalMemory {
+        val calls = mutableListOf<Pair<String, Map<String, String?>>>()
+        val requestIds = mutableListOf<String?>()
+        override suspend fun open() = ""
+        override suspend fun recall(query: String) = ""
+        override suspend fun remember(text: String, users: List<PersonalMessage>) = error("Unexpected write")
+        override suspend fun forget(text: String, requestId: String?): MemoryChange {
+            calls += "forget" to mapOf("text" to text); requestIds += requestId
+            return change("forget", mapOf("text" to text))
+        }
+        override suspend fun update(text: String, oldValue: String?, newValue: String, newText: String, source: String, requestId: String?): MemoryChange {
+            val args = mapOf("text" to text, "old" to oldValue, "new" to newValue, "new_text" to newText, "source" to source)
+            calls += "update" to args; requestIds += requestId
+            return change("update", args)
+        }
+    }
+
+    @Test fun fx1ForgetCallsTheMemoryServiceAndAnswersFromItsReceiptAndStopsRepeatingTheValue() = runTest {
+        val store = Store()
+        store.update { it.copy(
+            messages = listOf(
+                PersonalMessage("old-u", "user", "我的复诊陪同人称呼是哥哥，记住", 1),
+                PersonalMessage("old-a", "assistant", "好的，复诊陪同人称呼是哥哥。", 2),
+                PersonalMessage("old-b", "assistant", "今天天气不错。", 3),
+            ),
+            summary = "聊过天气。用户的复诊陪同人称呼是哥哥。还聊了散步。",
+            turnOutbox = listOf(
+                PersonalOutboxTurn("subject", "turn-old-1", listOf(PersonalTurnPart("user", "我的复诊陪同人称呼是哥哥，记住", "t"))),
+                PersonalOutboxTurn("subject", "turn-old-2", listOf(PersonalTurnPart("user", "今天去散步", "t"), PersonalTurnPart("assistant", "复诊陪同人称呼是哥哥", "t"))),
+            ),
+        ) }
+        val memory = ScriptedMemory { _, _ -> MemoryChange("forgotten", "复诊陪同人称呼是哥哥", "我的复诊陪同人称呼是哥哥，记住") }
+        val agent = agent(store, memory = memory) { _, _ -> error("A typed memory command needs no model") }
+        agent.send("不要再保留我的复诊陪同人称呼。以后再问也别透露这一项。"); runCurrent()
+        assertEquals(listOf("forget" to mapOf<String, String?>("text" to "复诊陪同人称呼")), memory.calls)
+        assertEquals(store.state.value.operations.single().requestId, memory.requestIds.single())
+        assertEquals("好，这条忘掉了。", store.state.value.messages.last().text)
+        val texts = store.state.value.messages.map { it.text }
+        assertTrue(texts.none { "哥哥" in it })
+        assertEquals("不要再保留我的复诊陪同人称呼。以后再问也别透露这一项。", texts.first { it.startsWith("不要再保留") })
+        assertFalse("哥哥" in store.state.value.summary)
+        assertTrue("散步" in store.state.value.summary)
+        assertTrue(store.state.value.turnOutbox.none { turn -> turn.parts.any { "哥哥" in it.text } })
+        assertEquals(listOf("今天去散步"), store.state.value.turnOutbox.single { it.requestId == "turn-old-2" }.parts.map { it.text })
+        assertTrue(store.state.value.turnOutbox.none { it.requestId == "turn-old-1" })
+    }
+
+    @Test fun fx1AmbiguousAndMissingNeverSayForgotten() = runTest {
+        val outcomes = listOf(
+            MemoryChange("ambiguous", candidates = listOf("「复诊时间偏好是周一下午」", "「复查时间偏好是周三上午」")),
+            MemoryChange("not_found"), MemoryChange("unknown"), MemoryChange("unavailable"), MemoryChange("disabled"),
+        )
+        val expected = listOf("有几条像：「复诊时间偏好是周一下午」；「复查时间偏好是周三上午」。是哪一条？", "我没记过这一条，没有可忘的。",
+            "这次没忘成，再说一次。", "这次没忘成，再说一次。", "记忆功能关着，在设置的「记忆与技能」里能打开。")
+        for ((index, outcome) in outcomes.withIndex()) {
+            val store = Store()
+            val agent = agent(store, memory = ScriptedMemory { _, _ -> outcome }) { _, _ -> error("no model") }
+            agent.send("忘掉我的时间偏好"); runCurrent()
+            val said = store.state.value.messages.last().text
+            assertEquals(expected[index], said)
+            assertFalse(said.contains("忘掉了"))
+            // Nothing is redacted unless the service reports the line gone.
+            assertEquals(2, store.state.value.messages.size)
+        }
+    }
+
+    @Test fun fx1UpdateIsOneCallAndTheAnswerQuotesTheServiceWording() = runTest {
+        val store = Store()
+        val memory = ScriptedMemory { _, _ -> MemoryChange("updated", "复查偏好的时间是周三上午", "复查偏好的时间是周一下午", previous = "复查偏好的时间是周一下午") }
+        val agent = agent(store, memory = memory) { _, _ -> error("no model") }
+        agent.send("请把我的复查偏好的时间从周一下午改为周三上午。"); runCurrent()
+        val (kind, args) = memory.calls.single()
+        assertEquals("update", kind)
+        assertEquals("复查偏好的时间", args["text"]); assertEquals("周一下午", args["old"]); assertEquals("周三上午", args["new"])
+        assertEquals("改好了，现在记的是「复查偏好的时间是周三上午」。", store.state.value.messages.last().text)
+        assertEquals(1, store.state.value.operations.size)
+        assertEquals(store.state.value.operations.single().requestId, memory.requestIds.single())
+    }
+
+    @Test fun fx1QuestionsAndReportedSpeechNeverReachTheMemoryService() = runTest {
+        for (words in listOf("医生说别再提我的病情", "不要忘记我的复诊陪同人称呼")) {
+            val store = Store()
+            val memory = ScriptedMemory { _, _ -> error("must not be called") }
+            val agent = agent(store, memory = memory) { _, _ -> text("好的。") }
+            agent.send(words); runCurrent()
+            assertTrue(words, memory.calls.isEmpty())
+        }
+    }
 }
