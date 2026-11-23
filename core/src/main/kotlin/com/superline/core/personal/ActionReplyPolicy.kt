@@ -194,15 +194,8 @@ object ActionReplyPolicy {
         if (rows.isNotEmpty() && items.isEmpty()) return null
         val answer = if (items.isEmpty()) "我没记过这件事。" else
             "我记得的有：" + items.take(3).joinToString("") { "「${it.take(200).trimEnd('。')}」" } + "。"
-        val source = data.wireString("source") ?: data.wireString("read_source")
-        val warnings = (envelope["warnings"] as? JsonArray).orEmpty().filterIsInstance<JsonPrimitive>().map { it.content }
-        val note = (listOfNotNull(data.wireString("source_label"), envelope.wireString("say"), source) + warnings)
-            .firstOrNull { "云端" in it || "本机" in it || "本地" in it || "平台" in it }?.take(300) ?: when {
-                source in setOf("local", "local_only", "local_mirror", "mirror") || data["local_only"] == JsonPrimitive(true) -> ""
-                data["cloud_verified"] == JsonPrimitive(true) || source in setOf("platform", "cloud", "platform_readable") -> ""
-                else -> ""
-            }
-        return com.superline.core.mcp.safeConfirmationText(answer + note)
+        // Super-Line: Where the answer was read from is internal; the patient only hears what is remembered.
+        return com.superline.core.mcp.safeConfirmationText(answer)
     }
 
     private val timeOfDay = Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
