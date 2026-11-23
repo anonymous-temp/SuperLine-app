@@ -16,12 +16,12 @@ internal object ScheduleBinding {
     private const val digits = "[0-9零〇一二两三四五六七八九十]+"
     private val dates = Regex("""\d{4}-\d{2}-\d{2}|(?:($digits)月)?($digits)[号日]|大后天|今天|今早|今晚|明天|明早|明晚|后天|(?:下下|下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]""")
     private val vague = Regex("开诊日|工作日|换一天|另一天|其他日子|过几天|改天|最近几天|月底|月初|周末|下个?月|下旬|上旬|中旬|(?:周|星期|礼拜)(?![一二三四五六日天])")
-    fun withoutDates(words: String) = dates.replace(words, " ")
+    fun withoutDates(raw: String, words: String = Recognition.fold(raw)) = dates.replace(words, " ")
     private val weekdays = "一二三四五六日天"
     private fun number(s: String) = parseQuantity(s)?.intValueExact()
 
     /** A mentioned but ambiguous/invalid date must never fall back to an earlier receipt. */
-    fun date(words: String, today: LocalDate?, previous: ScheduleEvidence? = null): LocalDate? {
+    fun date(raw: String, today: LocalDate?, previous: ScheduleEvidence? = null, words: String = Recognition.fold(raw)): LocalDate? {
         if (Regex("上+(?:周|星期|礼拜)|(?:上|下|本|这)个?月|去年|明年|[0-9一二〇零三四五六七八九]年").containsMatchIn(words)) return null
         val matches = dates.findAll(words).map { it.value }.toList()
         if (vague.containsMatchIn(dates.replace(words, ""))) return null
@@ -68,7 +68,7 @@ internal object ScheduleBinding {
     private val serviceNames = mapOf(
         "lab" to Regex("抽血|采血|验血"), "inject" to Regex("打针|注射"), "clinic" to Regex("复诊|门诊|挂号")
     )
-    fun services(words: String, previous: ScheduleEvidence?) =
+    fun services(raw: String, previous: ScheduleEvidence?, words: String = Recognition.fold(raw)) =
         serviceNames.mapNotNull { (service, pattern) -> pattern.find(words)?.let { it.range.first to service } }
             .sortedBy { it.first }.map { it.second }.toSet().ifEmpty {
                 previous?.services.orEmpty().ifEmpty { setOfNotNull(previous?.service) }
@@ -82,7 +82,7 @@ internal object ScheduleBinding {
     // Super-Line: The department of the only clinic and a restatement of the requested half-day add no constraint.
     private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|泌尿(?:外)?科|只(?:看|要|约)|(?:这|那)个?时(?:间)?段|时段|" +
         "请|出方案|那天|当天|帮我|给我|替我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
-    fun earliestChoice(words: String) = slotChoice.matches(words.trim().trimEnd('。', '！'))
+    fun earliestChoice(raw: String, words: String = Recognition.fold(raw)) = slotChoice.matches(words.trim().trimEnd('。', '！'))
     fun flexibleTime(words: String, services: Set<String>): Boolean {
         if (!earliest.containsMatchIn(words) && !period.containsMatchIn(words) && services.size < 2) return false
         // Preserve unrecognized constraints such as a named doctor, a time range or a latest slot.
@@ -103,8 +103,8 @@ internal object ScheduleBinding {
         return grid.filter { clock.matches(it) }.map { it.padStart(5, '0') }.filter { (it >= "12:00") == afternoon }.minOrNull()
     }
 
-    fun periodWord(words: String) = period.find(words)?.value?.let { if (it == "下午") "下午" else "上午" }
-    fun dayWord(words: String) = Regex("(?:下下|下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|大后天|今天|明天|后天").find(words)?.value
+    fun periodWord(raw: String, words: String = Recognition.fold(raw)) = period.find(words)?.value?.let { if (it == "下午") "下午" else "上午" }
+    fun dayWord(raw: String, words: String = Recognition.fold(raw)) = Regex("(?:下下|下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|大后天|今天|明天|后天").find(words)?.value
 
     fun availableProposal(data: JsonObject, date: LocalDate, services: Set<String>, words: String): JsonObject? {
         if (data.wireString("date") != date.toString() || data["truncated"] == JsonPrimitive(true)) return null

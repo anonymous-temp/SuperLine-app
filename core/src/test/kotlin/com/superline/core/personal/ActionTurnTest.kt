@@ -712,7 +712,7 @@ class ActionTurnTest {
         val agent = agent(store, registry) { _, _ -> call("booking_propose", proposalArgs) }
         agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
         val answer = store.state.value.messages.last()
-        assertEquals("下周一 8:00 没有号。能约7:30、8:30、9:00，约哪个？", answer.text)
+        assertEquals("下周一 8:00 没有号。能约 11 月 23 日 7:30、11 月 23 日 8:30、11 月 23 日 9:00，约哪个？", answer.text)
         assertTrue(answer.cardIds.isEmpty())
         assertEquals(1, writes)
     }
@@ -745,10 +745,10 @@ class ActionTurnTest {
                 }
             }
             agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
-            assertEquals("下周一 8:00 约满了，最近能约 7:30、8:30、9:00，约哪个？", store.state.value.messages.last().text)
+            assertEquals("下周一 8:00 约满了，最近能约 11 月 23 日 7:30、11 月 23 日 8:30、11 月 23 日 9:00，约哪个？", store.state.value.messages.last().text)
             agent.send("那有哪些时段能约"); runCurrent()
             val followup = store.state.value.messages.last().text
-            assertEquals("2026-11-23 能约的时间有：08:30。", followup)
+            assertEquals("11 月 23 日 能约的时间有：08:30。", followup)
             assertEquals(listOf("booking_propose", "sched_constraints"), calls)
         }
         val policy = ActionReplyPolicy.Publication(request = "那有哪些时段能约")
@@ -1257,7 +1257,7 @@ class ActionTurnTest {
         agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
         assertEquals("2026-11-23", store.state.value.messages.last().schedule?.date)
         agent.send("那有哪些时段能约"); runCurrent()
-        assertEquals("2026-11-23 能约的时间有：07:30、09:00。", store.state.value.messages.last().text)
+        assertEquals("11 月 23 日 能约的时间有：07:30、09:00。", store.state.value.messages.last().text)
         agent.send("下周一早上其他时间能约吗，给我看看可约的时间"); runCurrent()
         agent.send("约 9:00 吧"); runCurrent()
         assertEquals(listOf("booking_propose", "sched_constraints", "sched_constraints", "booking_propose"), sent.map { it.first })

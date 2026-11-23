@@ -17,7 +17,7 @@ import kotlinx.serialization.json.*
 /** The journal contains source keys, business identifiers and evidence, never model prose or credentials. */
 @Serializable
 data class ActionReceipt(val stage: String, val ref: String? = null, val at: String? = null, val value: Int? = null,
-    val detail: String? = null, val availableTimes: List<String> = emptyList())
+    val detail: String? = null, val availableTimes: List<String> = emptyList(), val today: String? = null)
 
 @Serializable
 data class PersonalOperation(
@@ -206,7 +206,7 @@ object ActionReplyPolicy {
 
     private val timeOfDay = Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
     private val offeredSlot = Regex("""(?<![0-9:])(?:(\d{4}-\d{2}-\d{2})\s+)?((?:[01]?\d|2[0-3]):[0-5]\d)(?![0-9:])""")
-    private fun bookingRefusal(intent: ActionIntent, error: JsonObject?, data: JsonObject): ActionReceipt {
+    private fun bookingRefusal(intent: ActionIntent, error: JsonObject?, data: JsonObject, envelope: JsonObject, serverTime: String?): ActionReceipt {
         val fields = listOfNotNull(error, error?.get("details") as? JsonObject, data)
         val message = error?.wireString("message").orEmpty()
         val reason = fields.firstNotNullOfOrNull { it.wireString("closed_reason") }
@@ -218,7 +218,9 @@ object ActionReplyPolicy {
             if (clock == null || !timeOfDay.matches(clock)) return null
             if (day != null && runCatching { LocalDate.parse(day) }.isFailure) return null
             val label = clock.removePrefix("0").let { if (it.startsWith(":")) "0$it" else it }
-            return if (day == null || day == date) label else "$day $label"
+            // FX5: Every offered slot carries its date, also on the requested day. It is shown in plain words by [slotText].
+            val written = day ?: date
+            return if (written == null) label else "$written $label"
         }
         val structured = fields.firstNotNullOfOrNull { it["available_times"] as? JsonArray }.orEmpty().mapNotNull {
             when (it) {
@@ -231,13 +233,28 @@ object ActionReplyPolicy {
             offeredSlot.findAll(message.substringAfter("最近可约时段", "").substringBefore("。"))
                 .mapNotNull { slot(it.groups[1]?.value, it.groupValues[2]) }.toList()
         }.distinct().take(3)
+        val today = (envelope.wireString("server_time") ?: serverTime)?.take(10)
         val detail = if (reason.trimEnd('。') == "这个时段已约满" && date != null && time != null) {
-            val day = Regex("(?:下周|周|星期)[一二三四五六日天]|今天|明天|后天").find(intent.words)?.value ?: date
-            "$day ${slot(date, time)} 已约满"
+            val day = Regex("(?:下周|周|星期)[一二三四五六日天]|今天|明天|后天").find(intent.words)?.value ?: dayText(date, today)
+            "$day ${time.removePrefix("0")} 已约满"
         } else com.superline.core.mcp.safeConfirmationText(reason)
         return ActionReceipt("failed", detail = detail.take(200).trim().takeIf { it.any { ch -> ch in '一'..'鿿' } },
-            availableTimes = times)
+            availableTimes = times, today = today)
     }
+
+    private val datedSlot = Regex("""(\d{4}-\d{2}-\d{2}) (.+)""")
+    /** "2026-11-26" as the patient says it: 今天, 明天, or "11 月 26 日". */
+    internal fun dayText(iso: String, today: String?): String {
+        val day = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return iso
+        val now = today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        return when {
+            now != null && day == now -> "今天"
+            now != null && day == now.plusDays(1) -> "明天"
+            else -> "${day.monthValue} 月 ${day.dayOfMonth} 日"
+        }
+    }
+    internal fun slotText(slot: String, today: String?): String =
+        datedSlot.matchEntire(slot)?.let { dayText(it.groupValues[1], today) + " " + it.groupValues[2] } ?: slot
 
     internal fun fromResult(intent: ActionIntent, result: Part.ToolResult, serverTime: String? = null): ActionReceipt {
         val envelope = parseObject(result.content) ?: return ActionReceipt("unknown")
@@ -251,7 +268,7 @@ object ActionReplyPolicy {
             val failed = error?.wireString("code") in setOf("invalid_argument", "slot_unavailable", "closed", "not_found", "conflict", "unavailable_slot") ||
                 error?.wireString("message") in listOf(ConfirmFeedback.Invalid, ConfirmFeedback.NotAccepted, ConfirmFeedback.NoCard)
             if (intent.tool == "booking_propose" && (failed || error?.wireString("closed_reason") != null ||
-                    data.wireString("closed_reason") != null)) return bookingRefusal(intent, error, data)
+                    data.wireString("closed_reason") != null)) return bookingRefusal(intent, error, data, envelope, serverTime)
             return ActionReceipt(if (failed) "failed" else "unknown")
         }
         if (data["truncated"] == JsonPrimitive(true)) return ActionReceipt("unknown")
@@ -397,13 +414,13 @@ object ActionReplyPolicy {
                 "delegate_task" -> "这次没能让手机去办。"
                 "booking_propose", "booking_submit" -> buildString {
                     if (receipt.availableTimes.isNotEmpty() && receipt.detail?.trimEnd('。')?.endsWith("已约满") == true) {
-                        append(receipt.detail.trimEnd('。').replace("已约满", "约满了")).append("，最近能约 ").append(receipt.availableTimes.joinToString("、"))
+                        append(receipt.detail.trimEnd('。').replace("已约满", "约满了")).append("，最近能约 ").append(receipt.availableTimes.joinToString("、") { slotText(it, receipt.today) })
                         append("，约哪个？")
                         return@buildString
                     }
                     append(receipt.detail?.let { it.trimEnd('。', '，', '；') + "。" } ?: "这次没约成。")
                     if (receipt.availableTimes.isNotEmpty()) {
-                        append("能约").append(receipt.availableTimes.joinToString("、")).append("，约哪个？")
+                        append("能约 ").append(receipt.availableTimes.joinToString("、") { slotText(it, receipt.today) }).append("，约哪个？")
                     }
                 }
                 else -> "这次没办成。"

@@ -721,7 +721,7 @@ class PersonalAgent(
                     } else {
                         val times = ScheduleBinding.times(data, date.toString(), service)
                         nextSchedule = ScheduleEvidence(date.toString(), service, times, boundServices)
-                        val answer = if (times.isNotEmpty()) "${date} 能约的时间有：${times.joinToString("、")}。" else {
+                        val answer = if (times.isNotEmpty()) "${com.superline.core.personal.ActionReplyPolicy.dayText(date.toString(), today?.toString())} 能约的时间有：${times.joinToString("、")}。" else {
                             // The live service may return a calendar grouped by department. Answer from this receipt alone.
                             val prompt = "只依据这条排期回执回答 ${date} 的可约时段。资料不足就说明，不要承诺稍后查询。"
                             val replyText = requireModel().complete(prompt, listOf(Message(Role.User, listOf(Part.Text(
