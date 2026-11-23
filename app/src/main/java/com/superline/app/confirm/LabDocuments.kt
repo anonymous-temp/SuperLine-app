@@ -1,6 +1,7 @@
 package com.superline.app.confirm
 
 import com.superline.app.net.SuperlineClient
+import com.superline.app.net.SuperlineHttpError
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
 import com.superline.core.personal.labResultsWritten
@@ -57,7 +58,7 @@ internal class LabDocuments(
         if (!active()) return null
         // A decline covers only the proposal it was given for: the same photo sent again is read again.
         val declinedBefore = declines.release(owner, digest) { check(decide(it, "decline").wireString("decision") == "decline") }
-        val upload = client.uploadDocument(url, file)
+        val upload = uploadOnce(url, file)
         if (!active()) return null
         val ref = upload.requiredText("proposal_id").also { require(it.length <= 160) }
         when (upload.wireString("decision") ?: upload.wireString("status")) {
@@ -119,6 +120,18 @@ internal class LabDocuments(
         }
         return Proposal.Pending(ref, digest, ConfirmSummary("核对一下化验单", lines, "确认记下", canApprove = canApprove),
             writableRows)
+    }
+
+    /**
+     * The server keeps recognising after the app's deadline and reuses the finished proposal for the same bytes, so a
+     * timed-out or dropped upload is sent once more instead of reported as unrecognised.
+     */
+    private suspend fun uploadOnce(url: String, file: RequestBody): JsonObject = try {
+        client.uploadDocument(url, file)
+    } catch (e: SuperlineHttpError) {
+        throw e
+    } catch (e: java.io.IOException) {
+        client.uploadDocument(url, file)
     }
 
     suspend fun commit(proposal: Proposal.Pending, active: () -> Boolean): LabReceipt {

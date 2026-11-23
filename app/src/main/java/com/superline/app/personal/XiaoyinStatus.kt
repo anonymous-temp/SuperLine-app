@@ -7,9 +7,10 @@ enum class XiaoyinStatus(val label: String) {
     Waiting("等你");
 
     companion object {
-        fun resolve(waiting: Boolean, voice: Boolean, working: Boolean, busy: Boolean): XiaoyinStatus? =
+        /** [confirming] is a confirmation card the patient has to answer; it reads as waiting even while the turn is still busy. */
+        fun resolve(waiting: Boolean, voice: Boolean, working: Boolean, busy: Boolean, confirming: Boolean = false): XiaoyinStatus? =
             when {
-                waiting -> Waiting
+                waiting || confirming -> Waiting
                 voice -> Listening
                 working -> Working
                 busy -> Thinking

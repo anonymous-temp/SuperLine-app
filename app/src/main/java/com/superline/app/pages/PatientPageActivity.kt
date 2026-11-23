@@ -3,7 +3,12 @@ package com.superline.app.pages
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.ContextThemeWrapper
+import android.view.ViewGroup
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -46,6 +51,7 @@ class PatientPageActivity : ComponentActivity() {
     private var loading by mutableStateOf(true)
     private var obtainingLink = false
     private var expiry = PageExpiryRetry()
+    private var loadRetry = PageLoadRetry()
     private var web: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,11 +74,14 @@ class PatientPageActivity : ComponentActivity() {
                     TopBar(installation.patientPageTitle(selectedPage).orEmpty(), left = MikaIcons.Back,
                         leftLabel = stringResource(R.string.back), onLeft = ::finish)
                     Box(Modifier.fillMaxWidth().weight(1f)) {
-                        AndroidView(
+                        // The page follows the app's own light/dark choice, not only the system's: the web view sees
+                        // the same night flag, and is rebuilt (reloaded) when it changes.
+                        key(dark) { AndroidView(
                             factory = { context ->
-                                WebView(context).also { view ->
+                                WebView(themedContext(context, dark)).also { view ->
                                     web = view
-                                    configure(view)
+                                    view.layoutParams = ViewGroup.LayoutParams(PatientPageWebLayout.WIDTH, PatientPageWebLayout.HEIGHT)
+                                    configure(view, dark)
                                     load(selectedPage, view)
                                 }
                             },
@@ -83,7 +92,7 @@ class PatientPageActivity : ComponentActivity() {
                                 view.stopLoading()
                                 view.destroy()
                             },
-                        )
+                        ) }
                         if (error || loading) Box(
                             Modifier.fillMaxSize().background(background).padding(MikaSpace.Page),
                             contentAlignment = Alignment.Center,
@@ -91,6 +100,7 @@ class PatientPageActivity : ComponentActivity() {
                             if (error) StateCard(MikaIcons.Info, "这页没打开", tone = TileTone.Warn) {
                                 MikaButton("再试一次", {
                                     expiry = PageExpiryRetry()
+                                    loadRetry = PageLoadRetry()
                                     web?.let { load(selectedPage, it) }
                                 })
                             } else PatientLoadingDots()
@@ -107,7 +117,11 @@ class PatientPageActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configure(view: WebView) {
+    private fun themedContext(base: Context, dark: Boolean): Context = object : ContextThemeWrapper(base, 0) {}.also {
+        it.applyOverrideConfiguration(Configuration(base.resources.configuration).apply { uiMode = nightUiMode(uiMode, dark) })
+    }
+
+    private fun configure(view: WebView, dark: Boolean) {
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
@@ -118,6 +132,17 @@ class PatientPageActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        // Pages carry a light and a dark style of their own (prefers-color-scheme); the fallback darkens a page that has none.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, dark)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            @Suppress("DEPRECATION")
+            WebSettingsCompat.setForceDark(view.settings, if (dark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
+                @Suppress("DEPRECATION")
+                WebSettingsCompat.setForceDarkStrategy(view.settings, WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING)
+            }
+        }
         view.visibility = View.INVISIBLE
     }
 
@@ -128,6 +153,7 @@ class PatientPageActivity : ComponentActivity() {
         error = false
         view.visibility = View.INVISIBLE
         lifecycleScope.launch {
+            var linkFailed = false
             try {
                 val link = (application as MikaApp).managedInstallation.patientPageLink(page)
                     ?: error("Patient page unavailable")
@@ -168,7 +194,7 @@ class PatientPageActivity : ComponentActivity() {
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-                        if (view.webViewClient === this && request.isForMainFrame && !obtainingLink) fail(view)
+                        if (view.webViewClient === this && request.isForMainFrame && !obtainingLink) retryOrFail(page, view)
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
@@ -177,18 +203,28 @@ class PatientPageActivity : ComponentActivity() {
                         val authFailure = status in setOf(401, 403) &&
                             (request.isForMainFrame || request.url.path?.startsWith("/m/api/") == true)
                         if (authFailure && expiry.take(status)) load(page, view)
-                        else if (authFailure || request.isForMainFrame) fail(view)
+                        else if (authFailure || request.isForMainFrame) retryOrFail(page, view)
                     }
+                }
+                CookieManager.getInstance().apply {
+                    setCookie(link.newBuilder().encodedPath("/").query(null).build().toString(), pageCookie(ticket, link.isHttps))
+                    flush()
                 }
                 view.loadUrl(link.toString())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                fail(view)
+                linkFailed = true
             } finally {
                 obtainingLink = false
             }
+            if (linkFailed) retryOrFail(page, view)
         }
+    }
+
+    /** A first load that fails is tried once more with a fresh link before the patient sees "没打开". */
+    private fun retryOrFail(page: PatientPage, view: WebView) {
+        if (loadRetry.take()) load(page, view) else fail(view)
     }
 
     private fun fail(view: WebView) {

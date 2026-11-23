@@ -171,7 +171,9 @@ fun PersonalAgentScreen(
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val messages = remember(state.messages) {
         state.messages.mapNotNull { message ->
-            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { text ->
+            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { raw ->
+                // Super-Line: The patient never reads ISO dates; stock Mika text is left as written.
+                val text = if (runtime.medical) com.superline.core.personal.PatientDates.plain(raw) else raw
                 if (text == message.text) message else message.copy(text = text)
             }
         }
@@ -212,12 +214,6 @@ fun PersonalAgentScreen(
             runtime.consumeFailedDraft(failed)
         }
     }
-    val assistantStatus = XiaoyinStatus.resolve(
-        waiting = active.any { it.status == "needs_you" },
-        voice = voiceHolding,
-        working = active.any { it.status in setOf("running", "queued", "finishing") },
-        busy = busy,
-    )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
     val managed = runtime.medical
     val managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled
@@ -230,6 +226,16 @@ fun PersonalAgentScreen(
         if (managed)
             (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation else null
     }
+    // Super-Line: A confirmation card (booking, labs, trial) the patient has not answered reads as waiting, not thinking.
+    val confirmPending = installation?.confirmation?.pending?.collectAsState()?.value != null
+    val bookingStates = installation?.confirmation?.bookingStates?.collectAsState()?.value.orEmpty()
+    val assistantStatus = XiaoyinStatus.resolve(
+        waiting = active.any { it.status == "needs_you" },
+        voice = voiceHolding,
+        working = active.any { it.status in setOf("running", "queued", "finishing") },
+        busy = busy,
+        confirming = confirmPending || (busy && bookingStates.values.any { it == com.superline.app.confirm.BookingStatus.Pending }),
+    )
     // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.
     val drafting = draft.isNotBlank()
     androidx.lifecycle.compose.LifecycleStartEffect(runtime, drafting) {

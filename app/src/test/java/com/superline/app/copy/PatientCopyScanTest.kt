@@ -1,6 +1,7 @@
 package com.superline.app.copy
 
 import com.superline.app.projectRoot
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -105,5 +106,33 @@ class PatientCopyScanTest {
     @Test fun exampleTitlesMatchTheirTexts() {
         val chat = zhFile("strings_chat.xml")
         assertTrue("GitHub" !in chat && "小红书" !in chat)
+    }
+
+    private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
+    private val machineWords = Regex("没有写入|读取界面元素|界面元素|无障碍")
+
+    @Test fun patientTextHasNoIsoDatesOrMachineWords() {
+        val core = coreFiles.map { projectRoot().resolve("core/src/main/kotlin").resolve(it) } +
+            projectRoot().resolve("core/src/main/kotlin/com/wangzan101/mika/core/personal/PersonalAgent.kt")
+        val bad = (layerSources() + core).filter { it.exists() }.flatMap { file ->
+            shownLiterals(file, onlyShown = false).filter { isoDate.containsMatchIn(it) || machineWords.containsMatchIn(it) }
+                .map { "${file.name}: $it" }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun patientDatesReadAsDaysAndWeekdays() {
+        assertEquals("记下了，11月23日：体温正常", com.superline.core.personal.PatientDates.plain("记下了，2026-11-23：体温正常"))
+        assertEquals("12月1日 周二 07:30 抽血", com.superline.core.personal.PatientDates.plain("2026-12-01 07:30 抽血"))
+        assertEquals("提醒（11月23日 周一 20:52）", com.superline.core.personal.PatientDates.plain("提醒（2026-11-23T20:52:00+08:00）"))
+        assertEquals("编号 12345-67-89", com.superline.core.personal.PatientDates.plain("编号 12345-67-89"))
+        assertEquals("2026-13-45 不是日期", com.superline.core.personal.PatientDates.plain("2026-13-45 不是日期"))
+    }
+
+    @Test fun datesAreMadePlainWhereTheyAreShown() {
+        val root = projectRoot().resolve("app/src/main/java")
+        val shown = listOf("com/superline/app/confirm/ConfirmCard.kt", "com/superline/app/cards/SuperlineCardContent.kt", "com/wangzan101/mika/ui/PersonalAgentScreen.kt")
+        for (file in shown) assertTrue(file, root.resolve(file).readText().contains("PatientDates.plain"))
+        assertTrue(projectRoot().resolve("core/src/main/kotlin/com/superline/core/personal/ActionReplyPolicy.kt").readText().contains("PatientDates.plain"))
     }
 }

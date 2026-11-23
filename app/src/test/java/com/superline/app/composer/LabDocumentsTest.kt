@@ -328,4 +328,27 @@ class LabDocumentsTest {
             }
         }
     }
+
+    @Test fun anUploadThatTimesOutWhileTheServerKeepsWorkingIsSentOnceMoreAndReusesTheProposal() = runBlocking {
+        localServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+            server.queueLab()
+            val api = LabDocuments(
+                SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }, uploadTimeoutSeconds = 1),
+                LabDeclines({ journal[it].orEmpty() }, { owner, records -> journal[owner] = records }),
+            )
+            val proposal = api.read(server.uploadUrl())
+            assertTrue(proposal is LabDocuments.Proposal.Pending)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun aRejectedUploadIsNotRetried() = runBlocking {
+        localServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(422))
+            val api = server.api()
+            try { api.read(server.uploadUrl()); fail("expected a rejection") } catch (_: SuperlineHttpError) {}
+            assertEquals(1, server.requestCount)
+        }
+    }
 }

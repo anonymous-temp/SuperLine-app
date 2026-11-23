@@ -1,5 +1,6 @@
 package com.superline.app.cards
 
+import com.superline.core.personal.PatientDates
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -80,7 +81,7 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
         if (more) card.trialPlain?.let { Body(it) }
     }
     card.source?.let { source ->
-        Text("${source.name} · ${source.date}", style = MikaType.Caption, color = colors.ink2)
+        Text("${source.name} · ${PatientDates.plain(source.date)}", style = MikaType.Caption, color = colors.ink2)
         source.url?.let { url ->
             val handler = LocalUriHandler.current
             HorizontalDivider(color = colors.hair)
@@ -91,7 +92,7 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
 
 @Composable
 private fun Body(text: String, strong: Boolean = false) {
-    Text(text, style = MikaType.Body.copy(fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal),
+    Text(PatientDates.plain(text), style = MikaType.Body.copy(fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal),
         color = MikaTheme.colors.ink)
 }
 

@@ -181,7 +181,7 @@ class PersonalAgentTest {
         agent.send("刚才的单子处理了吗？")
         runCurrent()
         assertTrue(systemPrompt.contains("记下了 2 项化验结果"))
-        assertTrue(systemPrompt.contains("没有写入"))
+        assertTrue(systemPrompt.contains("这张化验单先不记"))
         assertTrue(systemPrompt.contains("入账后快照"))
         assertEquals("刚才的单子处理了吗？", flatten(history))
         medical = false
