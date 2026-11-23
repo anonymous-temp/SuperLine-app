@@ -370,8 +370,8 @@ object ActionReplyPolicy {
                 val label = if (receipt.stage == "existing") "这个提醒之前就有" else "提醒好了"
                 "$label，$time 提醒你$target。"
             }
-            "daily_recorded" -> "记下了，${receipt.at}：${receipt.detail}。"
-            "existing_checkin" -> "${receipt.at} 记过了：${receipt.detail}。这次没有新的，要改就说“更正”。"
+            "daily_recorded" -> "记下了，${PatientDates.plain(receipt.at.orEmpty())}：${receipt.detail}。"
+            "existing_checkin" -> "${PatientDates.plain(receipt.at.orEmpty())} 记过了：${receipt.detail}。这次没有新的，要改就说“更正”。"
             "already_recorded" -> "这天记过了：用了 ${receipt.value} 片垫子。"
             "recorded" -> "记下了，这天用了 ${receipt.value} 片垫子。"
             "proposed" -> "时间排好了，还没约上，等你确认。"

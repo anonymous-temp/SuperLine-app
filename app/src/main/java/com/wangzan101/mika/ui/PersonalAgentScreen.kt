@@ -171,7 +171,9 @@ fun PersonalAgentScreen(
     var followLatest by rememberSaveable { mutableStateOf(true) }
     val messages = remember(state.messages) {
         state.messages.mapNotNull { message ->
-            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { text ->
+            if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { raw ->
+                // Super-Line: The patient never reads ISO dates; stock Mika text is left as written.
+                val text = if (runtime.medical) com.superline.core.personal.PatientDates.plain(raw) else raw
                 if (text == message.text) message else message.copy(text = text)
             }
         }

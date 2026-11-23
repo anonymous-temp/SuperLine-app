@@ -585,7 +585,8 @@ fun ChatDrawer(
                         )
                     }
                 }
-                if (sections.recent.isNotEmpty()) {
+                // Super-Line: The patient layer has one conversation with the assistant; reminder-made entries are not listed.
+                if (sections.recent.isNotEmpty() && !medical) {
                     item("h-recent") { SectionLabel(stringResource(R.string.drawer_recent)) }
                     if (sections.pinned.isEmpty()) busyNote()
                     items(sections.recent, key = { "c-${it.id}" }) {

@@ -83,4 +83,12 @@ class PatientProgressTextTest {
         val terminal = ChatViewModel.reduce(exchange, TaskState.Succeeded("07:30 还有号"), patientFacing = true)
         assertEquals("07:30 还有号", (terminal.status as ExchangeStatus.Done).answer)
     }
+
+    @Test fun machineWordsNeverReachThePatient() {
+        for (text in listOf("读取界面元素", "直接定时闹钟的工具只支持整点", "截图", "点控件")) {
+            assertEquals(text, PatientProgressText.WORKING, PatientProgressText.label(text))
+            assertEquals(text, "这一步未能完成。", PatientProgressText.failure(text))
+        }
+        assertEquals("查预约", PatientProgressText.label("查预约"))
+    }
 }

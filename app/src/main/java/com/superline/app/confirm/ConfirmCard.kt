@@ -1,5 +1,6 @@
 package com.superline.app.confirm
 
+import com.superline.core.personal.PatientDates
 import android.app.KeyguardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
@@ -54,8 +55,8 @@ internal fun ConfirmCard(activity: ComponentActivity, coordinator: ConfirmCoordi
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (card.previousAttempt) Text("上次不确定交上去没有。再看一遍，没问题再点。")
                 card.summary.lines.forEachIndexed { index, line ->
-                    if (index == 0) Text(line, style = MikaType.BodyStrong, color = colors.ink)
-                    else Text(line)
+                    if (index == 0) Text(PatientDates.plain(line), style = MikaType.BodyStrong, color = colors.ink)
+                    else Text(PatientDates.plain(line))
                 }
                 if (card.submitting) Text("正在提交…")
             }

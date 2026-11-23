@@ -599,6 +599,7 @@ private fun Header(title: String, sub: String, actions: CardActions, handle: Mod
 private fun IdleHeader(card: CardView.Chat, actions: CardActions, handle: Modifier) {
     val c = MikaTheme.colors
     val continuing = !card.fresh && card.conversationId != null
+    val medicalLayer by com.superline.app.MedicalLayer.observe(androidx.compose.ui.platform.LocalContext.current).collectAsState()
     Row(handle.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MikaLogo(28.dp, corner = 14.dp)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -606,7 +607,8 @@ private fun IdleHeader(card: CardView.Chat, actions: CardActions, handle: Modifi
                 if (continuing) tr(R.string.card_continuing, card.title.orEmpty().let(ScreenCopy::plain).let { if (it.length > TITLE_MAX) it.take(TITLE_MAX) + "…" else it }) else CardCopy.NEW_CHAT,
                 Modifier.weight(1f, fill = false), style = Title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (card.conversationId != null) {
+            // Super-Line: The patient layer has a single conversation, so "new chat" is not offered.
+            if (card.conversationId != null && !medicalLayer) {
                 Text(" · ", style = Sub, color = c.ink3)
                 TextLink(if (continuing) CardCopy.NEW_CHAT else CardCopy.CONTINUE_LAST) { actions.freshChat(continuing) }
             }
