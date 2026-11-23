@@ -59,7 +59,7 @@ internal object SetAlarm : PhoneTool {
         "minute" to int("Minute, 0-59.", 0, 59),
         "label" to str("Optional label shown with the alarm."),
         // Super-Line: Preserve the calendar day on a one-time request.
-        "date" to str("Requested local date YYYY-MM-DD for a dated one-time alarm. Omit for a recurring alarm."),
+        "date" to str("One-time local date (YYYY-MM-DD)."),
         "days" to strArray("Optional repeat days: MON, TUE, WED, THU, FRI, SAT, SUN. Omit for a one-time alarm.", 7),
         "vibrate" to bool("Optional: vibrate when it rings."),
     ), listOf("hour", "minute"))
