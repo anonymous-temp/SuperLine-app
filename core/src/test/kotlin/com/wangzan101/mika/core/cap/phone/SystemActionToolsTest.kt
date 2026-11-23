@@ -45,6 +45,19 @@ class SystemActionToolsTest {
     private fun call(name: String, args: String) = Part.ToolCall("c", name, args)
     private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
 
+    @Test fun r5DatedAlarmsNeverTurnIntoNextOccurrenceOrWeeklyRepeats() = runTest {
+        val screen = SystemScreen { SystemActionResult(ActionResult.Ok()) }
+        val dispatcher = toolDispatcher(screen)
+        val future = LocalDate.now(zone).plusDays(8)
+        for (label in listOf("提醒我去抽血", "早上去采血", "记得带化验单", "去门诊打针")) {
+            val r = dispatcher.execute(call("phone_set_alarm",
+                """{"hour":6,"minute":50,"date":"$future","label":"$label"}""")).content
+            assertEquals("false", r.s("ok"))
+            assertEquals("dated_alarm_requires_clock_ui", r.s("error"))
+        }
+        assertTrue(screen.asked.isEmpty())
+    }
+
     @Test fun alarmIsHandedToTheClockWithAllItsFields() = runTest {
         val screen = SystemScreen { SystemActionResult(ActionResult.Ok(), "com.example.clock", alarmReadable = true, nextAlarmAfter = at(9, 40, 1)) }
         val r = toolDispatcher(screen).execute(call("phone_set_alarm", """{"hour":9,"minute":40,"label":"开会","days":["mon","FRI","Mon"],"vibrate":true}""")).content

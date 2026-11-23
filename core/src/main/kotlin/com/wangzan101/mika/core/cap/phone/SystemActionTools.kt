@@ -58,6 +58,8 @@ internal object SetAlarm : PhoneTool {
         "hour" to int("Hour of day, 0-23 (24-hour clock).", 0, 23),
         "minute" to int("Minute, 0-59.", 0, 59),
         "label" to str("Optional label shown with the alarm."),
+        // Super-Line: Preserve the calendar day on a one-time request.
+        "date" to str("One-time local date (YYYY-MM-DD)."),
         "days" to strArray("Optional repeat days: MON, TUE, WED, THU, FRI, SAT, SUN. Omit for a one-time alarm.", 7),
         "vibrate" to bool("Optional: vibrate when it rings."),
     ), listOf("hour", "minute"))
@@ -69,6 +71,18 @@ internal object SetAlarm : PhoneTool {
             WEEKDAYS.indexOf(d.trim().uppercase().take(3)).takeIf { it >= 0 }?.plus(1)
                 ?: throw ArgError("days", "items must be MON, TUE, WED, THU, FRI, SAT or SUN")
         }?.distinct()?.sorted().orEmpty()
+        // Super-Line: ACTION_SET_ALARM accepts a clock time or repeat days, but no calendar date.
+        val date = a.str("date")?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull() ?: throw ArgError("date", "use YYYY-MM-DD")
+        }
+        if (date != null) {
+            if (days.isNotEmpty()) throw ArgError("days", "a dated one-time alarm cannot repeat")
+            val now = ZonedDateTime.now()
+            val next = now.toLocalDate().atTime(hour, minute).atZone(now.zone)
+            val nextDate = if (next.isAfter(now)) next.toLocalDate() else next.toLocalDate().plusDays(1)
+            if (date != nextDate) return com.wangzan101.mika.core.tool.fail("dated_alarm_requires_clock_ui",
+                "No alarm was sent. Check the clock app for a one-time date selector. If it cannot select the requested date, report that limitation. Do not substitute a daily or weekly alarm.")
+        }
         val label = a.str("label", max = 100)
         val vibrate = a.o["vibrate"]?.let { a.bool("vibrate", false) }
         val res = ctx.phone.screen.systemAction(SystemAction.SetAlarm(hour, minute, label, days, vibrate))
@@ -76,9 +90,10 @@ internal object SetAlarm : PhoneTool {
             put("requested", buildJsonObject {
                 put("time", "%02d:%02d".format(hour, minute))
                 label?.let { put("label", it) }
+                date?.let { put("date", it.toString()) }
                 if (days.isNotEmpty()) put("days", JsonArray(days.map { JsonPrimitive(WEEKDAYS[it - 1]) }))
             })
-            val check = AlarmCheck.of(hour, minute, res)
+            val check = AlarmCheck.of(hour, minute, res, date = date)
             put("check", check.wire)
             res.nextAlarmAfter?.let { put("nextAlarm", local(it)) }
             hint(this, when (check) {
@@ -318,11 +333,11 @@ internal object AlarmCheck {
         UNKNOWN("unknown"),
     }
 
-    fun of(hour: Int, minute: Int, res: SystemActionResult, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis()): Status {
+    fun of(hour: Int, minute: Int, res: SystemActionResult, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis(), date: LocalDate? = null): Status {
         if (!res.alarmReadable) return Status.UNKNOWN
         val next = res.nextAlarmAfter ?: return Status.NOT_SEEN
         val at = Instant.ofEpochMilli(next).atZone(zone)
-        if (at.hour == hour && at.minute == minute) return Status.VERIFIED
+        if (at.hour == hour && at.minute == minute && (date == null || at.toLocalDate() == date)) return Status.VERIFIED
         // 这个时刻下一次是什么时候:下一个闹钟比它早,就是被更早的挡住了
         val mine = nextOccurrence(hour, minute, Instant.ofEpochMilli(now).atZone(zone))
         return if (next < mine) Status.EARLIER_FIRST else Status.NOT_SEEN

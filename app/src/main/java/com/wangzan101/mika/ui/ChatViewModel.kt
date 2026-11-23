@@ -730,15 +730,21 @@ class ChatViewModel(
         return if (st.summarizing == on) ex else ex.copy(status = st.copy(summarizing = on))
     }
 
+    // Super-Line: Activity events arrive independently of the task state callback.
+    private fun activityLabel(name: String) = toolLabels.label(name).let {
+        if (patientFacing()) PatientProgressText.label(it) else it
+    }
+
     private fun onActivities(list: List<RunEvent.Activity>) {
         if (liveIndex < 0) return
         _ui.update { ui ->
             val exchanges = ui.exchanges.toMutableList()
             if (liveIndex in exchanges.indices) {
-                val ex = exchanges[liveIndex].copy(activities = list)
+                val visible = if (patientFacing()) list.map(PatientProgressText::activity) else list
+                val ex = exchanges[liveIndex].copy(activities = visible)
                 exchanges[liveIndex] = ex.copy(
-                    steps = rows(ex, toolLabels::label, appLabel),
-                    stepActions = actionsOf(list, appLabel, toolLabels::label),
+                    steps = rows(ex, ::activityLabel, appLabel),
+                    stepActions = actionsOf(visible, appLabel, ::activityLabel),
                 )
             }
             ui.copy(exchanges = exchanges)
@@ -1507,7 +1513,7 @@ class ChatViewModel(
 
     /** 这个对话存下的轮次,连同各轮导出的文件和此刻的记忆与技能提示。 */
     private fun saved(conversationId: String): List<Exchange> =
-        runCatching { store.records(conversationId) }.getOrDefault(emptyList()).map { (t, files) -> withSummarizing(withNotes(fromTurn(t).copy(files = files), runNotes.value)) }
+        runCatching { store.records(conversationId) }.getOrDefault(emptyList()).map { (t, files) -> withSummarizing(withNotes(fromTurn(t, patientFacing()).copy(files = files), runNotes.value)) }
 
     /**
      * 存储里这个对话变了(别处跑完存进一轮、改了某一轮):屏上按存下的那份重排。这里跟过的那几轮按运行编号认
@@ -2182,10 +2188,14 @@ class ChatViewModel(
         internal fun reduce(
             ex: Exchange, s: TaskState, appLabel: (String) -> String = { it }, toolLabel: (String) -> String = { it },
             patientFacing: Boolean = false,
-        ): Exchange =
-            state(ex, s, appLabel, toolLabel, patientFacing).let {
-                it.copy(steps = rows(it, toolLabel, appLabel), stepActions = actionsOf(it.activities, appLabel, toolLabel))
+        ): Exchange {
+            // Super-Line: Ensure all live step labels use the current display mode.
+            val label: (String) -> String = { if (patientFacing) PatientProgressText.label(toolLabel(it)) else toolLabel(it) }
+            val visible = if (patientFacing) ex.copy(activities = ex.activities.map(PatientProgressText::activity)) else ex
+            return state(visible, s, appLabel, label, patientFacing).let {
+                it.copy(steps = rows(it, label, appLabel), stepActions = actionsOf(it.activities, appLabel, label))
             }
+        }
 
         /** 按步号归好的动作明细:点开一步时列出来。 */
         private fun actionsOf(activities: List<RunEvent.Activity>, appLabel: (String) -> String, toolLabel: (String) -> String) =
@@ -2237,7 +2247,7 @@ class ChatViewModel(
             // 回答原样显示(不再有模型写的依据段);来源由运行记录里代码记下的那份给出
             is TaskState.Succeeded -> ex.copy(status = ExchangeStatus.Done(s.answer.trim(), null, s.verified, s.note, s.unconfirmed, s.reviewed),
                 waitingForModel = false, draft = null, line = "")
-            is TaskState.Failed -> ex.copy(status = ExchangeStatus.Failed(s.reason), waitingForModel = false, draft = null, line = "")
+            is TaskState.Failed -> ex.copy(status = ExchangeStatus.Failed(if (patientFacing) PatientProgressText.failure(s.reason) else s.reason), waitingForModel = false, draft = null, line = "")
             TaskState.Cancelled -> ex.copy(status = ExchangeStatus.Cancelled(), waitingForModel = false, draft = null, line = "")
         }
 
@@ -2287,12 +2297,12 @@ class ChatViewModel(
             else -> target
         }
 
-        private fun fromTurn(t: Turn): Exchange {
+        private fun fromTurn(t: Turn, patientFacing: Boolean): Exchange {
             val status = when (t.status) {
                 "succeeded" -> answerParts(t.outcome).let { (a, e) -> ExchangeStatus.Done(a, e) }
                 "unverified" -> answerParts(t.outcome).let { (a, e) -> ExchangeStatus.Done(a, e, verified = false, note = t.note, unconfirmed = t.unconfirmed) }
                 "cancelled" -> ExchangeStatus.Cancelled(Conversation.stopSummary(t))
-                else -> ExchangeStatus.Failed(t.outcome)
+                else -> ExchangeStatus.Failed(if (patientFacing) PatientProgressText.failure(t.outcome) else t.outcome)
             }
             return Exchange(t.userText, emptyList(), status, live = false, runId = t.runId,
                 memoryNotes = t.memoryNotes, usedMemory = t.usedMemory, skillNotes = t.skillNotes,
@@ -2384,10 +2394,11 @@ class ToolLabels(
     fun label(tool: String): String {
         // Super-Line: Do not expose an unresolved model name or an old hash.
         if (tool.startsWith("mcp_")) return patientTitles.label(tool) ?: PatientProgressText.WORKING
-        if (patientFacing) patientTitles.label(tool)?.let { return it }
+        if (patientFacing) patientTitles.label(tool)?.let { return PatientProgressText.label(it) }
         val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
             ?: return if (patientFacing) PatientProgressText.WORKING else tool
-        return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
+        val title = TOOL_LABELS[declared]?.let { tr(it) } ?: declared
+        return if (patientFacing) PatientProgressText.label(title) else title
     }
 
     companion object {

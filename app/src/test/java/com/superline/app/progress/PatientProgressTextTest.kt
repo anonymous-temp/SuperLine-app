@@ -15,6 +15,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PatientProgressTextTest {
+    @Test fun r5LiveAndHistoricalLabelsRejectInternalIdentifiers() {
+        for (name in listOf("spawn_agent", "wait_agent", "agentControl", "tools.phone.tap")) {
+            val running = TaskState.Running(step = 1, note = "", tool = name)
+            assertEquals(PatientProgressText.WORKING, PatientProgressText.running(running) { it })
+            val event = RunEvent.Activity(0, 1, "action", name, target = name)
+            val exchange = Exchange("去查门诊", emptyList(), ExchangeStatus.Working, live = true, activities = listOf(event))
+            val live = ChatViewModel.reduce(exchange, running, patientFacing = true)
+            assertEquals(PatientProgressText.WORKING, live.steps.single().title)
+            assertEquals(PatientProgressText.WORKING, live.stepActions.getValue(1).single().label)
+            val history = RunTimelineViewModel.steps(listOf(event), patientFacing = true).single()
+            assertEquals(PatientProgressText.WORKING, history.activities.single().label)
+            assertNull(history.activities.single().target)
+            assertFalse(com.superline.app.personal.managedTaskFailure("调用 ${name} 失败", "去查门诊").detail.contains(name))
+            val task = PersonalTask("1", "2", "查询", "查询", "3", 0, "failed", "调用 ${name} 失败")
+            assertFalse(PatientProgressText.storedDetail(task, task.detail).contains(name))
+        }
+    }
+
     @Test fun titlesUseAssignedNamesWithoutExposingUnknownOrOfflineIdentifiers() {
         val titles = PatientToolTitles()
         val longAssigned = "mcp_superlin__very_long_assigned_name_b012cafe"

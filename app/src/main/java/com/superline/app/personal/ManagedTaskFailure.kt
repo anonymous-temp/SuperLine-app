@@ -36,7 +36,7 @@ internal fun managedTaskFailure(reason: String, goal: String): ManagedTaskFailur
 internal fun safeTaskDetails(lines: List<String>, goal: String): List<String> {
     val instructions = goal.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
     return lines.map(String::trim).filter { line ->
-        line.isNotEmpty() && !isPhoneInstruction(line) && instructions.none { line.contains(it) }
+        line.isNotEmpty() && !com.superline.app.progress.PatientProgressText.internalText(line) && !isPhoneInstruction(line) && instructions.none { line.contains(it) }
     }
 }
 

@@ -82,13 +82,14 @@ object ActionReplyPolicy {
 
     /** Stock task chat has no native card surface for these medical operations. */
     fun stockCardText(text: String, medicalRequest: Boolean): String {
-        val medical = medicalRequest || medicalContext.containsMatchIn(text)
+        val medical = medicalRequest || medicalCardRequest(text)
         val unsupported = if (medical) claim(text) else "卡" in text && claim(text, cardWords)
         return if (unsupported) "请在小茵对话里办理预约或试验核对。" else text
     }
 
     private val medicalContext = Regex("临床试验|试验|入组|入选|抽血|采血|验血|复诊|注射|打针|医院|就诊")
-    fun medicalCardRequest(text: String): Boolean = medicalContext.containsMatchIn(text)
+    fun medicalCardRequest(text: String): Boolean = !PatientActions.explicitTask(text) && medicalContext.containsMatchIn(text) &&
+        Regex("预约|约.{0,10}(?:血|针|门诊|复诊)|核对|入组|入选|确认卡").containsMatchIn(text)
 
     private val stopDraft = Regex("停下|取消|停止|暂停|先不.{1,12}了")
     internal fun phoneAdvice(draft: String, active: Int): String {
@@ -274,6 +275,7 @@ object ActionReplyPolicy {
                 else ActionReceipt(if (status == "already_set") "existing" else "set", id, at.toString())
             }
             "checkin" -> {
+                if ("recorded" in data || "existing" in data || "existing_items" in data) return DailyCheckin.receipt(intent, data)
                 val rows = (data["facts"] as? JsonArray).orEmpty() + (data["items"] as? JsonArray).orEmpty() + data
                 val fact = rows.filterIsInstance<JsonObject>().firstOrNull { row ->
                     row.wireString("point") == "x_pads" && row.wireString("fact_id") != null &&
@@ -352,6 +354,8 @@ object ActionReplyPolicy {
                 val label = if (receipt.stage == "existing") "已有提醒" else "提醒已设好"
                 "$label，$time 提醒您$target。"
             }
+            "daily_recorded" -> "已记入病程，${receipt.at}：${receipt.detail}。"
+            "existing_checkin" -> "${receipt.at} 已有记录：${receipt.detail}。本次没有新增打卡项，如需修改请说更正。"
             "already_recorded" -> "这天已有记录，用了${receipt.value}片垫子。"
             "recorded" -> "已记入病程，这天用了${receipt.value}片垫子。"
             "proposed" -> "预约方案已生成，尚未确认提交。"

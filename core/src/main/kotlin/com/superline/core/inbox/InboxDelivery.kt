@@ -94,7 +94,7 @@ data class InboxRow internal constructor(val id: Long, private val json: JsonObj
 }
 
 /** Commit the cursor, acknowledgement and any visible or pending conversation data together. */
-fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Boolean = false): PersonalState {
+fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Boolean = false, nativeAlert: Boolean = false): PersonalState {
     require(inbox.patient == null || inbox.patient == patient)
     if (message.id <= inbox.cursor) return this
     val greeting = message.kind == "greeting"
@@ -102,7 +102,10 @@ fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Bo
     val visible = !(greeting && greetingShown) && (reminderId == null || messages.none { it.id == reminderId })
     val followup = InboxFollowup(message.id, safeConfirmationText(message.hint))
     // Inbox message ids preserve that createdAt came from the server, including in older transcripts.
-    val bubble = PersonalMessage(reminderId ?: followup.speakId, "assistant", safeConfirmationText(message.speak), message.createdAt,
+    val speak = safeConfirmationText(message.speak)
+    val bubble = PersonalMessage(reminderId ?: followup.speakId, if (reminderId == null) "assistant" else "system",
+        if (reminderId != null && !speak.startsWith("提醒：")) "提醒：$speak" else speak, message.createdAt,
+        systemType = if (reminderId == null) null else if (nativeAlert) "pending_native_reminder" else "inbox_reminder",
         cardId = message.card, serverTime = reminderId?.let {
             Instant.ofEpochMilli(message.createdAt).atOffset(ZoneOffset.ofHours(8)).toString()
         })
@@ -111,7 +114,7 @@ fun PersonalState.acceptInbox(patient: String, message: InboxMessage, notify: Bo
         messages = if (visible) messages + bubble else messages,
         inbox = inbox.copy(patient = patient, cursor = message.id, pendingAcks = inbox.pendingAcks + message.id,
             followups = if (visible && reminderId == null && message.hint.isNotBlank()) inbox.followups + followup else inbox.followups,
-            pendingNotifications = if (visible && notify) inbox.pendingNotifications + message.id else inbox.pendingNotifications),
+            pendingNotifications = if (visible && notify && !nativeAlert) inbox.pendingNotifications + message.id else inbox.pendingNotifications),
     )
 }
 

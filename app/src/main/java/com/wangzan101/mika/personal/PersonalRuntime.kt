@@ -148,26 +148,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         )
 
     internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
+    // Super-Line: The cursor and reminder row share the same durable update.
     internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
-        checkCurrent: () -> Unit, shouldNotify: () -> Boolean,
+        checkCurrent: () -> Unit, nativeAlert: Boolean, shouldNotify: () -> Boolean,
     ) = submit.withLock {
         withContext(Dispatchers.IO) {
             checkCurrent()
-            agent.receiveInbox(patient, message, shouldNotify)
-        }
-    }
-
-    // Super-Line: A reconciled native reminder advances the inbox cursor silently.
-    internal suspend fun skipInboxReminder(patient: String, id: Long, checkCurrent: () -> Unit) = submit.withLock {
-        withContext(Dispatchers.IO) {
-            checkCurrent()
-            store.update {
-                val inbox = it.inbox
-                check(inbox.patient == null || inbox.patient == patient)
-                if (id <= inbox.cursor) it else it.copy(inbox = inbox.copy(
-                    patient = patient, cursor = id, pendingAcks = inbox.pendingAcks + id,
-                ))
-            }
+            agent.receiveInbox(patient, message, nativeAlert, shouldNotify)
         }
     }
 

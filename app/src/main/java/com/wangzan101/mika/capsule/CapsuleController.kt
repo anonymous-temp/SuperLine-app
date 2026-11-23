@@ -390,7 +390,8 @@ class CapsuleController(
 
     private fun exchange(r: TaskRun, s: TaskState, acts: List<RunEvent.Activity>): Exchange {
         val before = exchanges[r.key] ?: Exchange(r.goal, emptyList(), ExchangeStatus.Working, live = true)
-        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label).also { exchanges[r.key] = it }
+        // Super-Line: Embedded views use the same patient-facing task projection.
+        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label, MedicalLayer.isEnabled(context)).also { exchanges[r.key] = it }
     }
 
     private fun render(s: Snapshot) {

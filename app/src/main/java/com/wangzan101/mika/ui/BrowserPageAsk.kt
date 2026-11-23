@@ -292,7 +292,8 @@ class PageChat(private val context: Context, private val browser: UserBrowser, p
 
     private fun exchangeOf(r: TaskRun, s: TaskState, acts: List<RunEvent.Activity>): Exchange {
         val before = exchange?.takeIf { it.goal == r.goal } ?: Exchange(r.goal, emptyList(), ExchangeStatus.Working, live = true)
-        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label).also { exchange = it }
+        // Super-Line: Embedded views use the same patient-facing task projection.
+        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label, com.superline.app.MedicalLayer.isEnabled(context)).also { exchange = it }
     }
 
     // 每一步在哪:那一步的活动对象是「网站 …」的是网页,是包名的是 App

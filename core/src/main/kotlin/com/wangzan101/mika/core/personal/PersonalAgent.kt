@@ -217,8 +217,9 @@ class PersonalAgent(
         if (!defer) wake.trySend(Unit)
     }
 
-    fun receiveInbox(patient: String, message: InboxMessage, shouldNotify: () -> Boolean = { false }) {
-        store.update { it.acceptInbox(patient, message, notify = shouldNotify()) }
+    // Super-Line: Native alert ownership does not suppress the conversation row.
+    fun receiveInbox(patient: String, message: InboxMessage, nativeAlert: Boolean = false, shouldNotify: () -> Boolean = { false }) {
+        store.update { it.acceptInbox(patient, message, notify = shouldNotify(), nativeAlert = nativeAlert) }
         wake.trySend(Unit)
     }
 
@@ -513,7 +514,8 @@ class PersonalAgent(
                 val readNames = reads?.specs.orEmpty().map { it.name }.toSet() - reads?.writes.orEmpty() + "recall_history"
                 val blocked = actionOwner != null && batch.any { PatientActions.blocked(it.text) }
                 val ruleIntents = if (actionOwner == null || blocked) emptyList() else {
-                    PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today).ifEmpty {
+                    PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today)
+                        .filter { medical || it.tool != "checkin" }.ifEmpty {
                         val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()
                         val stopTarget = previous?.stopQuestionTaskId?.takeIf { previous.role == "assistant" &&
                             latestPatient.text.trim().trimEnd('。', '！') in setOf("好", "好的", "是", "停", "停下", "停止", "取消", "请停下") }
@@ -524,6 +526,9 @@ class PersonalAgent(
                             PatientActions.parse(it.id, it.text, serverTime?.today).singleOrNull()
                                 ?: previous?.clarifiesTool?.let { name -> ActionIntent(it.id, 0, name, words = it.text) }
                         }
+                        // Super-Line: A short slot choice inherits only the immediately preceding schedule.
+                        if (previous?.schedule != null && ScheduleBinding.earliestChoice(latestPatient.text))
+                            return@ifEmpty listOf(ActionIntent(latestPatient.id, 0, "booking_propose", words = latestPatient.text))
                         if (previous?.schedule != null && PatientActions.explicitTime(latestPatient.text) != null &&
                             prior?.tool == "booking_propose" && PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, prior) != null)
                             return@ifEmpty listOf(prior.copy(source = latestPatient.id, words = latestPatient.text))
@@ -699,7 +704,7 @@ class PersonalAgent(
                         finish("现在取不到这一天的可约时段。")
                     } else {
                         val times = ScheduleBinding.times(data, date.toString(), service)
-                        nextSchedule = ScheduleEvidence(date.toString(), service, times)
+                        nextSchedule = ScheduleEvidence(date.toString(), service, times, boundServices)
                         val answer = if (times.isNotEmpty()) "${date} 可约时段有 ${times.joinToString("、")}。" else {
                             // The live service may return a calendar grouped by department. Answer from this receipt alone.
                             val prompt = "只依据这条排期回执回答 ${date} 的可约时段。资料不足就说明，不要承诺稍后查询。"
