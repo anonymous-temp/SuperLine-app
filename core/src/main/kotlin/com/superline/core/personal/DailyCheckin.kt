@@ -27,11 +27,11 @@ internal object DailyCheckin {
     private val symptom = Regex("(?:小便|排尿|尿道|下腹|会阴|伤口)(?:时|的时候)?(?:有点|有些|有|很|比较)?(?:疼痛?|痛|刺痛|灼热|不适|不舒服)|(?:有点|有些|有)?(?:尿急|尿频|漏尿|血尿|尿痛|排尿困难)")
     private val prohibited = Regex("要是|假定|打算|计划|预计|想要|明天|后天|听说|转述|别人|家人|我(?:爸|妈|父亲|母亲|爱人|朋友)|(?:护士|大夫|病友|同事|邻居).{0,4}(?:说|提到)|先别记|别记")
     val points = mapOf("pads" to "x_pads", "nocturia" to "x_nocturia", "pfmt_sets" to "x_pfmt_sets", "symptoms" to "x_symptom")
-    fun excluded(words: String) = prohibited.containsMatchIn(words)
+    fun excluded(raw: String, words: String = Recognition.fold(raw)) = prohibited.containsMatchIn(words)
 
-    fun blockedReport(words: String) = excluded(words) && (observationTopic.containsMatchIn(words) || "片垫" in words)
+    fun blockedReport(raw: String, words: String = Recognition.fold(raw)) = excluded(words) && (observationTopic.containsMatchIn(words) || "片垫" in words)
 
-    fun recordQuestion(words: String): Boolean {
+    fun recordQuestion(raw: String, words: String = Recognition.fold(raw)): Boolean {
         if (!PatientActions.isQuestion(words) && !questionMarker.containsMatchIn(words) && !lookup.containsMatchIn(words)) return false
         if (Regex("偏好|喜好|喜欢|记忆|爱听|为什么|怎么办|正常吗|严重吗").containsMatchIn(words)) return false
         val asksForRecord = Regex("打(?:过|了)?卡|记(?:了|过|下|录|没)|查查").containsMatchIn(words)

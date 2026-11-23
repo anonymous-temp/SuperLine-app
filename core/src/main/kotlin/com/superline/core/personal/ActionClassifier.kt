@@ -13,10 +13,10 @@ internal object ActionClassifier {
         "打开", "帮我", "停", "取消", "时段", "试验进度", "试验结果", "记得",
         // Super-Line: Phone objects let the classifier route paraphrased phone operations to the phone task.
         "通讯录", "联系人", "电话本", "亮度", "音量", "蓝牙", "闹钟", "计时")
-    fun candidate(words: String) = cues.any(words::contains)
+    fun candidate(raw: String, words: String = Recognition.fold(raw)) = cues.any(words::contains)
     private val rerun = Regex("重新|重跑|重来|从头|再发起|再次发起|更新|重做|再跑|另起")
     private val slots = Regex("可约|可以约|能约|可预约|哪些时段|查.{0,4}时段")
-    fun readTool(words: String): String? = when {
+    fun readTool(raw: String, words: String = Recognition.fold(raw)): String? = when {
         DailyCheckin.recordQuestion(words) -> "ledger_query"
         PatientActions.prescreenRequest(words) && !PatientActions.trialId.containsMatchIn(words) -> "trial_prescreen"
         PatientActions.memoryQuestion(words) -> "recall"
@@ -34,6 +34,13 @@ internal object ActionClassifier {
         target 填唯一候选登记号、任务编号或原话中的事项；无法确定填 null，降低 confidence（0 到 1）。
         仅明确要求重新发起核对时 force 为 true。日期和时间只摘录原话，不推算。不要解释。
     """.trimIndent()
+    const val GENERIC_QUESTION = "你想让我查什么，还是办什么事？"
+    private val bareImperative = Regex("^(?:请您?|麻烦你?|帮我|给我|替我|再帮我)|(?:提醒我|帮我|替我)|^(?:记住|记一下|记下来|预约|约|取消|停止|重新核对|核对)")
+    /** True when the message is a command with nothing in it to say what is wanted. */
+    fun bareCommand(raw: String): Boolean {
+        val words = Recognition.fold(raw).trim()
+        return !PatientActions.isQuestion(words) && bareImperative.containsMatchIn(words)
+    }
     private val fields = setOf("action", "target", "force", "date", "time", "is_question", "confidence")
 
     suspend fun classify(
@@ -41,8 +48,13 @@ internal object ActionClassifier {
         focusedTrial: String?, schedule: ScheduleEvidence?, tasks: List<String>, today: LocalDate?, log: (String) -> Unit,
     ): ActionIntent? {
         val words = patient.text
-        fun ask(message: String = "你想让我查什么，还是办什么事？") =
+        fun ask(message: String = GENERIC_QUESTION) =
             ActionIntent(patient.id, 0, "", clarification = message)
+        // FX5: When the classifier is unsure, the generic counter-question is only for a message that really is a bare
+        // command. A statement, complaint or question goes on to the ordinary answer.
+        fun unsure(): ActionIntent? = if (bareCommand(words)) ask() else null
+        // The same holds for the specific question about a missing detail: only a command can lack a detail.
+        fun missing(message: String): ActionIntent? = if (bareCommand(words)) ask(message) else null
         val data = buildJsonObject {
             put("request", words)
             put("previous", previous.orEmpty().take(240))
@@ -66,20 +78,20 @@ internal object ActionClassifier {
         val reply = try {
             model.complete(prompt, listOf(Message(Role.User, listOf(Part.Text(data.toString())), Author.User)),
                 emptyList(), ChatRequestOptions(thinking = false, jsonObject = true))
-        } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return ask() }
+        } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return unsure() }
         finally { log("action_classifier_ms=" + (System.nanoTime() - start) / 1_000_000) }
-        if (reply.stopReason != StopReason.EndTurn) return ask()
-        val body = reply.parts.filterIsInstance<Part.Text>().singleOrNull()?.text?.let(::parseObject) ?: return ask()
-        if (listOf("confidence", "is_question", "force").any { (body[it] as? JsonPrimitive)?.isString != false }) return ask()
-        if (body.keys != fields || listOf("date", "time", "target").any { body[it] != JsonNull && body.wireString(it) == null }) return ask()
-        val confidence = (body["confidence"] as? JsonPrimitive)?.doubleOrNull ?: return ask()
-        if (confidence !in 0.85..1.0) return ask()
-        val question = (body["is_question"] as? JsonPrimitive)?.booleanOrNull ?: return ask()
-        val force = (body["force"] as? JsonPrimitive)?.booleanOrNull ?: return ask()
+        if (reply.stopReason != StopReason.EndTurn) return unsure()
+        val body = reply.parts.filterIsInstance<Part.Text>().singleOrNull()?.text?.let(::parseObject) ?: return unsure()
+        if (listOf("confidence", "is_question", "force").any { (body[it] as? JsonPrimitive)?.isString != false }) return unsure()
+        if (body.keys != fields || listOf("date", "time", "target").any { body[it] != JsonNull && body.wireString(it) == null }) return unsure()
+        val confidence = (body["confidence"] as? JsonPrimitive)?.doubleOrNull ?: return unsure()
+        if (confidence !in 0.85..1.0) return unsure()
+        val question = (body["is_question"] as? JsonPrimitive)?.booleanOrNull ?: return unsure()
+        val force = (body["force"] as? JsonPrimitive)?.booleanOrNull ?: return unsure()
         val target = body.wireString("target")?.takeIf(String::isNotBlank)
         val action = body.wireString("action")
         if (action == "none") return null
-        if ((question || !PatientActions.canClassifyCommand(words)) && action !in setOf("sched_query", "trial_result", "recall")) return ask()
+        if ((question || !PatientActions.canClassifyCommand(words)) && action !in setOf("sched_query", "trial_result", "recall")) return unsure()
         fun intent(tool: String, args: JsonObject = JsonObject(emptyMap())) =
             ActionIntent(patient.id, 0, tool, args, words = words)
         return when (action) {
@@ -98,21 +110,21 @@ internal object ActionClassifier {
             }
             "stop_task" -> {
                 val id = tasks.singleOrNull() ?: target?.takeIf { it in tasks && it in words }
-                if (id == null || target != null && target != id) ask("要停手机上的哪件事？")
+                if (id == null || target != null && target != id) missing("要停手机上的哪件事？")
                 else intent("cancel_task", buildJsonObject { put("task_id", id) })
             }
             "delegate" -> if (target != null && target in words)
-                intent("delegate_task", buildJsonObject { put("goal", words) }) else ask("想让手机帮你办什么？")
+                intent("delegate_task", buildJsonObject { put("goal", words) }) else missing("想让手机帮你办什么？")
             "remember" -> if (target != null && target in words && target.length <= 190)
-                intent("remember", buildJsonObject { put("text", target) }) else ask("你想让我记哪件事？")
+                intent("remember", buildJsonObject { put("text", target) }) else missing("你想让我记哪件事？")
             "reminder" -> {
-                if (target == null || target !in words) return ask("什么时候提醒你、提醒什么？")
+                if (target == null || target !in words) return missing("什么时候提醒你、提醒什么？")
                 val delay = Regex("([0-9一二两三四五六七八九十百]+)\\s*(分钟|小时)(?:以|之)?后").findAll(words).singleOrNull()
                 val command = if (delay != null) delay.value + "提醒我" + target else
                     "提醒我" + listOfNotNull(body.wireString("date"), body.wireString("time")).filter { it in words }.joinToString("") + target
-                PatientActions.parse(patient.id, command, today).singleOrNull() ?: ask("什么时候提醒你、提醒什么？")
+                PatientActions.parse(patient.id, command, today).singleOrNull() ?: missing("什么时候提醒你、提醒什么？")
             }
-            else -> ask()
+            else -> unsure()
         }
     }
 }

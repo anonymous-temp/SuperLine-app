@@ -43,14 +43,14 @@ internal object MemoryCommands {
     private val notProfile = Regex("预约|挂号|闹钟|提醒|任务|打卡|化验|检验|用药|剂量|量表|问卷|病程|音量|亮度|壁纸|铃声|字体|主题|日期|时间表")
 
     /** The typed command in [words], or null. [id] is the message the command belongs to. */
-    fun intent(id: String, words: String): ActionIntent? {
+    fun intent(id: String, raw: String, words: String = Recognition.fold(raw)): ActionIntent? {
         val first = firstSentence(words)
         if (notACommand.containsMatchIn(first)) return null
         val command = strip(first)
         return forget(id, command, words) ?: update(id, command, words)
     }
 
-    fun isCommand(words: String) = intent("check", words) != null
+    fun isCommand(raw: String, words: String = Recognition.fold(raw)) = intent("check", words) != null
 
     private fun firstSentence(words: String): String {
         val whole = words.trim()

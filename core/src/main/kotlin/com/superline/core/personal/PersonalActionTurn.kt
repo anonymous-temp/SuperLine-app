@@ -256,7 +256,7 @@ internal class PersonalActionTurn(
                 putJsonArray("services") { services.forEach { add(it) } }
             }
             val data = readEnvelope("sched_constraints", query)?.get("data") as? JsonObject
-                ?: return "$date 能约的时间现在查不到。"
+                ?: return "${ActionReplyPolicy.dayText(date.toString(), today?.toString())} 能约的时间现在查不到。"
             // Super-Line: No free slot in the requested half-day. Propose its first regular slot so the hospital's
             // receipt states the reason and the nearest bookable times, instead of asking or guessing.
             ScheduleBinding.availableProposal(data, date, services, intent.words)
