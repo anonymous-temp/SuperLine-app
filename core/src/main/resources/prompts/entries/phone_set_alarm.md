@@ -1,1 +1,1 @@
-Set an alarm in the phone's clock app at a 24-hour local hour and minute, one call per alarm, without opening the clock's screens; the result says whether the system confirms it.
+Set an alarm in the phone's clock app at a 24-hour local hour and minute, one call per alarm, without opening the clock's screens; the result says whether the system confirms it. Include the requested local date for a dated one-time alarm. If the clock needs a date selector, use its screen and verify the date and time there. Never turn a one-time date into a weekly alarm.
