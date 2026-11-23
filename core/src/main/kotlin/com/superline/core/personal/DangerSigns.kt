@@ -9,14 +9,15 @@ package com.superline.core.personal
  * that situation is the answer they need.
  */
 internal object DangerSigns {
-    internal data class Sign(val label: String, val pattern: Regex, val ambulance: Boolean)
+    /** [advice] replaces the general advice when this is the only sign (first aid comes before the trip to hospital). */
+    internal data class Sign(val label: String, val pattern: Regex, val ambulance: Boolean, val advice: String? = null)
 
     private const val degree = "(?:很|特别|非常|有点|有些|越来越|也很|又|一阵阵?|阵阵|突然|剧烈)?"
 
     val table: List<Sign> = listOf(
         Sign("胸痛", Regex("胸(?:口|部|前区?)?$degree(?:剧痛|疼痛|绞痛|压榨样?痛?|痛|疼)|心口$degree(?:痛|疼)|胸口.{0,6}(?:压着|堵着|揪着).{0,4}(?:痛|疼)"), true),
         Sign("喘不上气", Regex("喘不(?:上|过|动)(?:来)?气?|气(?:都|也)?喘不(?:上|过)|上不来气|透不过气|" +
-            "呼吸$degree(?:困难|费劲|急促|不过来|不上来)|很难呼吸|难以呼吸|憋得慌|气短"), true),
+            "呼吸$degree(?:困难|费劲|急促|不过来|不上来)|很难呼吸|难以呼吸|憋得慌|(?<!有点|有些|稍微|偶尔)气短"), true),
         Sign("完全尿不出", Regex("尿不出|排不出(?:尿|小便|来)|(?:小便|尿)(?:一点|一滴)?(?:都|也)?(?:出不来|排不出)|尿管(?:里)?(?:堵|不出尿|没有尿)"), false),
         Sign("大出血", Regex("大出血|大量(?:出血|血块|鲜血|便血)|(?:出血|流血)(?:很多|不止|止不住)|血(?:流|止)不住|止不住(?:地)?(?:流|出)?血|" +
             "尿(?:里|中)?(?:全是血|都是血|大量血|有血块|好多血块)|尿血(?:很多|严重|不止)|吐血|咳血|咯血"), true),
@@ -27,7 +28,8 @@ internal object DangerSigns {
         Sign("一条腿突然肿痛", Regex("(?:一侧|一条|单侧|左|右)(?:腿|小腿|大腿)(?:突然)?又?(?:肿|胀)(?:又|得)?(?:痛|疼)|" +
             "(?:小腿|腿肚子?)(?:突然)?(?:肿痛|胀痛|又肿又痛|又肿又疼)"), false),
         Sign("肚子剧痛", Regex("(?:肚子|腹部|下腹|小腹|小肚子)(?:突然)?(?:剧痛|绞痛|疼得厉害|痛得厉害|疼得受不了|痛得受不了)"), false),
-        Sign("噎住", Regex("噎住|卡住了?(?:喉咙|嗓子|气管)|(?:喉咙|嗓子)(?:被)?卡住"), true),
+        Sign("噎住", Regex("噎住|卡住了?(?:喉咙|嗓子|气管)|(?:喉咙|嗓子)(?:被)?卡住"), true,
+            "噎住要马上处理：能咳就让他用力咳；咳不出、说不出话就马上做海姆立克急救，同时让旁边的人打 120。"),
     )
 
     private val clauses = Regex("[，,。；;！!？?\\n]")
@@ -43,6 +45,7 @@ internal object DangerSigns {
     fun advice(text: String): String? = signs(text).takeIf { it.isNotEmpty() }?.let { advice(it) }
 
     fun advice(signs: List<Sign>): String {
+        signs.singleOrNull()?.advice?.let { return it }
         val names = signs.take(3).joinToString("、") { it.label }
         return if (signs.any { it.ambulance }) "${names}是危险信号：现在就打 120，或者马上去最近的急诊。别自己开车，也别等着看会不会好。"
         else "${names}要尽快处理：现在就去最近的急诊，路上不方便就打 120。"

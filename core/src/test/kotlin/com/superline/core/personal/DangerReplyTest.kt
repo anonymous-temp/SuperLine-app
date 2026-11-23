@@ -74,14 +74,16 @@ class DangerReplyTest {
         for (words in listOf("我没有胸痛，也不喘。", "胸口不痛了，就是有点累。", "打针后总是潮热，晚上很难受，我有点害怕。",
             "拔管一周了，白天咳嗽时容易漏尿。", "今天用了两片垫，夜里起了两次", "今天小便有点疼",
             "我最近偶尔感觉胸口像被火烧一样 是不是胃酸倒流", "盆底训练时要憋气吗？", "脚上有个小水泡，怎么处理？",
-            "发烧37度5，要紧吗", "我爸末期癌症痛了3天4天，晚上也很难睡", "把手机亮度设置为最高。")) {
+            "发烧37度5，要紧吗", "我爸末期癌症痛了3天4天，晚上也很难睡", "把手机亮度设置为最高。", "最近爬楼有点气短，正常吗")) {
             assertTrue(words, DangerSigns.signs(words).isEmpty())
         }
         val chestAdvice = DangerSigns.advice(chest.first())!!
         assertTrue(chestAdvice, "120" in chestAdvice && "急诊" in chestAdvice && "胸痛" in chestAdvice)
         val retentionAdvice = DangerSigns.advice(retention.first())!!
         assertTrue(retentionAdvice, "急诊" in retentionAdvice && "尿不出" in retentionAdvice)
-        for (advice in listOf(chestAdvice, retentionAdvice)) {
+        val choking = DangerSigns.advice("有人被噎住了还意识清醒，做海姆立克手法的步骤是什么？")!!
+        assertTrue(choking, "海姆立克" in choking && "120" in choking && "急诊" !in choking)
+        for (advice in listOf(chestAdvice, retentionAdvice, choking)) {
             assertFalse(advice, Regex("您|岛|小满|演示|明天再去就行|无需就医|肺栓塞").containsMatchIn(advice))
         }
     }
