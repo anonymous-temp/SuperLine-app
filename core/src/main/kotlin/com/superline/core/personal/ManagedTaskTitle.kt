@@ -13,7 +13,7 @@ fun managedTaskTitle(title: String, goal: String): String {
         !phoneInstruction.containsMatchIn(candidate)
     ) return candidate
     if (Regex("""安卓|android""", RegexOption.IGNORE_CASE).containsMatchIn(goal) && "版本" in goal) return "查看安卓版本"
-    return if (phoneInstruction.containsMatchIn(goal)) "手机操作" else "后台任务"
+    return if (phoneInstruction.containsMatchIn(goal)) "在手机上办事" else "在办的事"
 }
 
 fun legacyTaskTitle(title: String, goal: String): Boolean =

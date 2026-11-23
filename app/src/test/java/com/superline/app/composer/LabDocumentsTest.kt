@@ -179,7 +179,7 @@ class LabDocumentsTest {
     @Test fun completedUploadShowsOriginalReceiptWithoutGettingACardOrPostingADecision() = runBlocking {
         localServer().use { server ->
             server.enqueue(json("""{"proposal_id":"$ref","status":"confirm","receipt":{"written_items":2,"derived_facts":3}}"""))
-            assertEquals(LabDocuments.Proposal.Finished(ref, "已写入 2 项化验结果"),
+            assertEquals(LabDocuments.Proposal.Finished(ref, "记下了 2 项化验结果"),
                 server.api().read(server.uploadUrl()))
             assertEquals(1, server.requestCount)
         }
@@ -191,7 +191,7 @@ class LabDocumentsTest {
             server.enqueue(json("""{"receipt":{"written":1,"fact_ids":["some-fact"]}}"""))
             val api = server.api()
             val proposal = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
-            assertEquals("已写入 1 项化验结果", api.commit(proposal) { true }.display())
+            assertEquals("记下了 1 项化验结果", api.commit(proposal) { true }.display())
         }
     }
 
