@@ -279,6 +279,8 @@ class AndroidScreen(
      */
     override suspend fun readVisibleText(): List<VisibleTextLine>? = withContext(Dispatchers.IO) {
         if (!hasDisplay || !frameServable() || frameBlack() == true) return@withContext null
+        // Super-Line: Recognition switched off on this device reads as unavailable, not as a failed read.
+        if (!com.superline.app.phone.OcrGuard.allowed) return@withContext null
         StillFrameRead.read(SystemClock::uptimeMillis, { delay(it) }, ::frameSignature) {
             display.current?.latestFrameBitmap()?.let { PhoneOcr.read(it) }
         }
