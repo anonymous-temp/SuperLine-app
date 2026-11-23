@@ -22,16 +22,18 @@ class MemoryReceiptTest {
                 McpResult("""{"ok":true,"data":$data}""")
             }
         }
-        suspend fun stage() = memory.write("我喜欢听京剧", listOf(user), "same-key").stage
+        suspend fun write() = memory.write("我喜欢听京剧", listOf(user), "same-key")
+        suspend fun stage() = write().stage
         assertEquals(MemoryStage.Saving, stage())
         data = """{"status":"remembered","line_id":"mem:pending:1","pending":true}"""
         assertEquals(MemoryStage.PendingSync, stage())
+        assertEquals("记下了：我喜欢听京剧。", write().message)
         data = """{"status":"not_remembered"}"""
         assertEquals(MemoryStage.NotRemembered, stage())
         data = """{"status":"remembered"}"""
         assertEquals(MemoryStage.Unknown, stage())
         data = """{"status":"remembered","line_id":"mem:123"}"""
         assertEquals(MemoryStage.Readable, stage())
-        assertEquals(List(5) { "mem_remember" } + "mem_recall", calls)
+        assertEquals(List(6) { "mem_remember" } + "mem_recall", calls)
     }
 }

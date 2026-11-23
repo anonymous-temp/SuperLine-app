@@ -359,6 +359,10 @@ object ActionReplyPolicy {
         return if (status in listOf("queued", "running", "done", "failed")) ActionReceipt("trial_$status", job) else ActionReceipt("unknown")
     }
 
+    /** What he asked to remember, repeated back in one short line. */
+    private fun rememberedLine(text: String): String? =
+        text.trim().trimEnd('。', '.', '！', '!').takeIf { it.isNotEmpty() }?.let { if (it.length > 40) it.take(40) + "…" else it }
+
     internal fun sentence(intent: ActionIntent, receipt: ActionReceipt): String {
         val target = intent.args.wireString("text").orEmpty()
         return when (receipt.stage) {
@@ -393,16 +397,18 @@ object ActionReplyPolicy {
             "memory_forgotten" -> "好，这条忘掉了。"
             "memory_updated" -> receipt.detail?.let { "改好了，现在记的是「${it.take(120).trimEnd('。')}」。" } ?: "改好了。"
             "memory_unchanged" -> "这条本来就是这样。"
-            "memory_ambiguous" -> receipt.detail?.let { "有几条像：$it。是哪一条？" } ?: "有几条像，是哪一条？"
+            "memory_ambiguous" -> receipt.detail?.let {
+                if ("；" in it) "有几条像：$it。是哪一条？"
+                else "你说的是不是这条：$it？是的话告诉我，我就${if (intent.tool == MemoryCommands.UPDATE) "改" else "忘掉"}。"
+            } ?: "有几条像，是哪一条？"
             "memory_not_found" -> if (intent.tool == MemoryCommands.UPDATE) "没找到你说的这一条，我没记过。" else "我没记过这一条，没有可忘的。"
             "memory_disabled" -> "记忆功能关着，在设置的「记忆与技能」里能打开。"
             "memory_unavailable", "memory_unknown", "memory_missing" ->
                 if (intent.tool == MemoryCommands.UPDATE) "这次没改成，再说一次。" else "这次没忘成，再说一次。"
-            "Saving" -> "正在记。"
-            "PendingSync" -> "记下了，过一会儿能在「我的记忆」里看到。"
+            "Saving" -> rememberedLine(target)?.let { "正在记：$it。" } ?: "正在记。"
+            "PendingSync", "Readable" -> rememberedLine(target)?.let { "记下了：$it。" } ?: "记下了。"
             "Disabled" -> "记忆功能关着，在设置的「记忆与技能」里能打开。"
-            "Accepted" -> "好，记下了。"
-            "Readable" -> "记下了，在「我的记忆」里能看到。"
+            "Accepted" -> rememberedLine(target)?.let { "记下了：$it。" } ?: "好，记下了。"
             "NotRemembered" -> "这是身体情况上的事，没放进记忆。"
             "Clarify" -> "你想让我记哪件事？"
             "Unavailable" -> "现在记不了，等会儿再试。"
