@@ -123,6 +123,9 @@ object ActionReplyPolicy {
             return if (suffix == null) text else text.dropLast(suffix.length) + (if (suffix.startsWith("好")) "好" else "")
         }
         fun progress(status: String) = if (held) busy else status
+        /** Only the sentences without an unverified claim. A reply to a danger sign keeps its advice sentence by sentence. */
+        fun verifiedSentences(draft: String): String = withoutObsoleteFallback(draft).replace(noReadRecord, "")
+            .split(Regex("(?<=[。！？!?\\n])")).filter { it.isNotBlank() && !unverified(it.trim()) }.joinToString("").trim()
         fun finish(draft: String, question: String? = null, readAnswer: String? = null): String {
             if (noReadRecord in draft && readAnswer == null) return noReadRecord
             val text = withoutObsoleteFallback(draft).replace(noReadRecord, "").trim()
