@@ -276,7 +276,8 @@ object TriggerRuntime {
         if (messageId != null) {
             val dueAt = if (managed) trigger.nextAtMs else key.substringAfterLast(':').toLong()
             app.personalStore(medical = true).update { state ->
-                inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType != "local_reminder" }
+                // Super-Line: A visible inbox row can still be waiting for its native alert.
+                inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType !in setOf("local_reminder", "pending_native_reminder") }
                 state.recordPersonalReminder(messageId, text, dueAt, System.currentTimeMillis())
             }
         }

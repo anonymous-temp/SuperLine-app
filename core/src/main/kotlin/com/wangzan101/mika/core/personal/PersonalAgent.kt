@@ -217,8 +217,9 @@ class PersonalAgent(
         if (!defer) wake.trySend(Unit)
     }
 
-    fun receiveInbox(patient: String, message: InboxMessage, shouldNotify: () -> Boolean = { false }) {
-        store.update { it.acceptInbox(patient, message, notify = shouldNotify()) }
+    // Super-Line: Native alert ownership does not suppress the conversation row.
+    fun receiveInbox(patient: String, message: InboxMessage, nativeAlert: Boolean = false, shouldNotify: () -> Boolean = { false }) {
+        store.update { it.acceptInbox(patient, message, notify = shouldNotify(), nativeAlert = nativeAlert) }
         wake.trySend(Unit)
     }
 

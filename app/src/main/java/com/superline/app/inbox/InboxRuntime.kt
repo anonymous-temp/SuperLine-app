@@ -116,11 +116,8 @@ internal class InboxRuntime(
             },
             accept = { message ->
                 checkCurrent()
-                if (message.kind == "reminder" && message.reminderId?.let(nativeReminder) == true) {
-                    runtime.skipInboxReminder(patient, message.id, ::checkCurrent)
-                } else {
-                    runtime.receiveInbox(patient, message, ::checkCurrent) { visible.value.isEmpty() }
-                }
+                val nativeAlert = message.kind == "reminder" && message.reminderId?.let(nativeReminder) == true
+                runtime.receiveInbox(patient, message, ::checkCurrent, nativeAlert) { visible.value.isEmpty() }
             },
             ack = { id ->
                 checkCurrent()

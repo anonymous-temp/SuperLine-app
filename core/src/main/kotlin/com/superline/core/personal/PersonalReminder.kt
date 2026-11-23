@@ -15,12 +15,12 @@ private val patientOffset = ZoneOffset.ofHours(8)
 
 fun PersonalState.recordPersonalReminder(id: String, text: String, dueAt: Long, deliveredAt: Long): PersonalState {
     val existing = messages.firstOrNull { it.id == id }
-    if (existing?.role == "system") return this
+    if (existing?.systemType == "local_reminder") return this
     val content = safeConfirmationText(text).lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
     val time = Instant.ofEpochMilli(dueAt).atOffset(patientOffset).format(reminderTime)
     val shownAt = existing?.at ?: deliveredAt
     val stamp = Instant.ofEpochMilli(shownAt).atOffset(patientOffset).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
     val reminder = PersonalMessage(id, "system", "提醒：$content（$time）", shownAt,
-        systemType = if (existing == null) "local_reminder" else "inbox_reminder", serverTime = stamp)
+        systemType = if (existing == null || existing.systemType == "pending_native_reminder") "local_reminder" else "inbox_reminder", serverTime = stamp)
     return copy(messages = if (existing == null) messages + reminder else messages.map { if (it.id == id) reminder else it })
 }
