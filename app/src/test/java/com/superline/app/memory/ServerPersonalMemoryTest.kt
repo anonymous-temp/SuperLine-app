@@ -264,7 +264,7 @@ class ServerPersonalMemoryTest {
     @Test fun fx1ForgetNeverClaimsSuccessWithoutAReceipt() = runBlocking {
         val broken = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> throw java.io.IOException("down") }
         assertEquals("unknown", broken.forget("称呼", "pw-x-1").stage)
-        val failed = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> McpResult("坏了", isError = true) }
+        val failed = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> McpResult("坏了", isError = true, structuredContent = Json.parseToJsonElement("""{"ok":false,"error":{"code":"unavailable"}}""").jsonObject) }
         assertEquals("unavailable", failed.forget("称呼", "pw-x-2").stage)
         assertEquals("unavailable", failed.update("称呼", null, "老周", "称呼是老周", "把称呼改成老周", "pw-x-3").stage)
         val off = ServerPersonalMemory({ false }, { "subject" }) { _, _ -> error("must not be called") }
