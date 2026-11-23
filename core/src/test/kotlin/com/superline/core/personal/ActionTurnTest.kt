@@ -267,7 +267,7 @@ class ActionTurnTest {
         agent.send("两分钟后提醒喝水，一分钟后提醒走走"); runCurrent()
         val partial = store.state.value.messages.last().text
         assertTrue(partial.contains("14:02 提醒你喝水"))
-        assertTrue(partial.contains("没设上“走走”"))
+        assertTrue(partial.contains("没设上「走走」"))
         assertEquals(listOf(1, 2, 1), sent.map { it.getValue("in_minutes").jsonPrimitive.int })
         assertEquals(3, sent.map { it["request_id"] }.distinct().size)
         assertEquals(2, store.state.value.operations.map { it.source }.distinct().size)
@@ -336,7 +336,7 @@ class ActionTurnTest {
                 assertEquals(words, started.single())
                 assertEquals(store.state.value.tasks.single().id, store.state.value.operations.single().taskId)
                 assertTrue(answer.startsWith("我在后台办"))
-            } else assertTrue(answer.contains("没能启动"))
+            } else assertTrue(answer.contains("没能让手机去办"))
             agent.send("不要打开美团，我只是问怎么查药店"); runCurrent()
             assertEquals(if (works) 1 else 0, store.state.value.tasks.size)
             assertEquals(2, requests)
@@ -431,7 +431,7 @@ class ActionTurnTest {
         assertEquals("正在办…", agent.preview.value)
         assertTrue(store.state.value.messages.none { it.role == "assistant" })
         release.complete(Unit); runCurrent()
-        assertTrue(store.state.value.messages.last().text.contains("没有可核实"))
+        assertTrue(store.state.value.messages.last().text.contains("说不准办成没有"))
         assertTrue(store.state.value.operations.isEmpty())
         val plain = "我会在这里听您说。"
         assertEquals(plain, ActionReplyPolicy.Publication().preview(plain))
@@ -463,7 +463,7 @@ class ActionTurnTest {
         runCurrent()
         assertEquals("正在办…", agent.preview.value)
         release.complete(Unit); runCurrent()
-        assertTrue(store.state.value.messages.last().text.contains("没有可核实"))
+        assertTrue(store.state.value.messages.last().text.contains("说不准办成没有"))
         assertTrue(store.state.value.operations.isEmpty())
         assertTrue(store.state.value.turnOutbox.isEmpty())
     }
@@ -607,9 +607,9 @@ class ActionTurnTest {
             val answer = store.state.value.messages.last()
             if (index == 0) {
                 assertEquals(listOf("card_0123456789ab"), answer.cardIds)
-                assertTrue("同意卡" in answer.text)
+                assertTrue("确认卡" in answer.text)
             } else {
-                assertTrue("已经核对过" in answer.text && "符合" in answer.text && "再确认" !in answer.text)
+                assertTrue("核对过了" in answer.text && "符合" in answer.text && "再确认" !in answer.text)
                 assertTrue(answer.cardIds.isEmpty())
             }
         }
@@ -784,7 +784,7 @@ class ActionTurnTest {
         assertEquals("这个试验5分钟前核对过，资料没变，结果是可能符合。想重来就跟我说「重新核对」。", current.text)
         assertTrue(current.cardIds.isEmpty())
         agent.send("核对第一项"); runCurrent()
-        assertTrue("资料没有变化" in store.state.value.messages.last().text)
+        assertTrue("资料没变" in store.state.value.messages.last().text)
         val reruns = listOf("重新核对", "重新核对这个试验", "资料有更新，请重新发起一次核对，我同意", "资料有更新请再核对", "还是要重跑")
         for (words in reruns) {
             agent.send(words); runCurrent()

@@ -32,7 +32,7 @@ object ActionReplyPolicy {
         "已生成确认卡", "已开始核对", "开始核对", "正在核对", "约好了", "已提交预约", "预约成功", "时段已锁定")
     private val readPromises = listOf("我现在去查", "现在就去查", "现在帮您查", "马上帮您查", "马上帮你查",
         "马上去查", "这就查", "这就去查", "这就帮您查", "这就帮你查", "我现在就查", "我现在查一下")
-    private val claims = listOf("设好了", "设好啦", "已经设", "已设", "设好提醒", "会提醒", "后提醒您", "后提醒你", "后叫您",
+    private val claims = listOf("提醒好了", "我在后台办", "设好了", "设好啦", "已经设", "已设", "设好提醒", "会提醒", "后提醒您", "后提醒你", "后叫您",
         "记住了", "已记住", "记下了", "已记下", "记好了", "已保存", "正在保存", "约好了", "已经约", "已预约",
         "预约好了", "预约成功", "已提交预约", "已经提交", "时段已锁定", "在卡上确认", "卡上换时间", "确认卡已弹",
         "这就打开", "我来打开", "我这就去", "我去打开", "已经打开", "已打开", "正在打开", "我再去试", "我再试",
@@ -352,7 +352,7 @@ object ActionReplyPolicy {
                 val time = due.withOffsetSameInstant(ZoneOffset.ofHours(8))
                     .format(DateTimeFormatter.ofPattern("MM月dd日 HH:mm"))
                 val label = if (receipt.stage == "existing") "这个提醒之前就有" else "提醒好了"
-                "$label：$time 提醒你$target。"
+                "$label，$time 提醒你$target。"
             }
             "daily_recorded" -> "记下了，${receipt.at}：${receipt.detail}。"
             "existing_checkin" -> "${receipt.at} 记过了：${receipt.detail}。这次没有新的，要改就说“更正”。"
