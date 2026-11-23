@@ -937,12 +937,12 @@ class PersonalAgent(
                         }
                     }
                 }
-                if (!completed) throw PersonalSystemException("too_many_actions", "这一轮操作次数较多，已停下继续处理。已创建的任务仍在活动里。")
+                if (!completed) throw PersonalSystemException("too_many_actions", "这次要办的事太多，我先停一下。已经开始的事还在办。")
             }
         } catch (e: TimeoutCancellationException) {
             if (finishInterrupted()) return
             if (promptContext != null && !actionAttempted) restoreDraft(waiting, attemptedIds)
-            store.update { it.copy(messages = it.messages + entry("assistant", "这次回复超时了。已有任务不会因此重做，你可以继续发消息。",
+            store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
                 error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
         } catch (e: CancellationException) {
             throw e
@@ -952,11 +952,11 @@ class PersonalAgent(
             val message = if (managedFailure) {
                 if (!actionAttempted) restoreDraft(waiting, attemptedIds)
                 when (e) {
-                    is ModelError.Auth -> "本机授权不可用，请联系服务人员。"
-                    is ModelError.RateLimited -> "请求较多，请稍后再试。"
-                    else -> "暂时收不到小茵的回复，请稍后再试。"
+                    is ModelError.Auth -> "这台手机的登录失效了，请找工作人员。"
+                    is ModelError.RateLimited -> "现在找小茵的人多，等一会儿再试。"
+                    else -> "小茵这会儿没回上，等一会儿再试。"
                 }
-            } else e.message ?: "回复失败，请稍后再试。"
+            } else e.message ?: "没回上，等一会儿再发一次。"
             store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
                 systemType = if (managedFailure) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
         } finally {
