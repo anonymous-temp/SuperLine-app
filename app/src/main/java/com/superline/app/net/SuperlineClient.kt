@@ -41,6 +41,7 @@ class SuperlineClient(
     baseUrl: String,
     private val token: () -> String,
     http: OkHttpClient = managedHttp,
+    uploadTimeoutSeconds: Long = UPLOAD_TIMEOUT_SECONDS,
 ) {
     private val origin = baseUrl.toHttpUrl().also {
         require(it.encodedPath == "/" && safeUrl(it) && '@' !in baseUrl && baseUrl == baseUrl.trim())
@@ -52,7 +53,7 @@ class SuperlineClient(
     // request reaches the server, so API calls never reuse an idle connection.
     private val apiHttp = direct.newBuilder().connectionPool(singleUseConnections())
         .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
-    private val uploadHttp = apiHttp.newBuilder().callTimeout(45, TimeUnit.SECONDS).build()
+    private val uploadHttp = apiHttp.newBuilder().callTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS).build()
     private val inboxHttp = direct.newBuilder().connectionPool(ConnectionPool()).callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
     private val modelHttp = direct.newBuilder().retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS)
@@ -316,6 +317,8 @@ class SuperlineClient(
             .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS)).retryOnConnectionFailure(false).build()
         private val bootstrapJson = Json { ignoreUnknownKeys = true }
         private const val MAX_GREETING_LENGTH = 200
+        // Recognition (OCR and structuring) can take well over a minute; the server keeps working after the app gives up.
+        const val UPLOAD_TIMEOUT_SECONDS = 120L
 
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */
         fun permanentRejection(status: Int) = status in 400..499 && status !in setOf(401, 403, 408, 425, 429)
