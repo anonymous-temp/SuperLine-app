@@ -420,7 +420,7 @@ class PersonalAgentTest {
         val message = store.state.value.messages.last()
         assertTrue(message.error)
         assertTrue(message.systemType != null)
-        assertTrue(message.text.contains("超时"))
+        assertTrue(message.text.contains("太慢"))
         val restored = Json.decodeFromString<PersonalState>(Json.encodeToString(store.state.value))
         assertTrue(restored.messages.last().systemType != null)
     }
