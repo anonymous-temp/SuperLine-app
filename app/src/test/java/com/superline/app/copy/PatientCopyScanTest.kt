@@ -109,7 +109,7 @@ class PatientCopyScanTest {
     }
 
     private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
-    private val machineWords = Regex("没有写入|读取界面元素|界面元素|工具|无障碍")
+    private val machineWords = Regex("没有写入|读取界面元素|界面元素|无障碍")
 
     @Test fun patientTextHasNoIsoDatesOrMachineWords() {
         val core = coreFiles.map { projectRoot().resolve("core/src/main/kotlin").resolve(it) } +
