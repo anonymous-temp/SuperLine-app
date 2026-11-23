@@ -83,7 +83,7 @@ object ActionReplyPolicy {
     /** Stock task chat has no native card surface for these medical operations. */
     fun stockCardText(text: String, medicalRequest: Boolean): String {
         val medical = medicalRequest || medicalCardRequest(text)
-        val unsupported = if (medical) claim(text) else claim(text, cardWords)
+        val unsupported = if (medical) claim(text) else "卡" in text && claim(text, cardWords)
         return if (unsupported) "请在小茵对话里办理预约或试验核对。" else text
     }
 
@@ -355,7 +355,7 @@ object ActionReplyPolicy {
                 "$label，$time 提醒您$target。"
             }
             "daily_recorded" -> "已记入病程，${receipt.at}：${receipt.detail}。"
-            "existing_checkin" -> "${receipt.at} 已有记录：${receipt.detail}。如需修改请说更正。"
+            "existing_checkin" -> "${receipt.at} 已有记录：${receipt.detail}。本次没有新增打卡项，如需修改请说更正。"
             "already_recorded" -> "这天已有记录，用了${receipt.value}片垫子。"
             "recorded" -> "已记入病程，这天用了${receipt.value}片垫子。"
             "proposed" -> "预约方案已生成，尚未确认提交。"

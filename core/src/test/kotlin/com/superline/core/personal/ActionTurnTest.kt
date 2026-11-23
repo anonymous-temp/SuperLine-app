@@ -156,6 +156,7 @@ class ActionTurnTest {
     }
 
     @Test fun r5DelegatesExplicitPhoneGoalsVerbatim() = runTest {
+        assertEquals("餐厅约好了。", ActionReplyPolicy.stockCardText("餐厅约好了。", false))
         for (goal in listOf("帮我打开手机的时钟 App，定个 12 月 1 日早上 6 点 50 的闹钟，提醒我去抽血",
             "在手机上设个闹钟提醒我复诊", "用手机时钟定个七点的闹钟，标签写打针", "打开时钟应用，设提醒去抽血")) {
             val store = Store()
