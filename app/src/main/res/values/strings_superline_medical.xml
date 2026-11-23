@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string translatable="false" name="superline_phone_available">手机操作可用</string>
+    <string translatable="false" name="superline_phone_available">手机已连好</string>
     <string translatable="false" name="superline_accessibility_ready">无障碍服务已开启</string>
-    <string translatable="false" name="superline_accessibility_off">手机操作需开启无障碍</string>
-    <string translatable="false" name="superline_accessibility_disconnected">无障碍已开启，服务尚未连接</string>
+    <string translatable="false" name="superline_accessibility_off">要先打开无障碍</string>
+    <string translatable="false" name="superline_accessibility_disconnected">无障碍没连上</string>
     <string translatable="false" name="superline_phone_check">查看设置</string>
     <string translatable="false" name="superline_phone_enable">去开启</string>
     <string translatable="false" name="superline_phone_setup">手机操作设置引导</string>
     <string translatable="false" name="superline_medical_layer">医学助手</string>
-    <string translatable="false" name="superline_medical_layer_sub">开启患者页面、医学工具和消息</string>
-    <string translatable="false" name="superline_medical_layer_server_off">服务端已关闭医学助手</string>
+    <string translatable="false" name="superline_medical_layer_sub">我的轨迹、我的记忆、约检查、化验单和小茵的消息</string>
+    <string translatable="false" name="superline_medical_layer_server_off">医学助手现在没开通，请找工作人员</string>
 </resources>

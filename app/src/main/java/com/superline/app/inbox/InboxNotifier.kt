@@ -21,7 +21,7 @@ internal class InboxNotifier(private val context: Context) {
 
     fun prepareChannels() {
         manager.createNotificationChannels(listOf(
-            NotificationChannel(SYNC, "消息接收", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(SYNC, "小茵在线", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(MESSAGES, "小茵的消息", NotificationManager.IMPORTANCE_DEFAULT),
         ))
     }
@@ -29,7 +29,7 @@ internal class InboxNotifier(private val context: Context) {
     fun ongoing(): Notification = Notification.Builder(context, SYNC)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(Product.NAME)
-        .setContentText("正在接收小茵的消息")
+        .setContentText("小茵在，有消息会提醒你")
         .setVisibility(Notification.VISIBILITY_SECRET)
         .setOngoing(true)
         .setOnlyAlertOnce(true)

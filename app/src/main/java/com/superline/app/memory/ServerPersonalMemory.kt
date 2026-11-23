@@ -44,18 +44,18 @@ internal class ServerPersonalMemory(
         if (!enabled()) return MemoryWrite(MemoryStage.Disabled, disabled)
         val identity = owner() ?: return MemoryWrite(MemoryStage.Unavailable, unavailable)
         val content = bounded(text.trim(), 200)
-        if (content.isBlank()) return MemoryWrite(MemoryStage.Clarify, "要记的内容不能为空。")
-        val source = memorySource(users) ?: return MemoryWrite(MemoryStage.Clarify, "请明确告诉我要记住哪一项。")
+        if (content.isBlank()) return MemoryWrite(MemoryStage.Clarify, "没听出要记什么。")
+        val source = memorySource(users) ?: return MemoryWrite(MemoryStage.Clarify, "你想让我记哪件事？")
         val quote = safeConfirmationText(source.text)
-        if (quote.codePointCount(0, quote.length) > 200) return MemoryWrite(MemoryStage.Clarify, "要记的这句话太长。请单独说一下最想记住的那一项。")
+        if (quote.codePointCount(0, quote.length) > 200) return MemoryWrite(MemoryStage.Clarify, "太长了，一次说一件要记的事就行。")
         val actual = preference(quote)
         val requested = preference(content)
-        if (!related(actual, requested)) return MemoryWrite(MemoryStage.Clarify, "待记内容与您说的那件事无关。请确认要记住的是哪一项。")
+        if (!related(actual, requested)) return MemoryWrite(MemoryStage.Clarify, "这和你刚才说的对不上，你想让我记哪件事？")
         if (negation.containsMatchIn(actual) != negation.containsMatchIn(requested)) {
-            return MemoryWrite(MemoryStage.Clarify, "待记内容把您说的要做和不要做弄反了，意思相反。请确认要记住的内容。")
+            return MemoryWrite(MemoryStage.Clarify, "这和你说的意思反了，你是要还是不要？")
         }
         if (conflictingSchedule(actual, requested)) {
-            return MemoryWrite(MemoryStage.Clarify, "待记的时段或号次与您说的安排相反。请确认要记住的时间。")
+            return MemoryWrite(MemoryStage.Clarify, "时间和你说的对不上，你想要哪个时间？")
         }
         val legacyId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
         if (!enabled() || owner() != identity) return MemoryWrite(MemoryStage.Unavailable, unavailable)
@@ -74,25 +74,25 @@ internal class ServerPersonalMemory(
         val envelope = result?.let { it.structuredContent ?: parseObject(it.text) }
         val data = envelope?.get("data") as? JsonObject
         if (owner() != identity || result == null || result.transportFailure || envelope == null)
-            return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+            return MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
         if (result.isError || envelope["ok"] != JsonPrimitive(true)) return MemoryWrite(MemoryStage.Unavailable, unavailable)
-        if (data == null) return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+        if (data == null) return MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
         return when (data.wireString("status")) {
-            "saving" -> MemoryWrite(MemoryStage.Saving, "正在保存您的偏好。")
+            "saving" -> MemoryWrite(MemoryStage.Saving, "正在记。")
             "remembered" -> {
                 val ref = data.wireString("line_id")?.takeIf { it.startsWith("mem:") && it.length > 4 }
-                    ?: return MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+                    ?: return MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
                 when {
                     data["pending"] == JsonPrimitive(true) || "pending" in ref ->
-                        MemoryWrite(MemoryStage.PendingSync, "已接收您的偏好，正在等待同步。", ref)
+                        MemoryWrite(MemoryStage.PendingSync, "记下了，过一会儿能在「我的记忆」里看到。", ref)
                     data["readable"] == JsonPrimitive(true) || requestId != null && owner() == identity &&
                         confirmedReadable(ref, content) ->
-                        MemoryWrite(MemoryStage.Readable, "已记住，可以在“我的记忆”里查看。", ref)
-                    else -> MemoryWrite(MemoryStage.Accepted, "已记住您的偏好。", ref)
+                        MemoryWrite(MemoryStage.Readable, "记下了，在「我的记忆」里能看到。", ref)
+                    else -> MemoryWrite(MemoryStage.Accepted, "好，记下了。", ref)
                 }
             }
-            "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这条属于病程记录，本次没有存为偏好。")
-            else -> MemoryWrite(MemoryStage.Unknown, "暂时无法确认这条偏好是否已保存。")
+            "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这是身体情况上的事，没放进记忆。")
+            else -> MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
         }
     }
 
@@ -106,7 +106,7 @@ internal class ServerPersonalMemory(
     override suspend fun recall(query: String): String {
         if (!enabled()) return disabled
         val term = bounded(query.trim(), 120)
-        if (term.isBlank()) return "请给出要回想的内容。"
+        if (term.isBlank()) return "你想让我想哪件事？"
         val receipt = envelope("mem_recall", buildJsonObject {
             put("query", term)
             put("limit", 8)
@@ -198,8 +198,8 @@ internal class ServerPersonalMemory(
     }
 
     private companion object {
-        const val unavailable = "现在取不到长期记忆，请稍后再试。"
-        const val disabled = "长期记忆已关闭，可在记忆与技能里开启。"
+        const val unavailable = "现在查不到，等会儿再问我。"
+        const val disabled = "记忆功能关着，在设置的「记忆与技能」里能打开。"
         val explicitRequest = Regex("帮我记(?:住|一下|下来)?|记住|记一下|记下来|别忘|\\bremember\\b", RegexOption.IGNORE_CASE)
         val negativeRequest = Regex("(?:不要|别|不用|无需)\\s*(?:再|帮我)?记|\\b(don't|do not) remember\\b", RegexOption.IGNORE_CASE)
         val acknowledgement = Regex("""^(?:对的?|是的|没错)(?:[\p{P}\s]+|$)""")

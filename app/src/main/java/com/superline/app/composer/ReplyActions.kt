@@ -88,7 +88,7 @@ internal fun ReplyActions(id: String, text: String, playback: ReplyPlayback) {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, safeText)
                 context.startActivity(Intent.createChooser(intent, "转发"))
             } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, "暂时无法转发。", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "转发不了，再试一次。", Toast.LENGTH_SHORT).show()
             }
         })
     }
@@ -175,7 +175,7 @@ private class SystemReplySpeech(private val context: Context) {
     private fun failed(token: String, unavailable: Boolean = false) {
         if (playback.complete(token)) {
             stop()
-            val message = if (unavailable) "这台手机没有可用的朗读引擎" else "暂时无法朗读，请检查系统的中文朗读服务。"
+            val message = if (unavailable) "这台手机不能朗读" else "读不出来。请到手机设置的「文字转语音」里看看有没有中文。"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }

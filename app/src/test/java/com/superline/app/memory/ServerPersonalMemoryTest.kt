@@ -40,7 +40,7 @@ class ServerPersonalMemoryTest {
         assertTrue(memory.open().contains("周叔"))
         assertFalse(memory.open().contains("injected"))
         val saved = memory.remember("复诊约周四上午", users)
-        assertTrue(saved.startsWith("已记住"))
+        assertTrue(saved.startsWith("记下了"))
         assertFalse(saved.contains("mem:"))
         memory.remember("复诊约周四上午", users)
         assertEquals(quote, calls[2].second["source_text"]?.jsonPrimitive?.content)
@@ -108,17 +108,17 @@ class ServerPersonalMemoryTest {
             "验血安排在清早最早的时段",
         )
         for (text in variants) {
-            assertTrue(text, memory.remember(text, listOf(request)).startsWith("已记住"))
+            assertTrue(text, memory.remember(text, listOf(request)).startsWith("记下了"))
         }
         val yes = PersonalMessage("b", "user", "对。", 2)
-        assertTrue(memory.remember(variants[0], listOf(request, yes)).startsWith("已记住"))
+        assertTrue(memory.remember(variants[0], listOf(request, yes)).startsWith("记下了"))
         assertEquals(List(5) { quote }, calls.map { it.getValue("source_text").jsonPrimitive.content })
         assertEquals(calls.first()["request_id"], calls.last()["request_id"])
         val clarified = request.copy(text = "以后抽血都约早上第一个号")
-        assertTrue(memory.remember(variants[0], listOf(clarified, yes)).startsWith("已记住"))
+        assertTrue(memory.remember(variants[0], listOf(clarified, yes)).startsWith("记下了"))
         assertEquals(clarified.text, calls.last().getValue("source_text").jsonPrimitive.content)
         val latest = yes.copy(text = "记一下，以后打针约下午")
-        assertTrue(memory.remember("注射安排在午后", listOf(request, latest)).startsWith("已记住"))
+        assertTrue(memory.remember("注射安排在午后", listOf(request, latest)).startsWith("记下了"))
         assertEquals(latest.text, calls.last().getValue("source_text").jsonPrimitive.content)
     }
 
@@ -177,7 +177,7 @@ class ServerPersonalMemoryTest {
                     }
                     2 -> remember("confirmed", "抽血一律约早上第一个号")
                     3 -> {
-                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("已记住"))
+                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("记下了"))
                         ModelReply(listOf(Part.Text("已经记住了。")), StopReason.EndTurn, null)
                     }
                     else -> error("Unexpected additional model call")

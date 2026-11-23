@@ -25,12 +25,12 @@ private val phoneSetupFailure = Regex(
 
 internal fun managedTaskFailure(reason: String, goal: String): ManagedTaskFailure {
     if (phoneSetupFailure.containsMatchIn(reason)) return ManagedTaskFailure(
-        "没办成：手机操作暂时不可用，可以在设置里完成手机操作引导后再试",
-        "打开设置里的「设置手机操作」，按引导检查手机助手和无障碍服务是否已连接。",
+        "没办成：手机操作还没设好。去设置里点「设置手机操作」，弄好再试。",
+        "在设置里打开「设置手机操作」，照着步骤做一遍。",
     )
     val detail = safeTaskDetails(safeConfirmationText(reason).lines(), goal).joinToString("\n")
-    return ManagedTaskFailure("没办成：这项任务暂时无法完成，可以稍后再试",
-        detail.ifBlank { "任务没有返回可显示的原因。" })
+    return ManagedTaskFailure("没办成，等会儿再试试。",
+        detail.ifBlank { "没说明原因。" })
 }
 
 internal fun safeTaskDetails(lines: List<String>, goal: String): List<String> {

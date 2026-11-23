@@ -848,7 +848,7 @@ class ProviderStore(
         kind: ProviderConfig.Kind, baseUrl: String, apiKey: String?, sessionHeader: String?,
         model: String, endpoint: ModelEndpoint?, caps: Capabilities,
     ): ProbeResult {
-        if (managedModel != null) return ProbeResult.Failed(ModelError.BadResponse("受管模型由服务端配置，无法测试其他服务。"))
+        if (managedModel != null) return ProbeResult.Failed(ModelError.BadResponse("模型由我们统一设好，这里不用改。"))
         val cfg = ProviderConfig(PROBE_ID, kind, baseUrl, model, caps.copy(toolCalls = true))
         val m = modelFactory(cfg, apiKey, endpoint, ClientSetup(headers(sessionHeader, ModelSession.fresh()), PROBE_MAX_TOKENS))
         return try {

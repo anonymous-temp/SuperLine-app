@@ -15,7 +15,7 @@ object PatientProgressText {
         when (val progress = state.progress) {
             is RunProgress.Replay -> "正在办理第 ${progress.step} 步"
             is RunProgress.Batch -> WORKING
-            is RunProgress.WaitingForApp -> "正在等待手机操作"
+            is RunProgress.WaitingForApp -> "等另一件事用完手机"
             is RunProgress.Task -> WORKING
             null -> when {
                 state.tool != null -> state.tool?.let(title) ?: WORKING

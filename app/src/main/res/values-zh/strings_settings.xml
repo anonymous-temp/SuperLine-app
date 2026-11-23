@@ -38,7 +38,7 @@
     <string name="sandbox_ready">已就绪</string>
     <string name="sandbox_preparing">准备中</string>
     <string name="sandbox_not_prepared">未准备</string>
-    <string name="settings_all_ready_detail">模型已配置 · 手机操作可用</string>
+    <string name="settings_all_ready_detail">模型已配置 · 手机已连好</string>
     <string name="settings_status">状态</string>
     <string name="settings_a11y">无障碍服务</string>
     <string name="settings_a11y_sub">读取和操作 Super-Line 的虚拟屏</string>

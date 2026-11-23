@@ -77,8 +77,8 @@ class LabDocumentsTest {
             val card = withTimeout(2000) { coordinator.pending.filterNotNull().first() }
             assertEquals(2, server.requestCount)
             assertTrue(card.summary.lines.any { it.contains("PSA：0.03 ng/mL") })
-            assertTrue(card.summary.lines.any { it.contains("会写入") })
-            assertTrue(card.summary.lines.any { it.contains("只展示：无法核对单位") })
+            assertTrue(card.summary.lines.any { it.contains("会记下") })
+            assertTrue(card.summary.lines.any { it.contains("不记，只给你看：单位对不上") })
             assertFalse(coordinator.decide(Any(), card.challenge, ConfirmChoice.Approve))
             assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
             assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
@@ -146,7 +146,7 @@ class LabDocumentsTest {
             server.queueLab(writableCount = 0)
             val proposal = server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending
             assertFalse(proposal.summary.canApprove)
-            assertTrue(proposal.summary.lines.any { "只展示：无法核对采样日期" in it })
+            assertTrue(proposal.summary.lines.any { "不记，只给你看：看不出抽血日期" in it })
             val coordinator = coordinator()
             val foreground = Any()
             coordinator.foreground(foreground, true)
@@ -207,10 +207,10 @@ class LabDocumentsTest {
                 "unmatched":[{"name":"卡片里的项目","reason":"unit_mismatch"}],"source":{"file_name":"report.jpg"}}}"""))
             val summary = (server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending).summary
             assertFalse(summary.canApprove)
-            for (n in 1..9) assertTrue(summary.lines.contains("项目$n：$n\n只展示：未对应到病程项目"))
-            assertTrue(summary.lines.contains("没有数值的项目：数值未识别\n只展示：数值格式不支持写入"))
-            assertTrue(summary.lines.contains("上传回报里的项目\n只展示：无法核对采样日期"))
-            assertTrue(summary.lines.contains("卡片里的项目\n只展示：无法核对单位"))
+            for (n in 1..9) assertTrue(summary.lines.contains("项目$n：$n\n不记，只给你看：不在要跟踪的项目里"))
+            assertTrue(summary.lines.contains("没有数值的项目：没认出数值\n不记，只给你看：数值的写法认不出"))
+            assertTrue(summary.lines.contains("上传回报里的项目\n不记，只给你看：看不出抽血日期"))
+            assertTrue(summary.lines.contains("卡片里的项目\n不记，只给你看：单位对不上"))
         }
     }
 
