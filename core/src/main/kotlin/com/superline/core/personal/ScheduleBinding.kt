@@ -86,7 +86,8 @@ internal object ScheduleBinding {
 
     // FX6C: "就约早上第一个号" may open with an acknowledgement or "那就"; the choice itself is the same.
     private val followLead = Regex("^(?:好的?|行|嗯)?[，,、\\s]*(?:那么?|还是)?")
-    fun earliestFollowUp(raw: String, words: String = Recognition.fold(raw)) = earliestChoice(followLead.replaceFirst(words.trim(), ""))
+    fun followChoice(words: String) = followLead.replaceFirst(words.trim(), "")
+    fun earliestFollowUp(raw: String, words: String = Recognition.fold(raw)) = earliestChoice(followChoice(words))
     fun withoutPeriod(words: String) = period.replace(words, "")
 
     // FX6C: A plain yes to the assistant's own confirmation question ("约11月24日周二上午泌尿外科复诊，对吧？").

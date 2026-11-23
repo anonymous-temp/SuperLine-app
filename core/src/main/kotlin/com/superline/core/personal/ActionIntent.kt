@@ -266,7 +266,8 @@ internal object PatientActions {
         val prior = parse(id, priorRequest, today).singleOrNull()
             ?.takeIf { it.tool == "booking_propose" && it.clarification == null } ?: return parsed
         val base = if (ScheduleBinding.periodWord(words) != null) ScheduleBinding.withoutPeriod(prior.words) else prior.words
-        return listOf(prior.copy(source = id, index = 0, words = base + "，" + clean(words)))
+        // The opening "那就/好，" is not a constraint of the slot; only the choice itself joins the request.
+        return listOf(prior.copy(source = id, index = 0, words = base + "，" + clean(ScheduleBinding.followChoice(words))))
     }
 
     private fun parseCommand(id: String, actionWords: String, today: LocalDate?): List<ActionIntent> {
