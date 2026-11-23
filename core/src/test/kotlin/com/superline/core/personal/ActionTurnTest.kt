@@ -117,7 +117,7 @@ class ActionTurnTest {
             assertEquals(words, args.wireString("source_text"))
             assertEquals(expected, JsonObject(args - "observed_at" - "request_id" - "reason" - "source_text"))
             assertEquals("2026-11-21", args.wireString("observed_at"))
-            assertTrue(store.state.value.messages.last().text.contains("已记入"))
+            assertTrue(store.state.value.messages.last().text.contains("记下了"))
         }
         assertNotNull(PatientActions.parse("u", "请记入今天的打卡", time.toLocalDate()).single().clarification)
     }
@@ -263,10 +263,10 @@ class ActionTurnTest {
         }
         val agent = agent(store, registry)
         agent.send("一分钟后提醒我起来活动"); runCurrent()
-        assertTrue(store.state.value.messages.last().text.contains("14:01 提醒您起来活动"))
+        assertTrue(store.state.value.messages.last().text.contains("14:01 提醒你起来活动"))
         agent.send("两分钟后提醒喝水，一分钟后提醒走走"); runCurrent()
         val partial = store.state.value.messages.last().text
-        assertTrue(partial.contains("14:02 提醒您喝水"))
+        assertTrue(partial.contains("14:02 提醒你喝水"))
         assertTrue(partial.contains("没设上“走走”"))
         assertEquals(listOf(1, 2, 1), sent.map { it.getValue("in_minutes").jsonPrimitive.int })
         assertEquals(3, sent.map { it["request_id"] }.distinct().size)
@@ -335,7 +335,7 @@ class ActionTurnTest {
             if (works) {
                 assertEquals(words, started.single())
                 assertEquals(store.state.value.tasks.single().id, store.state.value.operations.single().taskId)
-                assertTrue(answer.startsWith("已交给手机任务"))
+                assertTrue(answer.startsWith("我在后台办"))
             } else assertTrue(answer.contains("没能启动"))
             agent.send("不要打开美团，我只是问怎么查药店"); runCurrent()
             assertEquals(if (works) 1 else 0, store.state.value.tasks.size)
@@ -385,7 +385,7 @@ class ActionTurnTest {
         assertEquals(listOf("delegate_task", "delegate_task", "remember"), options.map { it.function })
         assertTrue(store.state.value.operations.isEmpty())
         val answer = store.state.value.messages.last().text
-        assertTrue(answer.contains("没能启动手机任务") && answer.contains("没能保存这条偏好"))
+        assertTrue(answer.contains("没能让手机去办") && answer.contains("这次没记上"))
         val native = PatientActions.parse("u", "帮我查几个开源个人助手项目", null).single()
         assertEquals("delegate_task", native.tool)
         assertEquals("帮我查几个开源个人助手项目", native.args.wireString("goal"))
@@ -410,7 +410,7 @@ class ActionTurnTest {
         }
         agent.send("再试一次"); runCurrent()
         assertEquals(listOf("trial_match_result", "trial_match_start"), calls)
-        assertTrue(store.state.value.messages.last().text.contains("已排队"))
+        assertTrue(store.state.value.messages.last().text.contains("排上队"))
         records = run(trial, "running")
         agent.send("核对到哪了？"); runCurrent()
         assertTrue(store.state.value.messages.last().text.contains("正在核对"))
@@ -448,7 +448,7 @@ class ActionTurnTest {
         agent(store)
         runCurrent()
         assertEquals(1, store.state.value.operations.size)
-        assertTrue(store.state.value.messages.last().text.contains("暂时无法确认"))
+        assertTrue(store.state.value.messages.last().text.contains("说不准"))
         assertTrue(store.state.value.messages.all { it.handled })
     }
 
@@ -665,7 +665,7 @@ class ActionTurnTest {
         assertFalse("停下" in agent.preview.value)
         release.complete(Unit); runCurrent()
         val answer = store.state.value.messages.last().text
-        assertTrue("任务还在进行，要停下吗" in answer && "地图" in answer && "那边先停下" !in answer)
+        assertTrue("事还在办，要停吗" in answer && "地图" in answer && "那边先停下" !in answer)
         assertEquals(listOf(task), store.state.value.tasks)
         assertTrue(store.state.value.operations.isEmpty())
 
@@ -745,10 +745,10 @@ class ActionTurnTest {
                 }
             }
             agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
-            assertEquals("下周一 8:00 已约满，最近可约 7:30、8:30、9:00，约哪个？", store.state.value.messages.last().text)
+            assertEquals("下周一 8:00 约满了，最近能约 7:30、8:30、9:00，约哪个？", store.state.value.messages.last().text)
             agent.send("那有哪些时段能约"); runCurrent()
             val followup = store.state.value.messages.last().text
-            assertEquals("2026-11-23 可约时段有 08:30。", followup)
+            assertEquals("2026-11-23 能约的时间有：08:30。", followup)
             assertEquals(listOf("booking_propose", "sched_constraints"), calls)
         }
         val policy = ActionReplyPolicy.Publication(request = "那有哪些时段能约")
@@ -781,7 +781,7 @@ class ActionTurnTest {
         }
         agent.send("再核对一次这个试验，我同意"); runCurrent()
         val current = store.state.value.messages.last()
-        assertEquals("这项试验5分钟前核对过，资料没有变化，结果是可能符合。想重来就跟我说「重新核对」。", current.text)
+        assertEquals("这个试验5分钟前核对过，资料没变，结果是可能符合。想重来就跟我说「重新核对」。", current.text)
         assertTrue(current.cardIds.isEmpty())
         agent.send("核对第一项"); runCurrent()
         assertTrue("资料没有变化" in store.state.value.messages.last().text)
@@ -902,15 +902,15 @@ class ActionTurnTest {
             call("delegate_task", """{"title":"查看附近药店","goal":"打开美团看看附近药店，只看不下单"}""")
         }
         agent.send("两分钟后提醒我喝水"); runCurrent()
-        assertTrue("14:02 提醒您喝水" in store.state.value.messages.last().text)
+        assertTrue("14:02 提醒你喝水" in store.state.value.messages.last().text)
         agent.send("一分钟后提醒我走走"); runCurrent()
-        assertTrue("14:01 提醒您走走" in store.state.value.messages.last().text)
+        assertTrue("14:01 提醒你走走" in store.state.value.messages.last().text)
         assertTrue(options.isEmpty())
         agent.send("一分钟后提醒我起来活动，然后打开美团看看附近药店，只看不下单"); runCurrent()
         assertEquals(listOf("喝水", "走走", "起来活动"), sent)
         assertEquals(listOf("reminder_set", "delegate_task"), store.state.value.operations.takeLast(2).map { it.tool })
         assertEquals(listOf("打开美团看看附近药店，只看不下单"), started)
-        assertEquals("提醒好了，11月21日 14:01 提醒您起来活动。\n我在后台办，好了告诉你。",
+        assertEquals("提醒好了，11月21日 14:01 提醒你起来活动。\n我在后台办，好了告诉你。",
             store.state.value.messages.last().text)
     }
 
@@ -1000,9 +1000,9 @@ class ActionTurnTest {
     }
 
     @Test fun t12PrescreenReceiptAnswersEvenWhenTheDraftOrToolContinuationFails() = runTest {
-        val fallback = "目前查不到可以确认这件事的记录。"
+        val fallback = "记录里没查到这件事。"
         val safe = "初筛有一项$t11Title（$t11Id），是否能入组还需确认。"
-        val fromReceipt = "初筛返回的试验有：$t11Title（$t11Id）。是否适合入组，还需研究医生确认。"
+        val fromReceipt = "初步筛到这几个试验：$t11Title（$t11Id）。能不能参加，要研究医生定。"
         val publication = ActionReplyPolicy.Publication()
         for (length in 1 until fallback.length) assertEquals("", publication.preview(fallback.take(length)))
         assertEquals(ActionReplyPolicy.busy, publication.preview("$fallback$safe"))
@@ -1037,7 +1037,7 @@ class ActionTurnTest {
     }
 
     @Test fun t12FailedReadUsesOneStandaloneFallbackAndEmptyPrescreenReportsItsResult() = runTest {
-        val fallback = "目前查不到可以确认这件事的记录。"
+        val fallback = "记录里没查到这件事。"
         for (emptySuccess in listOf(true, false)) {
             val store = Store()
             var reads = 0
@@ -1075,7 +1075,7 @@ class ActionTurnTest {
         assertEquals(summary, store.state.value.messages.last().text)
         agent.send("有没有去年的步数记录")
         runCurrent()
-        assertEquals("目前查不到可以确认这件事的记录。", store.state.value.messages.last().text)
+        assertEquals("记录里没查到这件事。", store.state.value.messages.last().text)
         assertEquals(1, reads)
     }
 
@@ -1190,7 +1190,7 @@ class ActionTurnTest {
             agent.send("资料有更新，请重新发起一次核对，我同意"); runCurrent()
             assertEquals(listOf("trial_match_result"), calls)
             val message = store.state.value.messages.last()
-            assertEquals("这项核对还在进行$elapsed，出结果后如需重新核对再跟我说。", message.text)
+            assertEquals("还在核对$elapsed，出了结果想重来再跟我说。", message.text)
             assertEquals(t11Id, message.focusedTrial)
             assertTrue(message.cardIds.isEmpty())
             assertTrue(store.state.value.operations.isEmpty())
@@ -1257,7 +1257,7 @@ class ActionTurnTest {
         agent.send("帮我约下周一早上 8 点抽血"); runCurrent()
         assertEquals("2026-11-23", store.state.value.messages.last().schedule?.date)
         agent.send("那有哪些时段能约"); runCurrent()
-        assertEquals("2026-11-23 可约时段有 07:30、09:00。", store.state.value.messages.last().text)
+        assertEquals("2026-11-23 能约的时间有：07:30、09:00。", store.state.value.messages.last().text)
         agent.send("下周一早上其他时间能约吗，给我看看可约的时间"); runCurrent()
         agent.send("约 9:00 吧"); runCurrent()
         assertEquals(listOf("booking_propose", "sched_constraints", "sched_constraints", "booking_propose"), sent.map { it.first })

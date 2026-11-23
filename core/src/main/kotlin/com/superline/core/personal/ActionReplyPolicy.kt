@@ -47,7 +47,7 @@ object ActionReplyPolicy {
     private val claimWords = Regex(claims.joinToString("|") { Regex.escape(it) })
     private val cardWords = Regex(nativeCardClaims.joinToString("|") { Regex.escape(it) })
     private const val obsoleteFallback = "这轮没有可核实的办理结果"
-    private const val noReadRecord = "目前查不到可以确认这件事的记录。"
+    private const val noReadRecord = "记录里没查到这件事。"
     private val obsoleteSentence = Regex(Regex.escape(obsoleteFallback) + "[。，、\\s]*")
     private fun withoutObsoleteFallback(text: String) = if (obsoleteFallback in text) obsoleteSentence.replace(text, "").trim() else text
     private val prefixes = (claims + obsoleteFallback + noReadRecord).flatMap { word -> (1 until word.length).map(word::take) }
@@ -394,7 +394,7 @@ object ActionReplyPolicy {
                     }
                     append(receipt.detail?.let { it.trimEnd('。', '，', '；') + "。" } ?: "这次没约成。")
                     if (receipt.availableTimes.isNotEmpty()) {
-                        append("能约").append(receipt.availableTimes.joinToString("、")).append("，要约哪个？")
+                        append("能约").append(receipt.availableTimes.joinToString("、")).append("，约哪个？")
                     }
                 }
                 else -> "这次没办成。"

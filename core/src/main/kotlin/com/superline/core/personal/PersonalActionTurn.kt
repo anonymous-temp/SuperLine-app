@@ -179,7 +179,7 @@ internal class PersonalActionTurn(
                 val duration = when (elapsed) {
                     null -> ""
                     0L -> "（刚开始）"
-                    else -> "（已经 ${elapsed} 分钟）"
+                    else -> "（已 ${elapsed} 分钟）"
                 }
                 return "还在核对$duration，出了结果想重来再跟我说。"
             }
