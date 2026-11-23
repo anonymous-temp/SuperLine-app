@@ -95,14 +95,23 @@ internal object PatientActions {
     private val scheduleHint = Regex("[0-9〇零一二两三四五六七八九十]+\\s*(?:[:：月日号点时])|周|星期|礼拜|今天|明天|后天|今早|明早|明晚|月底|月初|下个|开诊日|工作日|早|上午|下午|中午|晚上|上次的时间|那个时段|这个时段")
     fun hasScheduleHint(words: String) = scheduleHint.containsMatchIn(words)
 
-    private val padRecord = Regex("(?:记住|记录|记一下|记下来|记)[，, ]*(今天|昨天|前天)?(?:我)?(?:用了?|换了?)($number)片(?:尿垫|垫子|垫)")
     private val extraChat = Regex("[，,；;。]\\s*(?:另外|顺便|然后|也)?(?:再)?(?=聊聊|讲讲|解释一下|说说)")
     fun conversationPart(words: String) = extraChat.find(words)?.let { words.substring(it.range.last + 1) }
     private val booking = Regex("(?:预约|约)(?:一下)?(?:[，,：:\\s]*(?:下|本|这|周|星期|礼拜|今|明|后|早|晚|午|抽|采|验|打针|注射|门诊|复诊|检查|[0-9一二三四五六七八九十]).*)?")
     private val bookingRequest = Regex("(?:请您?|麻烦你?|帮我|给我|替我|再帮我)(?:帮我)?(?:预约|约).*")
     private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?\\s*($number)\\s*(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
-    fun blocked(words: String) = isQuestion(words) || !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+    fun blocked(words: String): Boolean {
+        val body = webAddress.replace(words, "网页")
+        if (explicitTask(words)) {
+            // Search terms may themselves be a question. Only the imperative authorizes a handoff.
+            val request = if (browserTask(words) && Regex("查|看看|搜索").containsMatchIn(body))
+                body.replace(Regex("哪些|有没有|[？?]$"), "") else body
+            return isQuestion(request) || negative.containsMatchIn(request) || withdrawal(body)
+        }
+        return DailyCheckin.blockedReport(words) || DailyCheckin.recordQuestion(words) || isQuestion(words) ||
+            !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+    }
 
     // Past-tense context and an emphatic "still" can precede a fresh request in the same turn.
     // Remove only these contextual words when deciding whether to consult the private classifier.
@@ -110,13 +119,18 @@ internal object PatientActions {
     private val renewedRequest = Regex("请|帮我|麻烦|重新|重跑|再办|再查|再核对|还是要")
     fun canClassifyCommand(words: String): Boolean {
         if (!blocked(words)) return true
-        if (isQuestion(words) || !renewedRequest.containsMatchIn(words)) return false
+        if (DailyCheckin.blockedReport(words) || DailyCheckin.recordQuestion(words) || isQuestion(words) || !renewedRequest.containsMatchIn(words)) return false
         val remaining = pastContext.replace(words, "").replace("还是要", "要")
         return !negative.containsMatchIn(remaining)
     }
 
     fun withdrawal(words: String) = Regex("先别办|先别设|先别约|先别记|算了|撤回|不用了|不要再办|取消刚才").containsMatchIn(words)
 
+    private val webAddress = Regex("""https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+""", RegexOption.IGNORE_CASE)
+    private val browse = Regex("^(?:打开|访问|浏览|查看|看看|进入|去|点开)\\s*(?:这个|一下|网址|网站|网页|链接|页面|[：: ])*网页|^(?:用浏览器|在浏览器|上网|到网上|在网上|去网上).*(?:查|看|搜索|访问|打开|浏览)")
+    private val device = Regex("^(?:(?:打开|启动|进入).{0,32}(?:应用|软件|手机|时钟|App)|(?:在|用|到)?手机(?:上|里|时钟|的).{0,32}(?:设|定|打开|启动|查|看|建))", RegexOption.IGNORE_CASE)
+    fun browserTask(words: String) = browse.containsMatchIn(webAddress.replace(command(words), "网页"))
+    fun explicitTask(words: String) = browserTask(words) || device.containsMatchIn(command(words))
     private val nativeCommand = Regex("^(?:请|帮我|麻烦|替我|给我)?(?:上网|搜索网页|查一下手机|查手机|查资料|操作手机|打开|整理文件|创建文件|生成文件|下载文件|读取文件|设置闹钟|设闹钟|定时执行|计算一下).+")
     private val webOrFile = Regex("^(?:请|帮我|替我|麻烦你)(?:查找|搜索|查|找|下载|整理|生成|导出|转换).*(?:网页|网站|开源|项目|文件|表格|文档|PDF|安卓版本).*$", RegexOption.IGNORE_CASE)
     private val medicalCommand = Regex("提醒|预约|核对试验|临床试验|记住|病程")
@@ -126,7 +140,7 @@ internal object PatientActions {
 
     /** Existing record bindings still verify the date, measured value and source on dispatch. */
     fun otherToolAllowed(name: String, words: String): Boolean = when (name) {
-        "checkin", "ledger_add" -> Regex("^(?:今天|昨天|本次)?(?:打卡|记录|记一下|记账|记入病程)").containsMatchIn(command(words))
+        "checkin", "ledger_add" -> !DailyCheckin.excluded(words) && Regex("^(?:今天|昨天|本次)?(?:打卡|记录|记一下|记账|记入病程)").containsMatchIn(command(words))
         "ledger_correct" -> Regex("^(?:更正|改正|纠正)").containsMatchIn(command(words))
         "scale_submit" -> Regex("^提交.{0,8}(?:量表|问卷)").containsMatchIn(command(words))
         "news_feedback" -> Regex("不感兴趣|少推|多推|不想看").containsMatchIn(words)
@@ -156,7 +170,7 @@ internal object PatientActions {
         if (blocked(answer)) return null
         val value = clean(answer)
         val fits = when (prior.tool) {
-            "booking_propose", "sched_constraints" -> hasScheduleHint(value) && Regex(
+            "booking_propose", "sched_constraints" -> ScheduleBinding.earliestChoice(value) || hasScheduleHint(value) && Regex(
                 "(?:(?:就|选|定在|改到|下个|下|本|这|周|星期|礼拜|工作日|开诊日|今|明|后|天|早晨|早上|上午|中午|下午|晚上|早|晚|" +
                     "抽血|验血|采血|打针|复诊|门诊|注射|的|半|点|时|分|年|月|日|号|$number)|[-/:：，,\\s])+"
             ).matches(value)
@@ -169,6 +183,7 @@ internal object PatientActions {
     private fun parseCommand(id: String, actionWords: String, today: LocalDate?): List<ActionIntent> {
         val cmd = command(actionWords)
         if (stopTask.matches(cmd)) return listOf(ActionIntent(id, 0, "cancel_task", words = cmd))
+        if (explicitTask(actionWords)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", actionWords.trim())))
         val clauses = splitReminder.split(cmd).filter(String::isNotBlank)
         if (clauses.any { reminder.matches(command(it)) }) {
             if (!clauses.all { reminder.matches(command(it)) }) {
@@ -187,13 +202,7 @@ internal object PatientActions {
                 }, reason)
             }
         }
-        padRecord.matchEntire(cmd)?.let { match ->
-            val count = whole(match.groupValues[2])
-            val args = buildJsonObject { if (count != null) put("pads", count) }
-            val bound = bindPatientRecord("checkin", args, PatientWriteTurn(id, actionWords, today))
-            return listOf(ActionIntent(id, 0, "checkin", if (bound == null) args else JsonObject(bound - "source_text"),
-                clarification = if (bound == null) "请告诉我是哪一天、用了几片垫子。" else null))
-        }
+        DailyCheckin.intent(id, cmd, actionWords, today)?.let { return listOf(it) }
         if (cmd in setOf("记住", "记一下", "记下来")) return listOf(ActionIntent(id, 0, "remember",
             clarification = "您想让我记住哪一项？"))
         val preference = memory.matchEntire(cmd)?.groupValues?.get(1)

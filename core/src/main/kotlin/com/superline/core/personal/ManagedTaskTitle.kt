@@ -22,4 +22,4 @@ fun legacyTaskTitle(title: String, goal: String): Boolean =
 fun isPhoneInstruction(text: String) = phoneInstruction.containsMatchIn(text)
 
 fun requiresPhoneAccess(goal: String) =
-    isPhoneInstruction(goal) || "打开" in goal || "操作手机" in goal || "查手机" in goal
+    !PatientActions.browserTask(goal) && (isPhoneInstruction(goal) || PatientActions.explicitTask(goal) || "打开" in goal || "操作手机" in goal || "查手机" in goal)
