@@ -198,8 +198,8 @@ internal class ServerPersonalMemory(
     }
 
     private companion object {
-        const val unavailable = "现在查不到，等会儿再问我。"
-        const val disabled = "记忆功能关着，在设置的「记忆与技能」里能打开。"
+        const val unavailable = "这会儿想不起来，等会儿再问我。"
+        const val disabled = "你关了「让小茵记住聊过的事」，在「我的记忆」页底下能打开。"
         val explicitRequest = Regex("帮我记(?:住|一下|下来)?|记住|记一下|记下来|别忘|\\bremember\\b", RegexOption.IGNORE_CASE)
         val negativeRequest = Regex("(?:不要|别|不用|无需)\\s*(?:再|帮我)?记|\\b(don't|do not) remember\\b", RegexOption.IGNORE_CASE)
         val acknowledgement = Regex("""^(?:对的?|是的|没错)(?:[\p{P}\s]+|$)""")

@@ -125,12 +125,12 @@ class LabDocumentsTest {
             val restarted = server.api()
             val same = restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished
             assertEquals(ref, same.ref)
-            assertTrue(same.message.contains("联网后"))
+            assertTrue(same.message.contains("先不记"))
             assertEquals(3, server.requestCount)
             server.enqueue(json("""{"decision":"decline","receipt":{"written":0,"fact_ids":[]}}"""))
             restarted.syncDeclines("patient") { true }
             restarted.syncDeclines("patient") { true }
-            assertTrue((restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished).message.contains("没有写入"))
+            assertTrue((restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished).message.contains("先不记"))
             repeat(2) { assertNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
             repeat(2) {
                 val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))

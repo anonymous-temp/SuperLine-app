@@ -67,7 +67,7 @@ class ServerPersonalMemoryTest {
         assertEquals("之前的记忆里有“喜欢听京剧”。云端暂时没连上，先显示本机记录。", memory.recall("京剧"))
         assertEquals("之前的记忆里有“喜欢听京剧”。这次查询已与云端核对。", memory.recall("京剧"))
         assertEquals("没有找到相关的记忆。", memory.recall("京剧"))
-        assertTrue("现在取不到" in memory.recall("京剧"))
+        assertTrue("想不起来" in memory.recall("京剧"))
     }
 
     @Test fun switchExplicitRequestAndUnavailableNeverFallBackToLocalMemory() = runBlocking {
@@ -78,17 +78,17 @@ class ServerPersonalMemoryTest {
             McpResult("""{"ok":false,"error":{"code":"unavailable"}}""", true)
         }
         val user = PersonalMessage("a", "user", "记住我喜欢周四上午", 1)
-        assertTrue(memory.open().contains("关闭"))
-        assertTrue(memory.recall("周四").contains("关闭"))
-        assertTrue(memory.remember("周四", listOf(user)).contains("关闭"))
+        assertTrue(memory.open().contains("关了"))
+        assertTrue(memory.recall("周四").contains("关了"))
+        assertTrue(memory.remember("周四", listOf(user)).contains("关了"))
         assertEquals(0, calls)
         enabled = true
-        assertTrue(memory.remember("周四", listOf(user.copy(text = "别记住这句"))).contains("明确"))
-        assertTrue(memory.remember("周四", listOf(user.copy(role = "assistant"))).contains("明确"))
+        assertTrue(memory.remember("周四", listOf(user.copy(text = "别记住这句"))).contains("哪件事"))
+        assertTrue(memory.remember("周四", listOf(user.copy(role = "assistant"))).contains("哪件事"))
         assertEquals(0, calls)
-        assertTrue(memory.open().contains("现在取不到"))
-        assertTrue(memory.remember("我喜欢周四上午", listOf(user)).contains("现在取不到"))
-        assertTrue(memory.recall("周四").contains("现在取不到"))
+        assertTrue(memory.open().contains("想不起来"))
+        assertTrue(memory.remember("我喜欢周四上午", listOf(user)).contains("想不起来"))
+        assertTrue(memory.recall("周四").contains("想不起来"))
         assertEquals(3, calls)
     }
 
@@ -126,17 +126,17 @@ class ServerPersonalMemoryTest {
         val memory = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> error("Unexpected write") }
         val request = PersonalMessage("a", "user", "以后抽血都约早上第一个号，记住", 1)
         for (text in listOf("抽血不要约早上第一个号", "抽血约下午第一个号", "抽血约早上最后一个号", "抽血约早上第三个号")) {
-            assertTrue(text, memory.remember(text, listOf(request)).contains("相反"))
+            assertTrue(text, memory.remember(text, listOf(request)).contains("反了"))
         }
         for (text in listOf("打针约早上第一个号", "早上第一个号预约打针", "抽血后约打针", "喜欢喝茶")) {
-            assertTrue(text, memory.remember(text, listOf(request)).contains("无关"))
+            assertTrue(text, memory.remember(text, listOf(request)).contains("对不上"))
         }
         val previous = request.copy(text = "不要约早上第一个号抽血，记住")
-        assertTrue(memory.remember("抽血预约早上第一个号", listOf(previous)).contains("相反"))
+        assertTrue(memory.remember("抽血预约早上第一个号", listOf(previous)).contains("反了"))
         val alternatives = request.copy(text = "抽血不约上午，约下午，记一下")
-        assertTrue(memory.remember("抽血约上午，不约下午", listOf(alternatives)).contains("相反"))
-        assertTrue(memory.remember("抽血约早上第一个号", listOf(request, request.copy(text = "别记这条"))).contains("明确"))
-        assertTrue(memory.remember("抽血约早上第一个号", listOf(request.copy(text = "对"))).contains("明确"))
+        assertTrue(memory.remember("抽血约上午，不约下午", listOf(alternatives)).contains("反了"))
+        assertTrue(memory.remember("抽血约早上第一个号", listOf(request, request.copy(text = "别记这条"))).contains("哪件事"))
+        assertTrue(memory.remember("抽血约早上第一个号", listOf(request.copy(text = "对"))).contains("哪件事"))
     }
 
     @Test fun asksOnceAndUsesThePreviousPatientQuoteAfterConfirmation() = runBlocking {
@@ -161,7 +161,7 @@ class ServerPersonalMemoryTest {
             override fun memory() = ""
         }
         val quote = "以后抽血都约早上第一个号，记住"
-        val clarification = "待记内容把您说的要做和不要做弄反了，意思相反。请确认要记住的内容。"
+        val clarification = "这和你说的意思反了，你是要还是不要？"
         fun remember(id: String, text: String) =
             ModelReply(listOf(Part.ToolCall(id, "remember", """{"text":"$text"}""")), StopReason.ToolUse, null)
         var invocation = 0
@@ -171,7 +171,7 @@ class ServerPersonalMemoryTest {
                 when (invocation++) {
                     0 -> remember("opposite", "抽血不约早上第一个号")
                     1 -> {
-                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("相反"))
+                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("反了"))
                         assertFalse(tools.any { it.name == "remember" })
                         remember("retry", "采血预约上午首号")
                     }

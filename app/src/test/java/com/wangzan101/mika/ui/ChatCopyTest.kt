@@ -22,7 +22,7 @@ class ChatCopyTest {
         assertEquals(6, examples.map { it.title }.filter { it.isNotBlank() }.toSet().size)
         assertEquals(6, examples.map { it.prompt }.filter { it.isNotBlank() }.toSet().size)
         assertEquals(ChatCopy.ExampleKind.Web, examples.first().kind)
-        assertTrue(examples.first().prompt.contains("https://github.com"))
+        assertTrue(examples.first().prompt.contains("天气"))
         // 短标题上卡片、完整提示词进输入框:两者分开存
         assertEquals(ChatCopy.examples.map { it.title }, ChatCopy.recommendationSeeds().map { it.first })
         assertEquals(ChatCopy.examples.map { it.prompt }, ChatCopy.recommendationSeeds().map { it.second })
