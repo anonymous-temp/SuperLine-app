@@ -4,7 +4,7 @@ import android.net.Uri
 import java.util.Locale
 
 /** A private copy of a photo shared in from another app, waiting to be read as a lab report. */
-internal data class SharedLabPhoto(val uri: Uri, val fileName: String)
+data class SharedLabPhoto(val uri: Uri, val fileName: String)
 
 /** Where a photo shared in from the system goes. */
 internal object SharedLabRoute {
