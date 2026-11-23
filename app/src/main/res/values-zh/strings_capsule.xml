@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="card_approve_once">只同意这一次</string>
-    <string name="card_see_process">回到 Super-Line 看完整过程</string>
-    <string name="card_back_to_mika">回到 Super-Line</string>
+    <string name="card_see_process">回到小茵看完整过程</string>
+    <string name="card_back_to_mika">回到小茵</string>
     <string name="card_continue_last">接着上次聊</string>
     <string name="card_screen">后台画面，点一下放大</string>
     <string name="card_screen_label">后台</string>

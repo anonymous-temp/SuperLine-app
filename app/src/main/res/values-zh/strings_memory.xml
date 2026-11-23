@@ -25,7 +25,7 @@
     <string name="memory_use_sub">关掉后不读也不记</string>
     <string name="memory_auto">自动记住我说过的事</string>
     <string name="memory_auto_sub">任务结束后从你的原话里整理</string>
-    <string name="memory_infer">让 Super-Line 自己归纳着记</string>
+    <string name="memory_infer">让小茵自己归纳着记</string>
     <string name="memory_infer_sub">你让它记时,它自己归纳的也存,并标明不是你说的</string>
     <string name="memory_learn">从做过的事里学(技能和 App 知识)</string>
     <string name="memory_learn_sub">学到的技能和 App 知识要你收下才会用</string>
