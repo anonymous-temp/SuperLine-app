@@ -9,7 +9,8 @@ import kotlinx.serialization.json.*
 
 /** Only the date, service and offered times from an actual scheduling exchange survive the turn. */
 @Serializable
-data class ScheduleEvidence(val date: String, val service: String? = null, val times: List<String> = emptyList())
+data class ScheduleEvidence(val date: String, val service: String? = null, val times: List<String> = emptyList(),
+    val services: Set<String> = emptySet())
 
 internal object ScheduleBinding {
     private const val digits = "[0-9零〇一二两三四五六七八九十]+"
@@ -68,8 +69,43 @@ internal object ScheduleBinding {
         "lab" to Regex("抽血|采血|验血"), "inject" to Regex("打针|注射"), "clinic" to Regex("复诊|门诊|挂号")
     )
     fun services(words: String, previous: ScheduleEvidence?) =
-        serviceNames.filterValues { it.containsMatchIn(words) }.keys.ifEmpty { setOfNotNull(previous?.service) }
+        serviceNames.mapNotNull { (service, pattern) -> pattern.find(words)?.let { it.range.first to service } }
+            .sortedBy { it.first }.map { it.second }.toSet().ifEmpty {
+                previous?.services.orEmpty().ifEmpty { setOfNotNull(previous?.service) }
+            }
     private val clock = Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9]")
+
+    private val earliest = Regex("(?:最早|第一(?:个|档|班)?)(?:的)?(?:号|时段|班|档)?")
+    private val period = Regex("上午|早上|早晨|下午")
+    private val slotChoice = Regex("^(?:(?:就|请)?(?:约|选|定|要)?(?:当天|那天)?(?:上午|早上|早晨|下午)?的?)" +
+        earliest.pattern + "(?:吧|就行)?$")
+    private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|请|出方案|那天|当天|帮我|给我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
+    fun earliestChoice(words: String) = slotChoice.matches(words.trim().trimEnd('。', '！'))
+    fun flexibleTime(words: String, services: Set<String>): Boolean {
+        if (!earliest.containsMatchIn(words) && !period.containsMatchIn(words) && services.size < 2) return false
+        // Preserve unrecognized constraints such as a named doctor, a time range or a latest slot.
+        val residual = earliest.replace(period.replace(withoutDates(words), ""), "")
+        return bookingWords.replace(residual, "").isBlank()
+    }
+
+    fun availableProposal(data: JsonObject, date: LocalDate, services: Set<String>, words: String): JsonObject? {
+        if (data.wireString("date") != date.toString() || data["truncated"] == JsonPrimitive(true)) return null
+        val available = data["available_times"] as? JsonObject ?: return null
+        val requestedPeriod = period.findAll(words).map { it.value == "下午" }.distinct().toList()
+        if (requestedPeriod.size > 1) return null
+        var previous = ""
+        val items = mutableListOf<JsonObject>()
+        for (service in services) {
+            val slots = available[service] as? JsonArray ?: return null
+            val time = slots.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                .filter { clock.matches(it) }.map { it.padStart(5, '0') }
+                .filter { it > previous && (requestedPeriod.isEmpty() || (it >= "12:00") == requestedPeriod.single()) }
+                .minOrNull() ?: return null
+            items += buildJsonObject { put("service", service); put("date", date.toString()); put("time", time) }
+            previous = time
+        }
+        return buildJsonObject { put("items", JsonArray(items)) }
+    }
 
     fun times(data: JsonObject, date: String, service: String?): List<String> {
         val found = linkedSetOf<String>()

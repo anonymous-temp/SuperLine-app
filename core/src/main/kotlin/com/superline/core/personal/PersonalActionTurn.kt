@@ -50,6 +50,14 @@ internal class PersonalActionTurn(
         intent.clarification?.let { return it }
         if (intent.tool == "trial_match_start" && confirmationPending()) return "已有一项操作等待您确认。"
         if (intent.tool.startsWith("trial_match")) return resolveTrial(intent)
+        if (intent.tool == "ledger_query") {
+            val date = recordQueryDate(intent.words, today) ?: return "请告诉我要查哪一天的打卡记录。"
+            val result = readEnvelope("ledger_query", buildJsonObject {
+                put("since", date.toString())
+                put("limit", 50)
+            })
+            return DailyCheckin.readAnswer(date, result?.get("data") as? JsonObject)
+        }
         if (intent.tool == "cancel_task") {
             val target = intent.args.wireString("task_id")
             val tasks = store.state.value.tasks.filter { !it.terminal && (target == null || target == it.id) }
@@ -74,7 +82,7 @@ internal class PersonalActionTurn(
         onDispatch()
         val result = reads?.call(Part.ToolCall("read_" + UUID.randomUUID(), name, args.toString()))
         val root = result?.takeUnless { it.isError }?.let { parseObject(it.text) }
-        return root?.takeIf { it["ok"] == JsonPrimitive(true) && it["data"] is JsonObject }
+        return root?.takeIf { current() && it["ok"] == JsonPrimitive(true) && it["data"] is JsonObject }
     }
 
     private suspend fun resolveTrial(original: ActionIntent): String {
@@ -191,9 +199,20 @@ internal class PersonalActionTurn(
         val date = if (booking) ScheduleBinding.date(intent.words, today, priorSchedule) else null
         val time = if (booking) PatientActions.explicitTime(intent.words) else null
         val services = if (booking) ScheduleBinding.services(intent.words, priorSchedule) else emptySet()
+        val availableProposal = if (booking && date != null && time == null && services.isNotEmpty() &&
+            ScheduleBinding.flexibleTime(intent.words, services)) {
+            val query = buildJsonObject {
+                put("date", date.toString())
+                putJsonArray("services") { services.forEach { add(it) } }
+            }
+            val data = readEnvelope("sched_constraints", query)?.get("data") as? JsonObject
+                ?: return "暂时查不到 $date 的可约时段。"
+            ScheduleBinding.availableProposal(data, date, services, intent.words)
+                ?: return "$date 没有查到符合要求的时段，您想换到哪一天？"
+        } else null
         val contextual = intent.tool in setOf("booking_propose", "trial_match_start")
         val needsQuestion = when (intent.tool) {
-            "booking_propose" -> date == null || time == null || services.isEmpty()
+            "booking_propose" -> availableProposal == null && (date == null || time == null || services.isEmpty())
             "trial_match_start" -> intent.trialCandidates.isEmpty()
             else -> false
         }
@@ -230,8 +249,15 @@ internal class PersonalActionTurn(
             } else businessCall
             return boundCall.takeIf(intent::accepts)
         }
-        val selected = if (!intent.classified && intent.tool in setOf("reminder_set", "cancel_task")) {
-            Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, intent.args.toString())
+        val direct = when {
+            availableProposal != null -> availableProposal
+            !intent.classified && intent.tool in setOf("reminder_set", "cancel_task", "checkin") -> intent.args
+            intent.tool == "delegate_task" && PatientActions.explicitTask(intent.args.wireString("goal").orEmpty()) -> JsonObject(intent.args +
+                ("title" to JsonPrimitive(if (PatientActions.browserTask(intent.args.wireString("goal").orEmpty())) "查看网页" else "手机操作")))
+            else -> null
+        }
+        val selected = if (direct != null) {
+            Part.ToolCall("app_" + UUID.randomUUID(), intent.tool, direct.toString())
         } else select(false) ?: if (question != null || repaired) null else {
             repaired = true
             select(true)
