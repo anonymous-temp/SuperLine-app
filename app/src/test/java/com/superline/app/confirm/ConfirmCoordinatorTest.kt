@@ -395,7 +395,7 @@ class ConfirmCoordinatorTest {
                 }
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("试验核对", card.summary.title)
-                assertTrue("登记号：SLT-0007" in card.summary.lines)
+                assertTrue("能不能参加，最后由医生定。" in card.summary.lines)
                 assertEquals(8, server.requestCount)
                 server.enqueue(MockResponse().setBody(summaryBody))
                 server.enqueue(MockResponse().setBody("""{"confirm_token":"$token"}"""))
@@ -464,7 +464,7 @@ class ConfirmCoordinatorTest {
                 val submission = async { reads.call(Part.ToolCall("write", "trial_match_start", refArgs)) }
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
                 assertEquals("试验核对", card.summary.title)
-                assertTrue("登记号：SLT-0007" in card.summary.lines)
+                assertTrue("能不能参加，最后由医生定。" in card.summary.lines)
                 assertEquals(8, server.requestCount)
                 server.enqueue(MockResponse().setBody(summaryBody))
                 server.enqueue(MockResponse().setBody("""{"confirm_token":"$token"}"""))
