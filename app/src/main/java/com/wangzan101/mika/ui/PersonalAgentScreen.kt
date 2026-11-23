@@ -127,6 +127,8 @@ fun PersonalAgentScreen(
     onPickSpeech: () -> Unit,
     // Super-Line: Managed installations open the server memory page from the profile.
     onPatientMemory: (() -> Unit)? = null,
+    showTaskHistory: Boolean = false,
+    onTaskHistoryOpened: () -> Unit = {},
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
     // Super-Line: Hand ordinary attachments to Mika's native conversation draft.
@@ -153,6 +155,12 @@ fun PersonalAgentScreen(
     }
     var voiceHolding by remember { mutableStateOf(false) }
     var profile by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showTaskHistory) {
+        if (showTaskHistory) {
+            profile = true
+            onTaskHistoryOpened()
+        }
+    }
     var selectedTask by rememberSaveable { mutableStateOf<String?>(null) }
     var replayTask by rememberSaveable { mutableStateOf<String?>(null) }
     var openingPreview by remember { mutableStateOf<PersonalPhonePreview?>(null) }
@@ -162,6 +170,18 @@ fun PersonalAgentScreen(
         state.messages.mapNotNull { message ->
             if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { text ->
                 if (text == message.text) message else message.copy(text = text)
+            }
+        }
+    }
+    // Super-Line: Match old booking result cards to their original proposal using recorded booking IDs.
+    val bookingMatches = remember(messages) { if (runtime.medical) bookingCardMatches(messages) else emptyList() }
+    val earlierCards = remember(messages, bookingMatches) {
+        if (bookingMatches.isEmpty()) emptyMap() else buildMap {
+            val ids = linkedSetOf<String>()
+            messages.forEach { message ->
+                val cards = listOfNotNull(message.cardId) + message.cardIds
+                if (cards.isNotEmpty()) put(message.id, ids.toList())
+                ids.addAll(cards)
             }
         }
     }
@@ -182,21 +202,6 @@ fun PersonalAgentScreen(
     }
     val active = state.tasks.filterNot { it.terminal }
     val activeIds = active.map { it.conversationId }
-    // Super-Line: Only newly delivered terminal events get a short header acknowledgement.
-    val lastTerminal = state.messages.lastOrNull { message ->
-        message.taskId != null && message.role == "assistant" &&
-            state.tasks.any { it.id == message.taskId && it.terminal }
-    }
-    var acknowledged by rememberSaveable { mutableStateOf(lastTerminal?.id) }
-    var terminalStatus by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(lastTerminal?.id) {
-        if (lastTerminal != null && lastTerminal.id != acknowledged) {
-            acknowledged = lastTerminal.id
-            terminalStatus = state.tasks.firstOrNull { it.id == lastTerminal.taskId }?.status
-            delay(5_000)
-            terminalStatus = null
-        }
-    }
     LaunchedEffect(failedDraft, draft) {
         val failed = failedDraft ?: return@LaunchedEffect
         if (draft.isEmpty()) {
@@ -209,7 +214,6 @@ fun PersonalAgentScreen(
         voice = voiceHolding,
         working = active.any { it.status in setOf("running", "queued", "finishing") },
         busy = busy,
-        terminal = terminalStatus,
     )
     val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
     val managed = runtime.medical
@@ -266,13 +270,6 @@ fun PersonalAgentScreen(
             assistantStatus = assistantStatus,
             medical = managed,
         )
-        // Super-Line: Keep the cached-configuration status visible during personal chat.
-        val provisioned = installation?.coordinator?.state?.collectAsState()?.value
-        if ((provisioned as? com.superline.app.bootstrap.BootstrapState.Ready)?.offline == true) {
-            Text("暂时无法复验配置，正在使用上次保存的配置。",
-                Modifier.padding(horizontal = MikaSpace.Page, vertical = 6.dp),
-                color = c.ink2, style = MikaType.Body)
-        }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(timelineGestures).testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
@@ -313,13 +310,14 @@ fun PersonalAgentScreen(
                         } else {
                             // Super-Line: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                if (managed) XiaoyinAvatar(28.dp)
+                                if (managed) XiaoyinAvatar(32.dp)
                                 // Super-Line: A delegated failure has a neutral summary and optional detail.
                                 if (managedTasks && task?.status == "failed") {
                                     ManagedTaskFailureContent(managedTaskFailure(message.displayText(context), task.goal), bubble)
                                 } else {
                                     PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
-                                        attachments = message.cardIds, messageId = message.id, playback = playback)
+                                        attachments = message.cardIds, messageId = message.id, playback = playback,
+                                        bookingMatches = bookingMatches, olderCards = earlierCards[message.id].orEmpty())
                                 }
                             }
                         }
@@ -329,14 +327,15 @@ fun PersonalAgentScreen(
                 }
                 if (preview.isNotBlank() || pendingCards.isNotEmpty()) {
                     item("pending") {
-                        PersonalReply(preview, false, cards = installation?.cards(), attachments = pendingCards, pending = true)
+                        PersonalReply(preview, false, cards = installation?.cards(), attachments = pendingCards, pending = true,
+                        bookingMatches = bookingMatches, olderCards = messages.flatMap { listOfNotNull(it.cardId) + it.cardIds })
                     }
                 }
                 item("bottom") { Spacer(Modifier.height(4.dp)) }
             }
             if (!followLatest && messages.isNotEmpty()) TextButton(
                 onClick = { followLatest = true },
-                modifier = Modifier.align(Alignment.BottomCenter).background(c.surface, CircleShape)) { Text(stringResource(R.string.personal_latest)) }
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).background(c.glass, CircleShape)) { Text(stringResource(R.string.personal_latest)) }
         }
         // Super-Line: Use the personal voice/text composer and native lab confirmation flow.
         PersonalComposer(
@@ -395,6 +394,8 @@ internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modi
     cards: CardRepository? = null, attachedCard: String? = null, attachments: List<String> = emptyList(), pending: Boolean = false,
     // Super-Line: Share playback across visible replies.
     messageId: String = text, playback: ReplyPlayback? = null,
+    bookingMatches: List<BookingCardMatch> = emptyList(),
+    olderCards: List<String> = emptyList(),
 ) {
     val c = MikaTheme.colors
     // Super-Line: Only runtime-owned IDs can cause card requests, including on old transcripts.
@@ -404,15 +405,17 @@ internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modi
     val visible = (parts.firstOrNull() as? CardMarkdown)?.text.orEmpty()
     val hasCards = parts.any { it is CardRef }
     val results = remember(cards) { androidx.compose.runtime.mutableStateMapOf<String, CardLoad>() }
+    val bookingStates = cards?.bookingStates?.collectAsState()?.value.orEmpty()
+    val hiddenCards = remember(cards) { androidx.compose.runtime.mutableStateMapOf<String, Unit>() }
     val style = MikaType.Body.copy(color = if (error) c.bad else c.ink)
     Column {
         SelectionContainer {
-            if (hasCards && cards != null) CardReply(parts, cards, style, bubble, results)
+            if (hasCards && cards != null) CardReply(parts, cards, style, bubble, results, bookingStates, bookingMatches, olderCards, hiddenCards)
             else if (visible.isNotBlank()) MarkdownText(visible, style, bubble)
         }
         // Super-Line: Use the rendered reply and loaded card summaries for actions on completed replies.
         if (!pending && parts.isNotEmpty()) {
-            val plainText = if (hasCards) copyCardReply(parts, results)
+            val plainText = if (hasCards) copyCardReply(parts, results, bookingStates, hiddenCards.keys)
                 else remember(visible) { MarkdownModel.toPlainText(visible).ifBlank { visible } }
             ReplyActions(messageId, plainText, playback ?: rememberReplyPlayback())
         }
@@ -597,7 +600,7 @@ internal fun PersonalHeader(
     onActivity: () -> Unit,
     onTask: (PersonalTask) -> Unit,
     onOpenPreview: (PersonalPhonePreview) -> Unit,
-    assistantStatus: XiaoyinStatus = XiaoyinStatus.Listening,
+    assistantStatus: XiaoyinStatus? = null,
     medical: Boolean = false,
 ) {
     val c = MikaTheme.colors

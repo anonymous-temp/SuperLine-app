@@ -24,9 +24,7 @@ internal data class ConfirmSummary(
     val bookingItems: JsonArray? = null,
     val canApprove: Boolean = true,
 ) : ConfirmSummaryResult
-internal enum class BookingStatus(val label: String) {
-    Pending("待确认"), Submitted("已提交"), Cancelled("已取消"),
-}
+internal enum class BookingStatus { Pending, Submitted, Cancelled }
 
 internal class ConfirmApi(private val client: SuperlineClient) {
     suspend fun summary(operation: ConfirmOperation): ConfirmSummaryResult {
@@ -43,7 +41,7 @@ internal class ConfirmApi(private val client: SuperlineClient) {
             ConfirmKind.Proposal -> booking(data)
             ConfirmKind.Trial -> ConfirmSummary(
                 data.requireText("title"),
-                listOf("登记号：${operation.ref}", data.requireText("what_happens"), "预计用时约 ${data.minutes("duration_min_est")} 分钟。", "核对结果还需医生判断。"),
+                listOf(patientTrialConsent(data.requireText("what_happens")), "大约要 ${data.minutes("duration_min_est")} 分钟。", "能不能参加，最后由医生定。"),
                 "同意核对",
             )
         }
@@ -106,9 +104,9 @@ internal class ConfirmApi(private val client: SuperlineClient) {
             val prep = item.requireText("prep")
             "$label\n$date $time · $place$doctor\n$prep"
         }
-        return ConfirmSummary("请确认预约方案", lines + listOf(
-            "预计在院用时约 ${data.minutes("total_on_site_min_est")} 分钟。", data.requireText("what_happens"),
-        ), "同意并提交", bookingTimes(data["items"]))
+        return ConfirmSummary("看一下这次预约", lines + listOf(
+            "在医院大约待 ${data.minutes("total_on_site_min_est")} 分钟。", data.requireText("what_happens"),
+        ), "确认预约", bookingTimes(data["items"]))
     }
 
     private fun JsonObject.requireText(key: String) =
@@ -120,3 +118,6 @@ internal class ConfirmApi(private val client: SuperlineClient) {
             ?.takeIf { it in 1.0..1440.0 }?.let { kotlin.math.ceil(it).toInt() }
             ?: error("Invalid estimated duration")
 }
+
+private fun patientTrialConsent(text: String): String =
+    text.replace("您的", "你的").replace("您", "你").replace("EviMed 平台", "负责核对的服务")

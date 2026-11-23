@@ -15,15 +15,27 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import com.wangzan101.mika.MikaApp
+import com.wangzan101.mika.R
+import com.wangzan101.mika.ui.components.MikaButton
+import com.wangzan101.mika.ui.theme.MikaIcons
+import com.superline.app.bootstrap.PatientLoadingDots
+import com.wangzan101.mika.ui.components.StateCard
+import com.wangzan101.mika.ui.components.TileTone
+import com.wangzan101.mika.ui.components.TopBar
+import com.wangzan101.mika.ui.theme.MikaSpace
+import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.theme.appearanceDark
+import com.wangzan101.mika.ui.theme.systemBarsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -48,13 +60,13 @@ class PatientPageActivity : ComponentActivity() {
             val enabled by installation.medicalEnabled.collectAsState()
             LaunchedEffect(enabled) { if (!enabled) finish() }
             if (!enabled) return@setContent
-            MaterialTheme {
-                Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = ::finish) { Text("返回") }
-                        Text(installation.patientPageTitle(selectedPage).orEmpty(), style = MaterialTheme.typography.titleLarge)
-                    }
+            val dark = appearanceDark()
+            LaunchedEffect(dark) { systemBarsFor(dark) }
+            MikaTheme(dark = dark) {
+                val background = MikaTheme.colors.bg
+                Column(Modifier.fillMaxSize().background(background).systemBarsPadding()) {
+                    TopBar(installation.patientPageTitle(selectedPage).orEmpty(), left = MikaIcons.Back,
+                        leftLabel = stringResource(R.string.back), onLeft = ::finish)
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         AndroidView(
                             factory = { context ->
@@ -65,22 +77,23 @@ class PatientPageActivity : ComponentActivity() {
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
+                            update = { it.setBackgroundColor(background.toArgb()) },
                             onRelease = { view ->
                                 if (web === view) web = null
                                 view.stopLoading()
                                 view.destroy()
                             },
                         )
-                        if (error || loading) Surface(Modifier.fillMaxSize()) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (error) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("现在打不开此页面。")
-                                    Button(onClick = {
-                                        expiry = PageExpiryRetry()
-                                        web?.let { load(selectedPage, it) }
-                                    }) { Text("重试") }
-                                } else CircularProgressIndicator()
-                            }
+                        if (error || loading) Box(
+                            Modifier.fillMaxSize().background(background).padding(MikaSpace.Page),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (error) StateCard(MikaIcons.Info, "这页没打开", tone = TileTone.Warn) {
+                                MikaButton("再试一次", {
+                                    expiry = PageExpiryRetry()
+                                    web?.let { load(selectedPage, it) }
+                                })
+                            } else PatientLoadingDots()
                         }
                     }
                 }
@@ -136,7 +149,7 @@ class PatientPageActivity : ComponentActivity() {
                         }
                         if (policy.isExternalSource(target, ticket, request.hasGesture())) {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
-                                .onFailure { Toast.makeText(this@PatientPageActivity, "打不开这个出处。", Toast.LENGTH_SHORT).show() }
+                                .onFailure { Toast.makeText(this@PatientPageActivity, "原文打不开。", Toast.LENGTH_SHORT).show() }
                         }
                         return true
                     }

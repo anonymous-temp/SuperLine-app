@@ -492,7 +492,8 @@ fun ChatScreen(
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
             onSend = { vm.send(input, check, forceSteer = taskOnly) },
-            onTeach = if (ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
+            // Super-Line: Teaching remains available in the original mode.
+            onTeach = if (!taskOnly && ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
             onStop = vm::cancel,
             queued = if (taskOnly) emptyList() else ui.queued,
             onGuideQueued = { id ->
@@ -816,7 +817,8 @@ private fun LazyListScope.exchange(
     joined.forEach(::steer)
     ex.draft?.takeIf(String::isNotBlank)?.let { draft -> item("d$index") { DraftText(draft, ex.waitingForModel) } }
     waiting.forEach(::steer)
-    val receipt = if (ex.steps.isNotEmpty() || ex.recordedRun != null) {
+    // Super-Line: Run metrics are available from More details in the patient timeline.
+    val receipt = if (delegatedTaskTitle == null && (ex.steps.isNotEmpty() || ex.recordedRun != null)) {
         val usage = listOfNotNull(tokens?.let(ChatTokensCopy::amount), cost?.let(ChatTokensCopy::cost)).joinToString(" · ")
         if (ex.steps.isNotEmpty()) listOf(stepsSummary(ex), usage).filter(String::isNotEmpty).joinToString(" · ") else usage
     } else ""

@@ -43,7 +43,7 @@
     <!-- 悬浮胶囊:长按说话 -->
     <string name="capsule_voice_talk">说话</string>
     <string name="capsule_voice_send">发出</string>
-    <string name="capsule_voice_answer_title">回答 Super-Line</string>
+    <string name="capsule_voice_answer_title">回答小茵</string>
     <string name="capsule_voice_continue_title">接着「%1$s」说</string>
     <string name="capsule_voice_cancel">取消</string>
     <string name="capsule_voice_edit">改一改</string>

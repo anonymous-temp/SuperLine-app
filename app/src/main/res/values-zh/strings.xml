@@ -20,7 +20,7 @@
     <string name="action_cancel_task">取消任务</string>
     <string name="input_title">需要你回答</string>
     <string name="no_answer_note">%1$d 分钟内没回答会按没回答处理。</string>
-    <string name="input_too_late">回答来晚了:已过 %1$d 分钟,Super-Line 已按没回答继续。</string>
+    <string name="input_too_late">回答晚了：过了 %1$d 分钟，小茵已经按没回答接着办了。</string>
     <string name="action_approve">同意</string>
     <string name="action_decline">不同意</string>
     <string name="confirmation_locked_hint">解锁后查看对象和内容</string>

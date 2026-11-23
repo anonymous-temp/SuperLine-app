@@ -1,38 +1,60 @@
 package com.superline.app.bootstrap
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.superline.app.personal.XiaoyinAvatar
+import com.wangzan101.mika.ui.components.ButtonKind
+import com.wangzan101.mika.ui.components.MikaButton
+import com.wangzan101.mika.ui.theme.MikaIcons
+import com.wangzan101.mika.ui.components.PageBackground
+import com.wangzan101.mika.ui.components.ProgressDots
+import com.wangzan101.mika.ui.components.StateCard
+import com.wangzan101.mika.ui.components.TileTone
+import com.wangzan101.mika.ui.theme.MikaSpace
+import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.theme.MikaType
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun PatientLoadingDots() {
+    val reduceMotion = MikaTheme.reduceMotion
+    var active by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reduceMotion) {
+        while (!reduceMotion) {
+            delay(300)
+            active = (active + 1) % 3
+        }
+    }
+    ProgressDots(3, active)
+}
 
 @Composable
 fun BootstrapScreen(state: BootstrapState, retry: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        when (state) {
-            BootstrapState.Connecting -> {
-                CircularProgressIndicator()
-                Text("正在连接小茵")
+    PageBackground {
+        Column(
+            Modifier.fillMaxSize().systemBarsPadding().padding(MikaSpace.Page),
+            verticalArrangement = Arrangement.spacedBy(MikaSpace.S16, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            when (state) {
+                BootstrapState.Connecting -> {
+                    XiaoyinAvatar(96.dp)
+                    Text("小茵马上就好", style = MikaType.Title, color = MikaTheme.colors.ink)
+                    PatientLoadingDots()
+                }
+                is BootstrapState.Failed -> StateCard(
+                    MikaIcons.Info, "连不上小茵",
+                    if (state.reason == BootstrapFailure.Connection) "检查一下网络再试" else "请让服务人员帮你重新设置一下",
+                    tone = TileTone.Warn,
+                ) {
+                    if (state.reason != BootstrapFailure.PatientChanged) MikaButton("重试", retry, kind = ButtonKind.Text)
+                }
+                is BootstrapState.Ready -> Unit
             }
-            is BootstrapState.Failed -> {
-                Text(when (state.reason) {
-                    BootstrapFailure.Connection -> "暂时连不上小茵，请检查网络后重试。"
-                    BootstrapFailure.Unauthorized -> "本机授权已失效，请联系服务人员。"
-                    BootstrapFailure.PatientChanged -> "本机已绑定另一位患者，请联系服务人员重新设置。"
-                })
-                if (state.reason != BootstrapFailure.PatientChanged) TextButton(onClick = retry) { Text("重试") }
-            }
-            is BootstrapState.Ready -> Unit
         }
     }
 }

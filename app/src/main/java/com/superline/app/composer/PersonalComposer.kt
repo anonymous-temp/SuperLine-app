@@ -7,11 +7,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.res.stringResource
+import com.wangzan101.mika.R
+import com.wangzan101.mika.ui.components.floatShadow
+import com.wangzan101.mika.ui.theme.MikaShapes
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.superline.app.MedicalLayer
 import com.superline.app.bootstrap.ManagedInstallation
 import com.superline.app.bootstrap.QuickAction
+import com.superline.app.bootstrap.patientQuickActions
 import com.superline.app.voice.VoiceDraft
 import com.wangzan101.mika.ui.HeardText
 import com.wangzan101.mika.ui.VoiceHold
@@ -112,7 +115,7 @@ internal fun PersonalComposer(
     val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
     var attachmentSheet by rememberSaveable { mutableStateOf(false) }
     val attachments = rememberAttachmentFlow(installation, onNativeAttachment, onLabOutcome)
-    val quickActions = attachments.quickActions
+    val quickActions = patientQuickActions(attachments.quickActions)
     val mode = layout.forDraft(text)
     var insertion by remember { mutableStateOf<VoiceDraft?>(null) }
     var handsFree by remember { mutableStateOf(false) }
@@ -197,9 +200,9 @@ internal fun PersonalComposer(
     val more = {
         keyboard?.hide()
         focus.clearFocus()
-        attachmentSheet = true
+        attachmentSheet = !attachmentSheet
     }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = MikaShapes.Pill
     val voiceGesture = if (hold != null && mode == ComposerLayout.Voice && !attachments.busy) {
         Modifier.composerHold(hold, sendOnRelease = true)
     } else Modifier
@@ -231,7 +234,7 @@ internal fun PersonalComposer(
         Box(Modifier.fillMaxWidth()) {
             if (hold != null) VoicePreview(hold, state, mode, handsFree)
             Column(
-                Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.edge, shape)
+                Modifier.fillMaxWidth().floatShadow(colors, shape).clip(shape).background(colors.glass).border(0.5.dp, colors.glassEdge, shape)
                     .then(voiceGesture).padding(horizontal = 4.dp),
             ) {
                 if (mode == ComposerLayout.Text) {
@@ -250,25 +253,29 @@ internal fun PersonalComposer(
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = if (mode == ComposerLayout.Voice) 56.dp else 48.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val cancelRecording = mode == ComposerLayout.Voice && holding && handsFree
+                    ComposerButton(
+                        if (cancelRecording || attachmentSheet) MikaIcons.Close else MikaIcons.Plus,
+                        when {
+                            cancelRecording -> "取消录音"
+                            attachmentSheet -> "收起附件"
+                            else -> "添加附件"
+                        },
+                        available || cancelRecording,
+                        onClick = { if (cancelRecording) hold?.abort() else more() },
+                    )
                     if (mode == ComposerLayout.Voice) {
-                        val cancelRecording = holding && handsFree
-                        ComposerButton(
-                            if (cancelRecording) MikaIcons.Close else MikaIcons.Edit,
-                            if (cancelRecording) "取消录音" else "切换到文字输入",
-                            available || cancelRecording,
-                            onClick = { if (cancelRecording) hold?.abort() else edit() },
-                        )
                         val prompt = when {
                             holding && handsFree -> "结束录音并发送"
                             hold == null -> "发消息…"
-                            else -> "发消息或按住说话…"
+                            else -> stringResource(R.string.voice_placeholder_idle)
                         }
                         val canActivate = available || holding && handsFree
                         val longClick = if (hold != null && available) Modifier.semantics {
-                            onLongClick(label = "开始语音输入") {
+                            onLongClick(label = "按住说话") {
                                 dictate()
                                 true
                             }
@@ -277,9 +284,9 @@ internal fun PersonalComposer(
                             Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = canActivate, role = Role.Button, onClick = voiceTap)
                                 .then(longClick),
-                            contentAlignment = Alignment.CenterStart,
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text(prompt, style = MikaType.Body, color = colors.ink2,
+                            Text(prompt, style = MikaType.Body, color = colors.ink3,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     } else {
@@ -287,15 +294,15 @@ internal fun PersonalComposer(
                         val canSwitch = text.isEmpty() && !finish
                         val pressToDictate = if (hold != null && !attachments.busy) {
                             Modifier.composerHold(hold, sendOnRelease = false).semantics {
-                                if (available && canSwitch) onLongClick(label = "开始听写") { dictate(); true }
+                                if (available && canSwitch) onLongClick(label = "说话转文字") { dictate(); true }
                             }
                         } else Modifier
                         ComposerButton(
                             if (finish) MikaIcons.Stop else MikaIcons.Mic,
                             when {
-                                finish -> "结束听写"
-                                canSwitch -> "切换到语音输入"
-                                else -> "语音听写"
+                                finish -> "说完了"
+                                canSwitch -> "改成按住说话"
+                                else -> "说话转文字"
                             },
                             available && (canSwitch || hold != null) || finish,
                             onClick = { if (canSwitch) closeEditor() else dictate() },
@@ -303,17 +310,19 @@ internal fun PersonalComposer(
                         )
                         Spacer(Modifier.weight(1f))
                     }
-                    ComposerActions(available, composerShowsSend(text), camera, more) { send(text, true) }
+                    ComposerButton(MikaIcons.PhotoCamera, "拍照", available, camera)
+                    if (composerShowsSend(text)) ComposerButton(MikaIcons.Up, "发送", available, { send(text, true) }, emphasized = true)
                 }
             }
         }
-    }
-    if (attachmentSheet) {
-        ComposerAttachmentSheet(
-            onClose = { attachmentSheet = false },
-            onAlbum = { openPicker(pickers.album) },
-            onFile = { openPicker(pickers.files) },
-        )
+        if (attachmentSheet) {
+            BackHandler { attachmentSheet = false }
+            ComposerAttachmentTiles(
+                onCamera = camera,
+                onAlbum = { openPicker(pickers.album) },
+                onFile = { openPicker(pickers.files) },
+            )
+        }
     }
     hold?.let { VoiceSheetHost(it, onPickSpeech) }
 }
@@ -352,35 +361,22 @@ private fun MessageField(
 @Composable
 private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction: (QuickAction) -> Unit) {
     val colors = MikaTheme.colors
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MikaShapes.Pill
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         actions.forEach { action ->
             Box(
-                Modifier.heightIn(min = 48.dp).clip(shape).border(1.dp, colors.edge, shape)
+                Modifier.weight(1f, fill = false).heightIn(min = 36.dp).clip(shape).background(colors.surface).border(0.5.dp, colors.edge, shape)
                     .clickable(enabled = enabled, role = Role.Button) { onAction(action) }
-                    .semantics { contentDescription = action.label }.padding(horizontal = 13.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(action.label, color = if (enabled) colors.ink else colors.ink3, style = MikaType.Body, maxLines = 1)
+                Text(action.label, color = if (enabled) colors.ink else colors.ink3, style = MikaType.Caption)
             }
         }
     }
-}
-
-@Composable
-private fun RowScope.ComposerActions(
-    enabled: Boolean,
-    sendVisible: Boolean,
-    camera: () -> Unit,
-    more: () -> Unit,
-    send: () -> Unit,
-) {
-    ComposerButton(MikaIcons.PhotoCamera, "拍照", enabled, camera)
-    if (sendVisible) ComposerButton(MikaIcons.Up, "发送", enabled, send, emphasized = true)
-    else ComposerButton(MikaIcons.Plus, "添加附件", enabled, more)
 }
 
 @Composable
@@ -458,9 +454,9 @@ private fun VoicePreview(voice: VoiceHold, state: HoldToTalk.State, mode: Compos
     val shape = RoundedCornerShape(18.dp)
     val cancelled = listening?.cancelArmed == true
     val caption = when {
-        processing -> "正在识别…"
+        processing -> "正在转文字…"
         cancelled -> "松开取消"
-        mode == ComposerLayout.Text -> "正在听写"
+        mode == ComposerLayout.Text -> "正在转文字"
         handsFree -> "正在录音"
         else -> "松开发送 · 上滑取消"
     }

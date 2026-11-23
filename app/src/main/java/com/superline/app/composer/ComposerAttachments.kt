@@ -10,13 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,12 +19,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.res.stringResource
+import com.wangzan101.mika.R
 import com.wangzan101.mika.ui.AttachFiles
-import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.Tile
+import com.wangzan101.mika.ui.theme.MikaIcons
 
 internal data class ComposerPickers(val camera: () -> Unit, val album: () -> Unit, val files: () -> Unit)
 
@@ -57,12 +52,12 @@ internal fun rememberComposerPickers(
         } catch (_: RuntimeException) {
             cameraUri?.let { AttachFiles.discardCamera(context, Uri.parse(it)) }
             cameraUri = null
-            onError("暂时无法打开相机。")
+            onError("相机打不开。")
         }
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else onError("请在系统设置中允许使用相机。")
+        if (granted) startCamera() else onError("要先在手机设置里允许 Super-Line 用相机。")
     }
     val album = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { pick(it, true, false) }
@@ -74,7 +69,7 @@ internal fun rememberComposerPickers(
         try {
             action()
         } catch (_: ActivityNotFoundException) {
-            onError("暂时无法打开文件选择器。")
+            onError("打不开手机里的文件。")
         }
     }
     return ComposerPickers(
@@ -92,20 +87,14 @@ internal fun rememberComposerPickers(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ComposerAttachmentSheet(onClose: () -> Unit, onAlbum: () -> Unit, onFile: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MikaTheme.colors.surface,
+internal fun ComposerAttachmentTiles(onCamera: () -> Unit, onAlbum: () -> Unit, onFile: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            OutlinedButton(onAlbum, Modifier.weight(1f).semantics { contentDescription = "相册" }) { Text("相册") }
-            OutlinedButton(onFile, Modifier.weight(1f).semantics { contentDescription = "文件" }) { Text("文件") }
-        }
+        Tile(MikaIcons.PhotoCamera, stringResource(R.string.attach_camera), patientStyle = true, onClick = onCamera)
+        Tile(MikaIcons.Photo, stringResource(R.string.attach_album), patientStyle = true, onClick = onAlbum)
+        Tile(MikaIcons.Paperclip, stringResource(R.string.attach_files), patientStyle = true, onClick = onFile)
     }
 }

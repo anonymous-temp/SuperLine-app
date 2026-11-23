@@ -7,7 +7,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.wangzan101.mika.R
+import com.wangzan101.mika.ui.components.BarIconButton
+import com.wangzan101.mika.ui.components.MikaDialog
+import com.wangzan101.mika.ui.theme.MikaIcons
+import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.theme.MikaType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -25,45 +33,46 @@ internal fun ConfirmCard(activity: ComponentActivity, coordinator: ConfirmCoordi
             coordinator.decide(activity, card.challenge, choice)
         }
     }
-    AlertDialog(
-        onDismissRequest = { if (!card.submitting) decide(ConfirmChoice.Dismiss) },
+    val colors = MikaTheme.colors
+    val dismiss = { if (card.canDismiss && !card.submitting) decide(ConfirmChoice.Dismiss) }
+    MikaDialog(
+        onDismissRequest = dismiss,
         properties = DialogProperties(
             dismissOnClickOutside = false,
-            dismissOnBackPress = !card.submitting,
+            dismissOnBackPress = card.canDismiss && !card.submitting,
             // Release builds keep the card out of screen captures; debug builds allow acceptance screenshots.
             securePolicy = if (com.wangzan101.mika.BuildConfig.DEBUG) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn,
         ),
-        title = { Text(card.summary.title) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(card.summary.title, Modifier.weight(1f))
+                if (card.canDismiss) BarIconButton(MikaIcons.Close, stringResource(R.string.personal_close), dismiss, enabled = !card.submitting)
+            }
+        },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (card.previousAttempt) Text("上次提交结果待核对。请核对以下内容后再决定。")
-                card.summary.lines.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
-                if (card.submitting) Text("正在处理，请稍候。")
+                if (card.previousAttempt) Text("上次不确定交上去没有。再看一遍，没问题再点。")
+                card.summary.lines.forEachIndexed { index, line ->
+                    if (index == 0) Text(line, style = MikaType.BodyStrong, color = colors.ink)
+                    else Text(line)
+                }
+                if (card.submitting) Text("正在提交…")
             }
         },
         confirmButton = {
-            Button(
+            TextButton(
                 onClick = { decide(ConfirmChoice.Approve) },
                 enabled = !card.submitting && card.summary.canApprove,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(card.summary.approval) }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            ) { Text(card.summary.approval, style = MikaType.BodyStrong) }
         },
         dismissButton = {
-            Row {
-                if (card.canDismiss) {
-                    TextButton(
-                        onClick = { decide(ConfirmChoice.Dismiss) },
-                        enabled = !card.submitting,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text("收起") }
-                }
-                OutlinedButton(
-                    onClick = { decide(ConfirmChoice.Decline) },
-                    enabled = !card.submitting,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("不同意") }
-            }
+            TextButton(
+                onClick = { decide(ConfirmChoice.Decline) },
+                enabled = !card.submitting,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            ) { Text("不同意", style = MikaType.BodyStrong, color = if (card.submitting) colors.ink3 else colors.ink) }
         },
     )
 }

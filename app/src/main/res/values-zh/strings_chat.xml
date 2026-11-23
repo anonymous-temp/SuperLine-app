@@ -5,10 +5,10 @@
     <string name="chat_greeting_afternoon">下午好</string>
     <string name="chat_greeting_evening">晚上好</string>
     <string name="chat_greeting_night">夜深了</string>
-    <string name="chat_empty_prompt">想让 Super-Line 做什么？</string>
-    <string name="chat_example_github_star">打开网页 https://github.com star</string>
-    <string name="chat_example_follow">打开小红书，搜索博主“王赞不赞”，点击关注，然后加入群聊</string>
-    <string name="chat_example_group_summary">帮我总结微信群聊，Super-Line内测体验群今天都聊了些啥</string>
+    <string name="chat_empty_prompt">想让小茵帮你做什么？</string>
+    <string name="chat_example_github_star">打开天气，看看明天要不要带伞</string>
+    <string name="chat_example_follow">打开微信，看看今天谁找过我</string>
+    <string name="chat_example_group_summary">帮我看看微信家人群今天都聊了些啥</string>
     <string name="chat_example_alarms">帮我订明天早上9:40、9:50、10:00 的闹钟</string>
     <string name="chat_example_replace_title">替换当前草稿？</string>
     <string name="chat_example_replace_body">推荐任务会替换你已经输入的内容。</string>
@@ -51,13 +51,13 @@
     </plurals>
     <string name="chat_background_note">在后台进行，可以继续用手机。点小画面可以放大看。</string>
     <string name="chat_placeholder_busy">补充或改要求…</string>
-    <string name="chat_placeholder_answer">回答 Super-Line 的问题</string>
+    <string name="chat_placeholder_answer">回答小茵的问题</string>
     <string name="chat_placeholder_more">继续说点什么…</string>
     <string name="chat_cannot_start">还不能开始任务</string>
     <string name="chat_missing">还缺:%1$s</string>
     <string name="chat_go_settings">去设置</string>
     <string name="chat_menu">菜单</string>
-    <string name="drawer_personal">个人助手</string>
+    <string name="drawer_personal">和小茵聊天</string>
     <string name="chat_new">新对话</string>
     <string name="chat_expand_steps">展开步骤</string>
     <string name="chat_collapse_steps">收起步骤</string>
@@ -234,7 +234,7 @@
     <string name="chat_retry_failed">%1$s：复制失败</string>
     <string name="chat_select_hint">长按文字就能选择</string>
     <string name="chat_quote_remove">去掉引用</string>
-    <string name="chat_quoting_mika">引用 Super-Line:%1$s</string>
+    <string name="chat_quoting_mika">引用小茵：%1$s</string>
     <string name="chat_quoting_you">引用你的话:%1$s</string>
     <string name="chat_edit_message">编辑消息</string>
     <string name="chat_withdraw_message">撤回消息</string>
