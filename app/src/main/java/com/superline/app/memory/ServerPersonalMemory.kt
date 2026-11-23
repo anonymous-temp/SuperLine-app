@@ -79,17 +79,17 @@ internal class ServerPersonalMemory(
         if (result.isError || envelope["ok"] != JsonPrimitive(true)) return MemoryWrite(MemoryStage.Unavailable, unavailable)
         if (data == null) return MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
         return when (data.wireString("status")) {
-            "saving" -> MemoryWrite(MemoryStage.Saving, "正在记。")
+            "saving" -> MemoryWrite(MemoryStage.Saving, "正在记：$content。")
             "remembered" -> {
                 val ref = data.wireString("line_id")?.takeIf { it.startsWith("mem:") && it.length > 4 }
                     ?: return MemoryWrite(MemoryStage.Unknown, "说不准记上没有。")
                 when {
                     data["pending"] == JsonPrimitive(true) || "pending" in ref ->
-                        MemoryWrite(MemoryStage.PendingSync, "记下了，过一会儿能在「我的记忆」里看到。", ref)
+                        MemoryWrite(MemoryStage.PendingSync, "记下了：$content。", ref)
                     data["readable"] == JsonPrimitive(true) || requestId != null && owner() == identity &&
                         confirmedReadable(ref, content) ->
-                        MemoryWrite(MemoryStage.Readable, "记下了，在「我的记忆」里能看到。", ref)
-                    else -> MemoryWrite(MemoryStage.Accepted, "记下了。", ref)
+                        MemoryWrite(MemoryStage.Readable, "记下了：$content。", ref)
+                    else -> MemoryWrite(MemoryStage.Accepted, "记下了：$content。", ref)
                 }
             }
             "not_remembered" -> MemoryWrite(MemoryStage.NotRemembered, "这是身体情况上的事，没放进记忆。")

@@ -307,7 +307,7 @@ class ActionTurnTest {
         assertEquals("正在办…", agent.preview.value)
         assertTrue(store.state.value.messages.none { it.role == "assistant" })
         release.complete(Unit); runCurrent()
-        assertEquals("正在记。", store.state.value.messages.last().text)
+        assertEquals("正在记：我喜欢听京剧。", store.state.value.messages.last().text)
         agent.send("聊聊花脸"); runCurrent()
         assertEquals("花脸", agent.preview.value)
         chat.complete(Unit); runCurrent()
