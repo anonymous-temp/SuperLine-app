@@ -53,6 +53,8 @@ internal object ActionClassifier {
         // FX5: When the classifier is unsure, the generic counter-question is only for a message that really is a bare
         // command. A statement, complaint or question goes on to the ordinary answer.
         fun unsure(): ActionIntent? = if (bareCommand(words)) ask() else null
+        // The same holds for the specific question about a missing detail: only a command can lack a detail.
+        fun missing(message: String): ActionIntent? = if (bareCommand(words)) ask(message) else null
         val data = buildJsonObject {
             put("request", words)
             put("previous", previous.orEmpty().take(240))
@@ -108,19 +110,19 @@ internal object ActionClassifier {
             }
             "stop_task" -> {
                 val id = tasks.singleOrNull() ?: target?.takeIf { it in tasks && it in words }
-                if (id == null || target != null && target != id) ask("要停手机上的哪件事？")
+                if (id == null || target != null && target != id) missing("要停手机上的哪件事？")
                 else intent("cancel_task", buildJsonObject { put("task_id", id) })
             }
             "delegate" -> if (target != null && target in words)
-                intent("delegate_task", buildJsonObject { put("goal", words) }) else ask("想让手机帮你办什么？")
+                intent("delegate_task", buildJsonObject { put("goal", words) }) else missing("想让手机帮你办什么？")
             "remember" -> if (target != null && target in words && target.length <= 190)
-                intent("remember", buildJsonObject { put("text", target) }) else ask("你想让我记哪件事？")
+                intent("remember", buildJsonObject { put("text", target) }) else missing("你想让我记哪件事？")
             "reminder" -> {
-                if (target == null || target !in words) return ask("什么时候提醒你、提醒什么？")
+                if (target == null || target !in words) return missing("什么时候提醒你、提醒什么？")
                 val delay = Regex("([0-9一二两三四五六七八九十百]+)\\s*(分钟|小时)(?:以|之)?后").findAll(words).singleOrNull()
                 val command = if (delay != null) delay.value + "提醒我" + target else
                     "提醒我" + listOfNotNull(body.wireString("date"), body.wireString("time")).filter { it in words }.joinToString("") + target
-                PatientActions.parse(patient.id, command, today).singleOrNull() ?: ask("什么时候提醒你、提醒什么？")
+                PatientActions.parse(patient.id, command, today).singleOrNull() ?: missing("什么时候提醒你、提醒什么？")
             }
             else -> unsure()
         }

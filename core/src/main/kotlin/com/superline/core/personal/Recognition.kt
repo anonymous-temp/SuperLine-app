@@ -1,9 +1,7 @@
 package com.superline.core.personal
 
-import java.text.Normalizer
-
 /**
- * Recognition-only text folding. Traditional characters, full-width digits, letters and punctuation are mapped to the
+ * Recognition-only text folding. Traditional characters and full-width digits and letters are mapped to the
  * forms the intent rules were written for. The folded text decides what is being asked; the patient's own words are
  * never replaced in the conversation, the history or the model prompt.
  */
@@ -18,7 +16,16 @@ internal object Recognition {
 
     fun fold(text: String): String {
         if (text.all { it.code < 0x80 }) return text
-        val width = Normalizer.normalize(text, Normalizer.Form.NFKC)
-        return buildString(width.length) { for (c in width) append(table[c] ?: c) }
+        // Only digits, letters and the ideographic space are widened to ASCII. Punctuation keeps its form: every rule
+        // already accepts both widths, and the patient's own commas must survive into a stored sentence.
+        return buildString(text.length) {
+            for (c in text) append(when (c.code) {
+                in 0xFF10..0xFF19 -> '0' + (c.code - 0xFF10)
+                in 0xFF21..0xFF3A -> 'A' + (c.code - 0xFF21)
+                in 0xFF41..0xFF5A -> 'a' + (c.code - 0xFF41)
+                0x3000 -> ' '
+                else -> table[c] ?: c
+            })
+        }
     }
 }

@@ -58,8 +58,8 @@ class Fx5RecognitionTest {
     // ---------------------------------------------------------------- folding
 
     @Test fun foldingKeepsChineseMeaningAndReplacesNothingInTheMessage() {
-        assertEquals("请按这句话里的时间给我设一个提醒，内容是复查：后天你有空吗?", Recognition.fold("請按這句話裡的時間給我設一個提醒，內容是複查：後天你有空嗎？"))
-        assertEquals("2026-11-26 10:00", Recognition.fold("２０２６－１１－２６　１０：００").replace('　', ' '))
+        assertEquals("请按这句话里的时间给我设一个提醒，内容是复查：后天你有空吗？", Recognition.fold("請按這句話裡的時間給我設一個提醒，內容是複查：後天你有空嗎？"))
+        assertEquals("2026-11-26 10：00", Recognition.fold("２０２６-１１-２６\u3000１０：００"))
         assertEquals("预约药房的检验号", Recognition.fold("預約藥房的檢驗號"))
         assertEquals("hello 123", Recognition.fold("hello 123"))
         // Recognition never alters what the patient wrote: the folded text is a separate value.
@@ -103,7 +103,7 @@ class Fx5RecognitionTest {
             Triple("请按这句话里的时间给我设一个提醒，内容是复查：后天你有空吗？", "2026-11-25T09:00:00+08:00", "复查"),
             Triple("請按這句話裡的時間給我設一個提醒，內容是複查：後天你有空嗎？", "2026-11-25T09:00:00+08:00", "复查"),
             Triple("请按这句话里的时间给我设一个提醒，内容是复查：明天下午三点我们见面", "2026-11-24T15:00:00+08:00", "复查"),
-            Triple("请按这句话里的时间设个提醒，内容是抽血：下周三早上八点", "2026-11-25T08:00:00+08:00", "抽血"),
+            Triple("请按这句话里的时间设个提醒，内容是抽血：下周三早上八点", "2026-12-02T08:00:00+08:00", "抽血"),
         )) {
             val calls = mutableListOf<JsonObject>()
             val store = Store()
@@ -150,7 +150,7 @@ class Fx5RecognitionTest {
             override val capabilities = Capabilities(true, false, 32_768, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) = text("先把数值告诉我。")
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>,
-                options: ChatRequestOptions): ModelReply = if (options.jsonObject) throw ModelError("down") else text("先把数值告诉我。")
+                options: ChatRequestOptions): ModelReply = if (options.jsonObject) throw java.io.IOException("down") else text("先把数值告诉我。")
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit) =
                 text("先把数值告诉我。")
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>,

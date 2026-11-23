@@ -82,7 +82,7 @@ internal object ScheduleBinding {
     // Super-Line: The department of the only clinic and a restatement of the requested half-day add no constraint.
     private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|泌尿(?:外)?科|只(?:看|要|约)|(?:这|那)个?时(?:间)?段|时段|" +
         "请|出方案|那天|当天|帮我|给我|替我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
-    fun earliestChoice(raw: String, words: String = Recognition.fold(raw)) = slotChoice.matches(words.trim().trimEnd('。', '！'))
+    fun earliestChoice(raw: String, words: String = Recognition.fold(raw)) = slotChoice.matches(words.trim().trimEnd('。', '！', '!'))
     fun flexibleTime(words: String, services: Set<String>): Boolean {
         if (!earliest.containsMatchIn(words) && !period.containsMatchIn(words) && services.size < 2) return false
         // Preserve unrecognized constraints such as a named doctor, a time range or a latest slot.

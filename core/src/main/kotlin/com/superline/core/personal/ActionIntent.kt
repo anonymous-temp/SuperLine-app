@@ -138,7 +138,7 @@ internal object PatientActions {
             return isQuestion(request) || negative.containsMatchIn(request) || withdrawal(body)
         }
         return DailyCheckin.blockedReport(words) || DailyCheckin.recordQuestion(words) || isQuestion(words) ||
-            !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', ' '))
+            !forceTrial(command(words)) && negative.containsMatchIn(words.trimEnd('。', '！', '!', ' '))
     }
 
     // Past-tense context and an emphatic "still" can precede a fresh request in the same turn.
