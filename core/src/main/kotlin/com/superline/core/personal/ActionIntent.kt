@@ -45,15 +45,17 @@ internal data class ActionIntent(
 
 internal object PatientActions {
     private const val number = "[0-9零〇一二两三四五六七八九十百千]+"
+    // Super-Line: "明早七点提醒我…" — a dated clock time followed by the reminder verb.
+    private const val timedReminder = "(?:今天|今早|今晚|明天|明早|明晚|后天)[^，,；;。]{0,10}提醒"
     private val prefix = Regex("^(?:请您?|麻烦你?|帮我|给我|替我|再帮我)\\s*")
     private val reminder = Regex("($number)\\s*(分钟|个?小时)(?:以|之)?后\\s*提醒(?:我|一下我?)?\\s*(.*)")
     private val splitReminder = Regex("[，,；;。\\n、]|(?:并且|然后|同时|以及|还有|和|再|也)(?=(?:请|帮我)?$number\\s*(?:分钟|个?小时))")
-    private val nextCommand = Regex("(?:[，,；;。、\\n]\\s*|然后|并且|同时|再帮我)(?:然后|并且|再|也)?(?=(?:请|帮我|给我|替我|麻烦你?)?(?:打开|记住|记一下|预约|约|逐条核对|核对|$number\\s*(?:分钟|个?小时)))")
+    private val nextCommand = Regex("(?:[，,；;。、\\n]\\s*|然后|并且|同时|再帮我)(?:然后|并且|再|也)?(?=(?:请|帮我|给我|替我|麻烦你?)?(?:打开|记住|记一下|预约|约|逐条核对|核对|$number\\s*(?:分钟|个?小时)|$timedReminder))")
     private val question = Regex("怎么|如何|哪些|哪几个|有没有|是不是|是否|能不能|可不可以|为什么|[？?]|[吗呢么](?:[，,。！!\\s]|$)|核对到哪")
     fun isQuestion(words: String) = question.containsMatchIn(words) || progressQuery(words)
-    private val pastMemory = Regex("记过|记得|记下(?:来)?[了没]|记住[了没]|(?:之前|上回|上次|先前).{0,10}让[你您]记")
+    private val pastMemory = Regex("记过|(?<![不没])记得|记下(?:来)?[了没]|记住[了没]|(?:之前|上回|上次|先前).{0,10}让[你您]记")
     fun memoryQuestion(words: String) = isQuestion(words) && pastMemory.containsMatchIn(words)
-    private val negative = Regex("(?:记住|预约|核对|打开)(?:过|了)|先别|暂时别|别(?:再|帮我|给我)?(?:办|设|约|提醒|记住|打开|核对|试)|(?:不用|不要|无需|不必)(?:再|帮我|给我)?(?:办|设|约|提醒|记|打开|核对|试)|取消刚才|撤回|算了|算啦|不用了|不必了|举例|举个例|比如|例如|只是转述|如果|假如|假设|要是|只是问|想了解|想知道|或者|或是|还是|大约|大概|曾经|听说|据说|假定|讨论|怎么|如何|是不是|是否|[？?]|[吗么]$|[“”「」『』‘’\"']|(?:他|她|医生|有人|朋友|我)(?:刚才)?说")
+    private val negative = Regex("(?:记住|预约|核对|打开)(?:过|了)|先别|暂时别|别(?:再|帮我|给我)?(?:办|设|约|提醒|记住|打开|核对|试)|(?:不用|不要|无需|不必)(?:再|帮我|给我)?(?:办|设|约|提醒|记|打开|核对|试)|取消刚才|撤回|算了|算啦|不用了|不必了|举例|举个例|比如|例如|只是转述|如果|假如|假设|要是|只是问|先不要|(?:不要|别|不用)(?:再)?(?:操作|动|碰)|我自己(?:处理|来|弄|办|做|看)|想了解|想知道|或者|或是|还是|大约|大概|曾经|听说|据说|假定|讨论|怎么|如何|是不是|是否|[？?]|[吗么]$|[“”「」『』‘’\"']|(?:他|她|医生|有人|朋友|我)(?:刚才)?说")
     private val stopTask = Regex("(?:先)?(?:取消|停止|停下)(?:这项|这个|刚才的|那个|手机)?任务(?:吧)?")
     private val deniedOpen = Regex("(?:不要|不用|别)(?:再)?打开([^，,。；;！？?\\s]{1,40})")
     fun deniedApp(words: String): String? = deniedOpen.find(words)?.groupValues?.get(1)
@@ -101,12 +103,20 @@ internal object PatientActions {
     private val bookingRequest = Regex("(?:请您?|麻烦你?|帮我|给我|替我|再帮我)(?:帮我)?(?:预约|约).*")
     private val clockWords = Regex("(上午|早上|早|下午|晚上|晚)?\\s*($number)\\s*(?:[:：]([0-5][0-9])|点(半|(?:$number)分)?)")
 
-    fun blocked(words: String): Boolean {
+    // Super-Line: A short quoted name in a phone command ("新建联系人“随访测试”") is not quoted speech.
+    private val shortQuote = Regex("[“「『‘\"]([^“”「」『』‘’\"]{1,16})[”」』’\"]")
+    private fun unquotedNames(words: String) = if (!phoneOperation(words)) words else
+        shortQuote.replace(words) { if (phoneVerb.containsMatchIn(it.groupValues[1])) it.value else "名" }
+
+    fun blocked(original: String): Boolean {
+        val words = unquotedNames(original)
         val body = webAddress.replace(words, "网页")
         if (explicitTask(words)) {
             // Search terms may themselves be a question. Only the imperative authorizes a handoff.
+            // Super-Line: A question about what a page says is itself the lookup request.
             val request = if (browserTask(words) && Regex("查|看看|搜索").containsMatchIn(body))
-                body.replace(Regex("哪些|有没有|[？?]$"), "") else body
+                body.replace(Regex("哪些|有没有|[？?]$"), "")
+            else if (webLookup(words)) body.replace(Regex("哪些|有没有|是什么|多少|哪一年|[？?]"), "") else body
             return isQuestion(request) || negative.containsMatchIn(request) || withdrawal(body)
         }
         return DailyCheckin.blockedReport(words) || DailyCheckin.recordQuestion(words) || isQuestion(words) ||
@@ -133,7 +143,40 @@ internal object PatientActions {
         "|^(?:用浏览器|在浏览器|上网|到网上|在网上|去网上).*(?:查|看|搜索|访问|打开|浏览)")
     private val device = Regex("^(?:(?:打开|启动|进入).{0,32}(?:应用|软件|手机|时钟|App)|(?:在|用|到)?手机(?:上|里|时钟|的).{0,32}(?:设|定|打开|启动|查|看|建))", RegexOption.IGNORE_CASE)
     fun browserTask(words: String) = browse.containsMatchIn(webAddress.replace(command(words), "网页"))
-    fun explicitTask(words: String) = browserTask(words) || device.containsMatchIn(command(words))
+    // Super-Line: A question about a page's content, or a request that demands the pages it was answered from, is a
+    // browser job. It is never answered from memory or by guessing.
+    private val webPlace = Regex("网页|网站|页面|网址|网上|官网")
+    private val webAsk = Regex("查证|核实|核对|查一下|查查|查找|搜索|找到|找一下|告诉我|写的|写着|是什么|出处|来源|链接")
+    fun webLookup(words: String): Boolean {
+        val body = webAddress.replace(words, " 网页 ")
+        return (webAddress.containsMatchIn(words) || webPlace.containsMatchIn(body)) && webAsk.containsMatchIn(body)
+    }
+    fun explicitTask(words: String) = browserTask(words) || webLookup(words) || device.containsMatchIn(command(words))
+
+    // Super-Line: A command that names something on the phone and what to do with it goes to the phone task, which
+    // tries it and reports what happened. Nothing is refused before it is tried.
+    private val phoneObject = Regex("通讯录|联系人|电话本|文件夹|文件管理|(?:下载|文档|系统|手机)(?:目录|文件夹)|系统文件|相册|截图|截屏|屏幕亮度|亮度|音量|铃声|" +
+        "静音|振动|震动|勿扰|蓝牙|WiFi|Wi-Fi|无线网|WLAN|移动数据|热点|飞行模式|手电筒|闹钟|计时器?|倒计时|秒表|日历|日程|备忘录|便签|录音|" +
+        "相机|短信|壁纸|字体|定位|输入法|Download|Documents|DCIM|\\.(?:txt|pdf|jpe?g|png|docx?|xlsx?|mp[34])\\b", RegexOption.IGNORE_CASE)
+    private val phoneVerb = Regex("保存|存(?:到|进|下|一下|上)|新建|添加|加(?:到|进|一个|个)|建(?:一个|个)|创建|删除|删掉|移动|移到|挪到|挪|复制|拷贝|" +
+        "重命名|改名|设置|设为|设成|设到|设(?:个|一个)|调到|调成|调高|调低|调亮|调暗|调大|调小|打开|关闭|关掉|开启|开(?:个|一个|始)|启动|" +
+        "拍(?:一张|张|个)|发(?:一条|条)|拨打|拨|录(?:一段|个)|截(?:个|一张)|清空|输入")
+    private val statement = Regex("已经|刚才|刚刚|之前|昨天|上次|^我(?:把|将).{0,40}[了过][。！!]?$")
+    fun phoneOperation(words: String): Boolean {
+        val cmd = command(words)
+        return phoneObject.containsMatchIn(cmd) && phoneVerb.containsMatchIn(cmd) && !statement.containsMatchIn(clean(words)) &&
+            (!medicalCommand.containsMatchIn(cmd) || "闹钟" in cmd)
+    }
+    /** A handoff whose goal is the patient's own words; it is dispatched without a model selection. */
+    fun directTask(words: String) = explicitTask(words) || phoneOperation(words)
+
+    // Super-Line: A request to check his eligibility against a trial (named or shown with its conditions) reads the
+    // prescreen with the conditions in the message, instead of asking which trial or searching memory.
+    private val prescreenAsk = Regex("初筛|能不能参加|能否参加|可不可以参加|能参加|可以参加|符不符合|是否符合|是否(?:初步)?匹配|初步匹配|够不够条件|合不合适")
+    private val prescreenObject = Regex("试验|项目|研究|条件|档案|资格")
+    private val notMine = Regex("假设|假如|如果|要是|别人|病友|朋友|家人|群友|转述|不想|不要|不用|别(?:帮|替|给)|先别|只解释")
+    fun prescreenRequest(words: String) = prescreenAsk.containsMatchIn(words) && prescreenObject.containsMatchIn(words) &&
+        !notMine.containsMatchIn(words)
     private val nativeCommand = Regex("^(?:请|帮我|麻烦|替我|给我)?(?:上网|搜索网页|查一下手机|查手机|查资料|操作手机|打开|整理文件|创建文件|生成文件|下载文件|读取文件|设置闹钟|设闹钟|定时执行|计算一下).+")
     private val webOrFile = Regex("^(?:请|帮我|替我|麻烦你)(?:查找|搜索|查|找|下载|整理|生成|导出|转换).*(?:网页|网站|开源|项目|文件|表格|文档|PDF|安卓版本).*$", RegexOption.IGNORE_CASE)
     private val medicalCommand = Regex("提醒|预约|核对试验|临床试验|记住|病程")
@@ -215,12 +258,21 @@ internal object PatientActions {
         if (preference != null) return listOf(ActionIntent(id, 0, "remember", field("text", preference.trim())))
         if ((phone.matches(cmd) || nativeCommand.matches(clean(actionWords)) || webOrFile.matches(clean(actionWords))) &&
             (!medicalCommand.containsMatchIn(cmd) || "闹钟" in cmd)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", clean(actionWords))))
+        if (phoneOperation(actionWords)) return listOf(ActionIntent(id, 0, "delegate_task", field("goal", actionWords.trim())))
+        if (prescreenRequest(actionWords) && !trialId.containsMatchIn(actionWords)) return emptyList()
         if (repeatTrial(cmd) || pointedReview.matches(cmd) || trialCommand.matches(cmd) ||
             cmd.startsWith("核对") && (ordinal.containsMatchIn(cmd) || "上面那个" in cmd || namedPointer.containsMatchIn(cmd))) {
             return listOf(ActionIntent(id, 0, "trial_match_start", words = cmd))
         }
         if (bookingRequest.matches(actionWords.trim()) || booking.matches(cmd) || Regex(".*(?:抽血|验血|采血|复诊|注射|打针).*[，, ]+(?:请)?出(?:预约)?方案").matches(cmd)) {
             return listOf(ActionIntent(id, 0, "booking_propose", words = cmd.replaceFirst(Regex("^(预约|约)一下"), "$1")))
+        }
+        val timed = Regex("^(.{2,24}?)(?:请|再|记得)?提醒我(?:一下)?(.+)$").matchEntire(cmd)
+        if (timed != null && !cmd.startsWith("提醒我")) {
+            val slot = slot(timed.groupValues[1], today)
+            val body = timed.groupValues[2].trim()
+            if (slot != null && body.isNotBlank() && body.length <= 80 && clockWords.find(body) == null) return listOf(ActionIntent(id, 0, "reminder_set",
+                buildJsonObject { put("at", "${slot.first}T${slot.second}:00+08:00"); put("text", body) }))
         }
         if (cmd.startsWith("提醒我") || cmd == "提醒") {
             val target = cmd.removePrefix("提醒我").trim()
@@ -248,7 +300,8 @@ internal object PatientActions {
 
     fun explicitTime(words: String): String? {
         val m = clockWords.findAll(ScheduleBinding.withoutDates(words)).singleOrNull() ?: return null
-        val (period, hour, minutes, fraction) = m.destructured
+        val (stated, hour, minutes, fraction) = m.destructured
+        val period = stated.ifEmpty { if (Regex("[今明昨]晚").containsMatchIn(words)) "晚" else "" }
         val h = whole(hour) ?: return null
         val min = when { minutes.isNotEmpty() -> minutes.toInt(); fraction == "半" -> 30; fraction.isEmpty() -> 0
             else -> whole(fraction.removeSuffix("分")) ?: return null }

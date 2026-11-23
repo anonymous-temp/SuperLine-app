@@ -246,9 +246,14 @@ class PersonalAgent(
                         ActionReplyPolicy.sentence(intent, op?.receipt ?: ActionReceipt("missing"))
                     }
                 }.joinToString("\n")
-                completePersonalTurn(s, pending, entry("assistant", evidence.ifBlank { "说不准上次办成没有。" }), null)
-            } else s.copy(messages = s.messages.map { it.copy(handled = true) } +
-                entry("assistant", "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。", error = true, systemType = "interrupted"))
+                completePersonalTurn(s, pending, entry("assistant", safetyFirst(pending.joinToString("\n") { it.text }, evidence.ifBlank { "说不准上次办成没有。" })), null)
+            } else {
+                // Super-Line: An interrupted danger report still gets the safety advice (a typed notice would display without it).
+                val notice = "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。"
+                val shown = safetyFirst(s.messages.filter { it.role == "user" && !it.handled }.joinToString("\n") { it.text }, notice)
+                s.copy(messages = s.messages.map { it.copy(handled = true) } +
+                    entry("assistant", shown, error = true, systemType = "interrupted".takeIf { shown == notice }))
+            }
         }
         scope.launch {
             // Super-Line: Keep patient turns and replayable assistant follow-ups on one queue.
@@ -291,6 +296,12 @@ class PersonalAgent(
     }
 
     private fun timestamp(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toString()
+
+    // Super-Line: A reply to a danger sign always opens with the fixed safety advice; stock Mika is unchanged.
+    private fun safetyFirst(request: String, reply: String) =
+        if (promptContext != null || actionOwner != null) com.superline.core.personal.DangerSigns.guard(request, reply) else reply
+    private fun safetyPreview(request: String, text: String) =
+        if (promptContext != null || actionOwner != null) com.superline.core.personal.DangerSigns.preview(request, text) else text
 
     private fun entry(role: String, text: String, task: String? = null, handled: Boolean = true, error: Boolean = false,
         systemType: String? = null, serverTime: PersonalServerTime? = null,
@@ -424,9 +435,11 @@ class PersonalAgent(
             request = waiting.lastOrNull()?.text.orEmpty(),
         )
         val actionQueued = actionOwner != null && waiting.any { PatientActions.parse(it.id, it.text, null).isNotEmpty() }
+        val waitingText = waiting.joinToString("\n") { it.text }
         if (actionQueued) {
             _preview.value = ActionReplyPolicy.busy
         }
+        _preview.value = safetyPreview(waitingText, _preview.value)
         fun finishInterrupted(): Boolean {
             if (activeIntents.isEmpty()) return false
             val reply = activeIntents.joinToString("\n") { intent ->
@@ -435,7 +448,7 @@ class PersonalAgent(
                 }
                 intent.clarification ?: ActionReplyPolicy.sentence(intent, op?.receipt ?: ActionReceipt("missing"))
             }
-            val answer = entry("assistant", reply, serverTime = serverTime).copy(cardIds = _pendingCards.value)
+            val answer = entry("assistant", safetyFirst(activeBatch.joinToString("\n") { it.text }, reply), serverTime = serverTime).copy(cardIds = _pendingCards.value)
             store.update { completePersonalTurn(it, activeBatch, answer, turnOwner().takeIf { actionOwner?.invoke() == ownerAtStart }, requireServerTime = promptContext != null) }
             completed = true
             return true
@@ -507,6 +520,9 @@ class PersonalAgent(
                 history += batch.flatMap { it.toModelHistory(it.text) }
                 val latestPatient = batch.last()
                 val source = latestPatient.copy(text = batch.joinToString("\n") { it.text })
+                // Super-Line: A danger report is answered by the model with the safety advice first; it is never filed as an
+                // ordinary check-in, routed to the command classifier or held for a missing check-in receipt.
+                val dangerous = safetyFirst(source.text, "") != ""
                 val priorPatient = snapshot.messages.asSequence().takeWhile { it.id != batch.first().id }
                     .lastOrNull { it.role == "user" && it.handled && it.taskId == null && !it.error }
                 val memorySources = (listOfNotNull(priorPatient) + batch).takeLast(2)
@@ -515,7 +531,7 @@ class PersonalAgent(
                 val blocked = actionOwner != null && batch.any { PatientActions.blocked(it.text) }
                 val ruleIntents = if (actionOwner == null || blocked) emptyList() else {
                     PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today)
-                        .filter { medical || it.tool != "checkin" }.ifEmpty {
+                        .filter { (medical || it.tool != "checkin") && !(dangerous && it.tool == "checkin") }.ifEmpty {
                         val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()
                         val stopTarget = previous?.stopQuestionTaskId?.takeIf { previous.role == "assistant" &&
                             latestPatient.text.trim().trimEnd('。', '！') in setOf("好", "好的", "是", "停", "停下", "停止", "取消", "请停下") }
@@ -576,7 +592,7 @@ class PersonalAgent(
                         ) ->
                         listOf(ActionIntent(latestPatient.id, 0, "trial_match_start", words = latestPatient.text))
                     readTool != null -> listOf(ActionIntent(latestPatient.id, 0, readTool, words = latestPatient.text))
-                    medical && actionOwner != null && batch.size == 1 && deniedApp == null &&
+                    medical && actionOwner != null && batch.size == 1 && deniedApp == null && !dangerous &&
                         (PatientActions.canClassifyCommand(latestPatient.text) || question != null && !PatientActions.withdrawal(latestPatient.text)) &&
                         ActionClassifier.candidate(latestPatient.text) &&
                         PatientActions.otherWrites.none { PatientActions.otherToolAllowed(it, latestPatient.text) } -> {
@@ -655,8 +671,8 @@ class PersonalAgent(
                         promptContext != null || toolRegistry != null -> CardMarkers.strip(raw)
                         else -> raw
                     }
-                    if (clean.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
-                    val text = visibleToolText(stripReplyMetadata(clean)).trim()
+                    if (clean.isBlank() && cards.isEmpty() && !dangerous) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
+                    val text = safetyFirst(source.text, visibleToolText(stripReplyMetadata(clean)).trim())
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = if (text.isNotBlank() || cards.isNotEmpty()) {
                         entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList(), trialChoices = screened.toMap(),
@@ -718,8 +734,30 @@ class PersonalAgent(
                     }
                     return@withTimeout
                 }
+                // Super-Line: A prescreen request reads the prescreen once and answers against the conditions he gave.
+                if (single?.tool == "trial_prescreen") {
+                    val spec = reads?.specs?.singleOrNull { it.name == single.tool }
+                    val result = if (spec != null && sameSession()) toolResult(Part.ToolCall("read_" + UUID.randomUUID(), spec.name,
+                        buildJsonObject { put("limit", 5) }.toString())) else null
+                    if (spec == null || result == null || !sameSession()) {
+                        finish(com.superline.core.personal.TrialPrescreenAnswer.unavailable)
+                        return@withTimeout
+                    }
+                    attachCards(result)
+                    (parseObject(result.content)?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject)?.let {
+                        screened.putAll(com.superline.core.personal.trialChoices(it).entries.take(10).associate { e -> e.toPair() })
+                    }
+                    val evidence = ActionReplyPolicy.readAnswer(single.words, spec.name, result)
+                    val draft = try {
+                        requireModel().complete(system + "\n" + com.superline.core.personal.TrialPrescreenAnswer.prompt, listOf(Message(Role.User,
+                            listOf(Part.Text(com.superline.core.personal.TrialPrescreenAnswer.request(latestPatient.text, result.content))), Author.User)),
+                            emptyList()).parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
+                    finish(publication.finish(draft, latestPatient.text, evidence ?: com.superline.core.personal.TrialPrescreenAnswer.unavailable))
+                    return@withTimeout
+                }
                 if (intents.isNotEmpty() && single?.tool != "recall") {
-                    _preview.value = ActionReplyPolicy.busy
+                    _preview.value = safetyPreview(source.text, ActionReplyPolicy.busy)
                     activeIntents = intents
                     activeBatch = batch
                     val turn = PersonalActionTurn(store, ownerAtStart, {
@@ -814,7 +852,8 @@ class PersonalAgent(
                 // Super-Line: Even an unfamiliar paraphrase cannot close a recognized command with
                 // model prose until a corresponding write in this turn returns a business receipt.
                 val expectedWrites = if (actionOwner == null || blocked) emptySet() else
-                    PatientActions.otherWrites.filterTo(mutableSetOf()) { PatientActions.otherToolAllowed(it, latestPatient.text) }
+                    PatientActions.otherWrites.filterTo(mutableSetOf()) { PatientActions.otherToolAllowed(it, latestPatient.text) &&
+                        !(dangerous && it in setOf("checkin", "ledger_add")) }
                 fun missingWriteReceipt() = expectedWrites.isNotEmpty() && receipts.none { (key, result) ->
                     val body = parseObject(result.content)
                     key.first in expectedWrites && !result.isError && body != null &&
@@ -848,7 +887,7 @@ class PersonalAgent(
                                 else -> publication.preview(visible)
                             }
                             if (safe.isNotBlank() && safe != ActionReplyPolicy.busy && firstTextMs == null) firstTextMs = elapsed()
-                            _preview.value = safe
+                            _preview.value = safetyPreview(source.text, safe)
                         }
                     } else client.complete(prompt, history, offered)
                     val calls = reply.parts.filterIsInstance<Part.ToolCall>()
@@ -879,6 +918,7 @@ class PersonalAgent(
                         finish(when {
                             missingWriteReceipt() -> if (actionAttempted) "暂时无法确认这项请求的办理结果。" else "这次没办新的事。"
                             deniedApp != null -> phoneAdvice(raw)
+                            actionOwner != null && dangerous -> publication.verifiedSentences(raw).ifBlank { readAnswer.orEmpty() }
                             actionOwner != null -> publication.finish(raw, question, readAnswer)
                             else -> raw
                         })
@@ -947,8 +987,10 @@ class PersonalAgent(
         } catch (e: TimeoutCancellationException) {
             if (finishInterrupted()) return
             if (promptContext != null && !actionAttempted) restoreDraft(waiting, attemptedIds)
-            store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
-                error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
+            val notice = "这次回得太慢，断了。接着说就行，刚才的事不会重做。"
+            val shown = safetyFirst(waiting.filter { m -> m.id in attemptedIds }.joinToString("\n") { m -> m.text }, notice)
+            store.update { it.copy(messages = it.messages + entry("assistant", shown,
+                error = true, systemType = "timeout".takeIf { shown == notice }, serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -962,8 +1004,9 @@ class PersonalAgent(
                     else -> "小茵这会儿没回上，等一会儿再试。"
                 }
             } else e.message ?: "没回上，等一会儿再发一次。"
-            store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
-                systemType = if (managedFailure) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
+            val shown = safetyFirst(waiting.filter { m -> m.id in attemptedIds }.joinToString("\n") { m -> m.text }, message)
+            store.update { it.copy(messages = it.messages + entry("assistant", shown, error = true, serverTime = serverTime,
+                systemType = if (managedFailure || shown != message) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
         } finally {
             _pendingCards.value = emptyList()
             _preview.value = ""
