@@ -19,4 +19,9 @@ class XiaoyinStatusTest {
     @Test fun statusWordsAreShortAndNeverDescribeFailures() {
         assertEquals(listOf("在听", "在想", "在办", "等你"), XiaoyinStatus.values().map { it.label })
     }
+
+    @Test fun anUnansweredConfirmationCardReadsAsWaitingEvenWhileBusy() {
+        assertEquals(XiaoyinStatus.Waiting, XiaoyinStatus.resolve(false, false, false, true, confirming = true))
+        assertEquals(XiaoyinStatus.Thinking, XiaoyinStatus.resolve(false, false, false, true, confirming = false))
+    }
 }
