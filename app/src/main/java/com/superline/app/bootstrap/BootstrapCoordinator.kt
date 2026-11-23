@@ -16,7 +16,7 @@ enum class BootstrapFailure { Connection, Unauthorized, PatientChanged }
 sealed interface BootstrapState {
     object Connecting : BootstrapState
     data class Failed(val reason: BootstrapFailure) : BootstrapState
-    data class Ready(val config: BootstrapConfig, val offline: Boolean = false) : BootstrapState
+    data class Ready(val config: BootstrapConfig, val offline: Boolean = false, val showOfflineNotice: Boolean = false) : BootstrapState
 }
 
 interface BootstrapSettings {
@@ -47,9 +47,13 @@ class BootstrapCoordinator(
     suspend fun ensureReady(): BootstrapState = update(null)
 
     internal suspend fun beforeSend() = update(SEND_WINDOW_MS, sending = true)
-    internal suspend fun periodicCheck() = revalidate(RESIDENT_INTERVAL_MS)
+    private fun periodicInterval() = (mutableState.value as? BootstrapState.Ready)?.let {
+        if (it.offline && !it.showOfflineNotice) FAILURE_RETRY_MS else RESIDENT_INTERVAL_MS
+    } ?: RESIDENT_INTERVAL_MS
+    internal suspend fun periodicCheck() = revalidate(mutex.withLock { periodicInterval() })
     internal suspend fun untilPeriodicCheck(): Long = mutex.withLock {
-        checkedAt?.let { (RESIDENT_INTERVAL_MS - (nowMs() - it)).coerceIn(0L, RESIDENT_INTERVAL_MS) } ?: 0L
+        val interval = periodicInterval()
+        checkedAt?.let { (interval - (nowMs() - it)).coerceIn(0L, interval) } ?: 0L
     }
 
     internal suspend fun revalidate(maxAgeMs: Long): BootstrapState = update(maxAgeMs)
@@ -84,8 +88,11 @@ class BootstrapCoordinator(
             if (result is BootstrapState.Ready) onReady(result.config) else onUnavailable()
             checkedAt = nowMs()
             if (fetched && result is BootstrapState.Ready && !result.offline) verifiedAt = checkedAt
-            mutableState.value = result
-            result
+            val published = if (result is BootstrapState.Ready && result.offline)
+                result.copy(showOfflineNotice = current is BootstrapState.Ready && current.offline)
+            else result
+            mutableState.value = published
+            published
         }
     }
 

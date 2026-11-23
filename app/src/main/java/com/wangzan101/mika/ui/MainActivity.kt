@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
                         val state by coordinator.state.collectAsState()
                         LaunchedEffect(coordinator) { coordinator.ensureReady() }
                         // Super-Line: Show when the current configuration came from the local cache.
-                        val offline = (state as? BootstrapState.Ready)?.offline == true
+                        val offline = (state as? BootstrapState.Ready)?.showOfflineNotice == true
                         LaunchedEffect(offline) {
                             if (offline) android.widget.Toast.makeText(
                                 this@MainActivity, "暂时无法复验配置，正在使用上次保存的配置。", android.widget.Toast.LENGTH_LONG,

@@ -9,7 +9,7 @@ import com.superline.app.confirm.LabDeclines
 import com.superline.app.confirm.LabDecline
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,8 +102,11 @@ class ManagedInstallation(private val app: MikaApp) {
         managedScope.launch {
             bootstrap.ensureReady()
             while (currentCoroutineContext().isActive) {
-                delay(bootstrap.untilPeriodicCheck())
-                bootstrap.periodicCheck()
+                val state = bootstrap.state.value
+                val changed = withTimeoutOrNull(bootstrap.untilPeriodicCheck()) {
+                    bootstrap.state.first { it != state }
+                }
+                if (changed == null) bootstrap.periodicCheck()
             }
         }
         managedScope.launch {
