@@ -60,3 +60,23 @@ internal fun PatientPage.medicalTitle(enabled: Boolean, pages: List<ManagedPage>
     return if (pages == null) title
     else pages.firstOrNull { it.id == key }?.title?.takeIf(String::isNotBlank)
 }
+
+/** A page web view must be laid out at the full screen size: wrap_content makes Chromium compute vh/dvh units as 0. */
+internal object PatientPageWebLayout {
+    const val WIDTH = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+    const val HEIGHT = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+}
+
+/** One silent second attempt (with a fresh link) for a first load that fails for any other reason than an expired link. */
+internal class PageLoadRetry(private var left: Int = 1) {
+    fun take(): Boolean = if (left > 0) { left--; true } else false
+}
+
+/** The night flag the page's own prefers-color-scheme media query should see. */
+internal fun nightUiMode(current: Int, dark: Boolean): Int =
+    (current and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+        if (dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else android.content.res.Configuration.UI_MODE_NIGHT_NO
+
+/** The session cookie the page server would set from the signed link, set up front so no page request can race it. */
+internal fun pageCookie(ticket: String, secure: Boolean, maxAgeSeconds: Int = 3600): String =
+    "sl_page=$ticket; Path=/m; Max-Age=$maxAgeSeconds; HttpOnly; SameSite=Lax" + if (secure) "; Secure" else ""
