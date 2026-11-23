@@ -278,6 +278,12 @@ fun PhoneSetupContent(
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
             TopBar(PhoneSetupCopy.BAR_TITLE, MikaIcons.Back, onClose, stringResource(R.string.back))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                // Super-Line: Patients are told up front that this developer-style flow is meant for a helper.
+                val medicalSetup by com.superline.app.MedicalLayer.observe(LocalContext.current).collectAsState()
+                if (medicalSetup) Text(
+                    "这一步请家人或服务人员帮你弄", Modifier.padding(bottom = 10.dp),
+                    style = MikaType.Caption, color = MikaTheme.colors.ink2,
+                )
                 if (view.phase == SetupPhase.Unavailable) {
                     // 这个环境没有能起助手的路:只说明,不列走不通的步骤
                     GroupCard {

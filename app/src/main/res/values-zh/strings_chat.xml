@@ -271,9 +271,9 @@
     <plurals name="drawer_archive_many_skipped">
         <item quantity="other">%1$d 个未归档</item>
     </plurals>
-    <string name="chat_example_github_star_title">给 GitHub 项目点 star</string>
-    <string name="chat_example_follow_title">关注小红书博主</string>
-    <string name="chat_example_group_summary_title">总结微信群聊</string>
+    <string name="chat_example_github_star_title">看明天天气</string>
+    <string name="chat_example_follow_title">看微信消息</string>
+    <string name="chat_example_group_summary_title">看家人群</string>
     <string name="chat_example_alarms_title">订几个闹钟</string>
     <string name="chat_example_pdf_title">整理 PDF 摘要</string>
     <string name="chat_example_schedule_title">设置定时提醒</string>

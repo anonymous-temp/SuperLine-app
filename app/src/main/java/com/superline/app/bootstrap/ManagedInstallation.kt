@@ -206,6 +206,8 @@ class ManagedInstallation(private val app: MikaApp) {
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
         val session = medicalSession()?.takeIf { memoryOwner() == turn.owner } ?: return false
+        // Super-Line: One-off errands are not distilled into memory.
+        if (com.superline.app.memory.OneOffRequests.skipsExtraction(turn)) return isMedicalSession(session)
         return try {
             client?.submitTurn(turn) == true && isMedicalSession(session)
         } catch (e: com.superline.app.net.SuperlineHttpError) {
