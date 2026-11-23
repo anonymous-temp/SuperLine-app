@@ -272,7 +272,7 @@ class ActionTurnTest {
         assertEquals(3, sent.map { it["request_id"] }.distinct().size)
         assertEquals(2, store.state.value.operations.map { it.source }.distinct().size)
         agent.send("一分钟后提醒我"); runCurrent()
-        assertTrue(store.state.value.messages.last().text.contains("提醒什么"))
+        assertTrue(store.state.value.messages.last().text.contains("提醒你什么事"))
         assertEquals(3, sent.size)
         assertEquals(60, PatientActions.parse("u", "一小时后提醒我喝水", null).single().args["in_minutes"]?.jsonPrimitive?.int)
         assertFalse(PatientActions.parse("u", "一分钟后提醒我喝水", null).single().accepts(
