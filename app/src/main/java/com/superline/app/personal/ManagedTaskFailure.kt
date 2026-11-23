@@ -49,7 +49,8 @@ private val nextStep = Regex("你可以|可以自己|你自己|请你|再试|换
 private fun plainLines(lines: List<String>): List<List<String>> = lines.map { line ->
     line.split(Regex("(?<=[。！？!?；;])"))
         .map { sentence -> plainWords.fold(sentence.trim()) { text, (from, to) -> text.replace(from, to) } }
-        .filter { it.isNotEmpty() && !internalWords.containsMatchIn(it) }
+        // Merge of FX6B + FX6C: plain words first, then drop sentences that still carry runtime or machine words.
+        .filter { it.isNotEmpty() && !internalWords.containsMatchIn(it) && !com.superline.app.progress.PatientProgressText.internalText(it) }
 }.filter { it.isNotEmpty() }
 
 internal fun managedTaskFailure(reason: String, goal: String): ManagedTaskFailure {
@@ -57,7 +58,7 @@ internal fun managedTaskFailure(reason: String, goal: String): ManagedTaskFailur
         "没办成：手机操作还没设好。去设置里点「设置手机操作」，弄好再试。",
         "在设置里打开「设置手机操作」，照着步骤做一遍。",
     )
-    val lines = plainLines(safeTaskDetails(safeConfirmationText(reason).lines(), goal))
+    val lines = plainLines(safeTaskDetails(safeConfirmationText(reason).lines(), goal, dropMachineText = false))
     fun detail(keep: (String) -> Boolean = { true }) =
         lines.map { it.filter(keep).joinToString("") }.filter(String::isNotEmpty).joinToString("\n")
     knownReasons.firstOrNull { (pattern, _) -> pattern.containsMatchIn(reason) }?.let { (pattern, plain) ->
@@ -72,10 +73,12 @@ internal fun managedTaskFailure(reason: String, goal: String): ManagedTaskFailur
     return ManagedTaskFailure("没办成：$why。$then".trimEnd(), detail())
 }
 
-internal fun safeTaskDetails(lines: List<String>, goal: String): List<String> {
+internal fun safeTaskDetails(lines: List<String>, goal: String, dropMachineText: Boolean = true): List<String> {
     val instructions = goal.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
     return lines.map(String::trim).filter { line ->
-        line.isNotEmpty() && !com.superline.app.progress.PatientProgressText.internalText(line) && !isPhoneInstruction(line) && instructions.none { line.contains(it) }
+        // The failure bubble filters machine words per sentence in plainLines, after "控件"/"界面元素" become plain words.
+        line.isNotEmpty() && !(dropMachineText && com.superline.app.progress.PatientProgressText.internalText(line)) &&
+            !isPhoneInstruction(line) && instructions.none { line.contains(it) }
     }
 }
 

@@ -18,8 +18,9 @@ class PatientCopyScanTest {
         return layerDirs.flatMap { root.resolve(it).walkTopDown().filter { f -> f.isFile && f.extension == "kt" }.toList() }
     }
 
+    // Matching patterns (Regex(...) literals) recognise runtime wording; they are never shown, so they are not scanned.
     private fun literals(file: File): List<String> = file.readLines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") }
-        .filterNot { "replace(\"您" in it }
+        .filterNot { "replace(\"您" in it || Regex("Regex\\(\"").containsMatchIn(it) }
         .flatMap { line -> literal.findAll(line).map { it.groupValues[1] }.toList() }
 
     private fun zhFile(name: String) = projectRoot().resolve("app/src/main/res/values-zh/$name").readText()
