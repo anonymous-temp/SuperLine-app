@@ -109,6 +109,8 @@ internal object PatientActions {
         shortQuote.replace(words) { if (phoneVerb.containsMatchIn(it.groupValues[1])) it.value else "名" }
 
     fun blocked(original: String): Boolean {
+        // Super-Line: A direct instruction to forget or change a memory is a command, whatever negative words it carries.
+        if (MemoryCommands.isCommand(original)) return false
         val words = unquotedNames(original)
         val body = webAddress.replace(words, "网页")
         if (explicitTask(words)) {
@@ -199,6 +201,7 @@ internal object PatientActions {
     private fun field(key: String, value: String) = buildJsonObject { put(key, value) }
 
     fun parse(id: String, words: String, today: LocalDate?): List<ActionIntent> {
+        MemoryCommands.intent(id, words)?.let { return listOf(it) }
         val actionWords = extraChat.find(words)?.let { words.take(it.range.first) } ?: words
         if (blocked(words)) return emptyList()
         // Acknowledgements and retry qualifiers introduce the following command.

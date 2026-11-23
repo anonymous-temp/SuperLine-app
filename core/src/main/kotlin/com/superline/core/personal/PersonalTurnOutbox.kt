@@ -22,16 +22,33 @@ private val patientOffset = ZoneOffset.ofHours(8)
 enum class MemoryStage { Saving, Accepted, PendingSync, Readable, NotRemembered, Clarify, Disabled, Unavailable, Unknown }
 data class MemoryWrite(val stage: MemoryStage, val message: String, val ref: String? = null)
 
+/**
+ * The outcome of forgetting or changing one remembered line. [stage] is one of forgotten, updated, unchanged,
+ * ambiguous, not_found, disabled, unavailable or unknown. [text] and [original] are what the line said, so the
+ * conversation can stop repeating it; [candidates] are the close matches when the patient must choose.
+ */
+data class MemoryChange(
+    val stage: String, val text: String? = null, val original: String? = null, val candidates: List<String> = emptyList(),
+    /** For an update: what the line said before. [text] is then the new wording. */
+    val previous: String? = null,
+)
+
 interface PersonalMemory {
     suspend fun open(): String
     suspend fun remember(text: String, users: List<PersonalMessage>): String
     suspend fun write(text: String, users: List<PersonalMessage>, requestId: String? = null): MemoryWrite =
         MemoryWrite(MemoryStage.Unknown, remember(text, users))
     suspend fun recall(query: String): String
+    /** Forget the line the patient described. Stock memory has no such operation. */
+    suspend fun forget(text: String, requestId: String? = null): MemoryChange = MemoryChange("unavailable")
+    /** Change one line to a new value in one step. */
+    suspend fun update(
+        text: String, oldValue: String?, newValue: String, newText: String, source: String, requestId: String? = null,
+    ): MemoryChange = MemoryChange("unavailable")
 }
 
 @Serializable
-data class PersonalTurnPart(val role: String, val text: String, val ts: String)
+data class PersonalTurnPart(val role: String, val text: String, val ts: String, val action: String? = null)
 
 @Serializable
 data class PersonalOutboxTurn(val owner: String, val requestId: String, val parts: List<PersonalTurnPart>)
@@ -53,11 +70,13 @@ fun completePersonalTurn(
     val next = state.copy(messages = state.messages.map { if (it.id in ids) it.copy(handled = true) else it } + listOfNotNull(answer))
     if (owner == null || answer == null || answer.error || answer.text.isBlank()) return next
     val patientMessages = users.filter { it.role == "user" && it.taskId == null && !it.error }
+    // Super-Line: A message that only forgot or changed a memory is not material for automatic learning.
+    val memoryCommands = state.operations.filter { it.tool in MemoryCommands.tools }.mapTo(mutableSetOf()) { it.source }
     if (requireServerTime && (answer.serverTime == null || patientMessages.any { it.serverTime == null })) return next
     fun partsOf(message: PersonalMessage) =
         splitText(safeConfirmationText(message.text)).map { part ->
             val timestamp = message.serverTime ?: Instant.ofEpochMilli(message.at).atOffset(patientOffset).toString()
-            PersonalTurnPart(message.role, part, timestamp)
+            PersonalTurnPart(message.role, part, timestamp, if (message.role == "user" && message.id in memoryCommands) "memory" else null)
         }
     val userParts = patientMessages.flatMap(::partsOf)
     if (userParts.none { it.text.isNotBlank() }) return next
