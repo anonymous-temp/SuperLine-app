@@ -5,8 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.superline.app.MedicalLayer
@@ -40,12 +38,15 @@ internal fun rememberAttachmentFlow(
     val context = LocalContext.current
     val enabled by MedicalLayer.observe(context).collectAsState()
     val medical = installation != null && enabled
-    val scope = rememberCoroutineScope()
-    val status = remember { AttachmentStatus() }
+    // Super-Line: The recognition and its confirmation outlive the activity, so a dark/light switch or rotation
+    // mid-confirmation keeps the open card instead of cancelling it.
+    val scope = AttachmentSession.scope
+    val status = AttachmentSession.status
+    val appContext = context.applicationContext
 
     fun start(uri: Uri, photo: Boolean, captured: Boolean, draft: String, done: () -> Unit) {
         if (status.busy) {
-            if (captured) AttachFiles.discardCamera(context, uri)
+            if (captured) AttachFiles.discardCamera(appContext, uri)
             status.message = "还在识别上一张，等它好了再发。"
             done()
             return
@@ -54,7 +55,7 @@ internal fun rememberAttachmentFlow(
         val target = attachmentTarget(installation != null && MedicalLayer.isEnabled(context), ManagedConfig.documents(context))
         if (target == AttachmentTarget.Native) {
             if (!onNativeAttachment(uri, draft)) {
-                if (captured) AttachFiles.discardCamera(context, uri)
+                if (captured) AttachFiles.discardCamera(appContext, uri)
                 status.message = "这个文件加不上，再试一次。"
             }
             done()
@@ -67,7 +68,7 @@ internal fun rememberAttachmentFlow(
         val session = managed?.medicalSession()
         val owner = managed?.memoryOwner()
         if (uploadUrl == null || managed == null || api == null || coordinator == null || session == null || owner == null) {
-            if (captured) AttachFiles.discardCamera(context, uri)
+            if (captured) AttachFiles.discardCamera(appContext, uri)
             status.message = "发不出去，等一会儿再试。"
             done()
             return
@@ -77,7 +78,7 @@ internal fun rememberAttachmentFlow(
         status.message = "正在识别…"
         scope.launch {
             try {
-                val proposal = recogniseAttachment(context, api, uploadUrl, uri, photo, owner, ::active)
+                val proposal = recogniseAttachment(appContext, api, uploadUrl, uri, photo, owner, ::active)
                 if (!active() || proposal == null) {
                     status.message = null
                     return@launch
@@ -119,7 +120,7 @@ internal fun rememberAttachmentFlow(
                     else -> "现在不确定记上没有。"
                 }
             } finally {
-                if (captured) AttachFiles.discardCamera(context, uri)
+                if (captured) AttachFiles.discardCamera(appContext, uri)
                 status.busy = false
                 done()
             }
@@ -132,9 +133,15 @@ internal fun rememberAttachmentFlow(
         ::pick, ::pickShared, { status.message = it })
 }
 
-private class AttachmentStatus {
+internal class AttachmentStatus {
     var busy by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
+}
+
+/** Process-wide holder: one recognition at a time, independent of any activity or composition. */
+internal object AttachmentSession {
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    val status = AttachmentStatus()
 }
 
 internal sealed interface AttachmentTarget {

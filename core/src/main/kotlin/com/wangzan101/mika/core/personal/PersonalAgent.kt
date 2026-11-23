@@ -286,7 +286,7 @@ class PersonalAgent(
     // Super-Line: Persist a trusted lab receipt separately from patient messages and memory writes.
     fun recordLabOutcome(proposal: String, written: Int?) {
         require(proposal.isNotBlank() && (written == null || written >= 0))
-        val receipt = if (written == null) "没有写入" else com.superline.core.personal.labResultsWritten(written)
+        val receipt = if (written == null) "这张化验单先不记。" else com.superline.core.personal.labResultsWritten(written)
         val id = "labs:$proposal"
         store.update { state ->
             if (state.messages.any { it.id == id }) state
