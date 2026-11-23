@@ -55,7 +55,7 @@ internal class ServerPersonalMemory(
             return MemoryWrite(MemoryStage.Clarify, "这和你说的意思反了，你是要还是不要？")
         }
         if (conflictingSchedule(actual, requested)) {
-            return MemoryWrite(MemoryStage.Clarify, "时间和你说的对不上，你想要哪个时间？")
+            return MemoryWrite(MemoryStage.Clarify, "时间和你说的反了，你想要哪个时间？")
         }
         val legacyId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
         if (!enabled() || owner() != identity) return MemoryWrite(MemoryStage.Unavailable, unavailable)
