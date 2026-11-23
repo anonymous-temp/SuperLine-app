@@ -199,6 +199,7 @@ internal class PersonalActionTurn(
         val date = if (booking) ScheduleBinding.date(intent.words, today, priorSchedule) else null
         val time = if (booking) PatientActions.explicitTime(intent.words) else null
         val services = if (booking) ScheduleBinding.services(intent.words, priorSchedule) else emptySet()
+        var periodFallback = false
         val availableProposal = if (booking && date != null && time == null && services.isNotEmpty() &&
             ScheduleBinding.flexibleTime(intent.words, services)) {
             val query = buildJsonObject {
@@ -207,8 +208,19 @@ internal class PersonalActionTurn(
             }
             val data = readEnvelope("sched_constraints", query)?.get("data") as? JsonObject
                 ?: return "$date 能约的时间现在查不到。"
+            // Super-Line: No free slot in the requested half-day. Propose its first regular slot so the hospital's
+            // receipt states the reason and the nearest bookable times, instead of asking or guessing.
             ScheduleBinding.availableProposal(data, date, services, intent.words)
-                ?: return "$date 没有合适的时间，想换哪天？"
+                ?: services.singleOrNull()?.let { service ->
+                    ScheduleBinding.periodStart(data, service, intent.words)?.let { start ->
+                        periodFallback = true
+                        buildJsonObject { putJsonArray("items") { add(buildJsonObject {
+                            put("service", service); put("date", date.toString()); put("time", start)
+                        }) } }
+                    }
+                }
+                ?: return "${ScheduleBinding.dayWord(intent.words) ?: date}" +
+                    (data.wireString("closed_reason")?.let { "：" + com.superline.core.mcp.safeConfirmationText(it).trimEnd('。') } ?: "没有号") + "，想换哪天？"
         } else null
         val contextual = intent.tool in setOf("booking_propose", "trial_match_start")
         val needsQuestion = when (intent.tool) {
@@ -274,7 +286,11 @@ internal class PersonalActionTurn(
         val bound = if (contextual) intent.copy(args = checkNotNull(parseObject(call.argsJson))) else intent
         val target = bound.args.wireString("trial_id")
         if (target != null) focusedTrial = target
-        val proposed = dispatch(bound, call, previousJob, canRecover)
+        val dispatched = dispatch(bound, call, previousJob, canRecover)
+        // The first slot stood for the whole half-day: "full" means the half-day is full, not that one time.
+        val proposed = if (periodFallback && dispatched.stage == "failed" && dispatched.detail?.contains("约满") == true)
+            dispatched.copy(detail = "${ScheduleBinding.dayWord(intent.words) ?: date}${ScheduleBinding.periodWord(intent.words).orEmpty()}的号约满了")
+        else dispatched
         if (intent.tool != "booking_propose" || proposed.stage != "proposed") return ActionReplyPolicy.sentence(bound, proposed)
         if (tools.none { it.name == "booking_submit" }) return ActionReplyPolicy.sentence(bound, proposed)
         val submit = intent.copy(tool = "booking_submit", args = buildJsonObject { put("proposal_id", proposed.ref) })

@@ -79,7 +79,9 @@ internal object ScheduleBinding {
     private val period = Regex("上午|早上|早晨|下午")
     private val slotChoice = Regex("^(?:(?:就|请)?(?:约|选|定|要)?(?:当天|那天)?(?:上午|早上|早晨|下午)?的?)" +
         earliest.pattern + "(?:吧|就行)?$")
-    private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|请|出方案|那天|当天|帮我|给我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
+    // Super-Line: The department of the only clinic and a restatement of the requested half-day add no constraint.
+    private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|泌尿(?:外)?科|只(?:看|要|约)|(?:这|那)个?时(?:间)?段|时段|" +
+        "请|出方案|那天|当天|帮我|给我|替我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
     fun earliestChoice(words: String) = slotChoice.matches(words.trim().trimEnd('。', '！'))
     fun flexibleTime(words: String, services: Set<String>): Boolean {
         if (!earliest.containsMatchIn(words) && !period.containsMatchIn(words) && services.size < 2) return false
@@ -87,6 +89,22 @@ internal object ScheduleBinding {
         val residual = earliest.replace(period.replace(withoutDates(words), ""), "")
         return bookingWords.replace(residual, "").isBlank()
     }
+
+    /**
+     * The first regular slot of the requested half-day. When the receipt shows no free slot there, proposing it lets the
+     * hospital say why (no clinic that half-day, or fully booked) and return the nearest bookable times.
+     */
+    fun periodStart(data: JsonObject, service: String, words: String): String? {
+        val afternoon = period.findAll(words).map { it.value == "下午" }.distinct().singleOrNull() ?: return null
+        val hours = (data["services"] as? JsonObject)?.get(service) as? JsonObject ?: return null
+        if (hours["open"] == JsonPrimitive(false)) return null
+        val grid = (hours["times"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?: listOfNotNull(hours.wireString("opens"), hours.wireString("last_slot"))
+        return grid.filter { clock.matches(it) }.map { it.padStart(5, '0') }.filter { (it >= "12:00") == afternoon }.minOrNull()
+    }
+
+    fun periodWord(words: String) = period.find(words)?.value?.let { if (it == "下午") "下午" else "上午" }
+    fun dayWord(words: String) = Regex("(?:下下|下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|大后天|今天|明天|后天").find(words)?.value
 
     fun availableProposal(data: JsonObject, date: LocalDate, services: Set<String>, words: String): JsonObject? {
         if (data.wireString("date") != date.toString() || data["truncated"] == JsonPrimitive(true)) return null
