@@ -15,6 +15,7 @@ internal object ActionClassifier {
     private val rerun = Regex("重新|重跑|重来|从头|再发起|再次发起|更新|重做|再跑|另起")
     private val slots = Regex("可约|可以约|能约|可预约|哪些时段|查.{0,4}时段")
     fun readTool(words: String): String? = when {
+        DailyCheckin.recordQuestion(words) -> "ledger_query"
         PatientActions.memoryQuestion(words) -> "recall"
         PatientActions.progressQuery(words) || Regex("(?:试验|核对).{0,6}(?:进度|结果)").containsMatchIn(words) &&
             (PatientActions.isQuestion(words) || "查" in words || "看" in words) -> "trial_match_result"

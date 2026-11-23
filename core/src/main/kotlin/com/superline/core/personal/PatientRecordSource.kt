@@ -22,7 +22,7 @@ private val totalPsaWords = Regex("(?<![A-Za-z])(?:t[- ]?PSA|(?<!游离)PSA)(?![
 private val thousandsSeparator = Regex("""(?<=\d),(?=\d{3}(?:\D|$))""")
 private val number = Regex("""[+-]?\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万]+(?:点[零〇一二两三四五六七八九]+)?|半""")
 private val padWords = Regex("垫|尿裤|(?:用|换)[^吃服]{0,8}片|^\\s*[零〇一二两三四五六七八九十0-9]+片\\s*$")
-private val nightWords = Regex("起夜|起了?[^夜]{1,8}次夜|夜尿|夜里.{0,12}(?:起|尿)|夜间.{0,12}(?:起|尿)|(?:晚上|昨晚|昨夜).{0,12}(?:起|尿)")
+private val nightWords = Regex("起夜|起了?[^夜]{1,8}(?:回|次|趟)夜|夜尿|夜里.{0,12}(?:起|尿|厕所)|夜间.{0,12}(?:起|尿|厕所)|(?:晚上|昨晚|昨夜).{0,12}(?:起|尿|厕所)")
 private val exerciseWords = Regex("盆底|凯格尔|提肛|(?:^|今天|昨天|前天)(?:做|练)?了?[零〇一二两三四五六七八九十0-9]+组\\s*$")
 
 internal val patientRecordTools = setOf("checkin", "ledger_add")
@@ -46,7 +46,7 @@ internal fun bindPatientRecord(name: String, args: JsonObject, turn: PatientWrit
 
     // Keep date numbers out of value checks. Relative words are still useful context for nocturia.
     val quantities = thousandsSeparator.replace(monthDay.replace(fullDate.replace(text, " "), " "), "")
-    val clauses = clauseBreak.split(quantities).filter(String::isNotBlank)
+    val clauses = if (name == "checkin") DailyCheckin.clauses(quantities) else clauseBreak.split(quantities).filter(String::isNotBlank)
     val supported = if (name == "checkin") checkinMatches(args, clauses) else ledgerMatches(args, clauses)
     if (!supported) return null
     return JsonObject((args - "source_text") + buildMap {
@@ -56,6 +56,12 @@ internal fun bindPatientRecord(name: String, args: JsonObject, turn: PatientWrit
 }
 
 // JsonNull represents a message with no date. Null represents an unresolved or conflicting date.
+internal fun recordQueryDate(words: String, today: LocalDate?): LocalDate? {
+    if (Regex("上周|上个月|上月|去年|上次|之前|以前|最近|星期|礼拜|周[一二三四五六日天]").containsMatchIn(words)) return null
+    val date = observedDate(Normalizer.normalize(words, Normalizer.Form.NFKC), today) ?: return null
+    return if (date == JsonNull) today else LocalDate.parse(date.content)
+}
+
 private fun observedDate(text: String, today: LocalDate?): JsonPrimitive? {
     val dates = mutableSetOf<LocalDate>()
     fun datesFrom(pattern: Regex, input: String, year: (MatchResult) -> Int?) {
@@ -97,7 +103,8 @@ private fun checkinMatches(args: JsonObject, clauses: List<String>): Boolean {
             val count = value?.takeUnless { it.isString }?.intOrNull
             count != null && count >= 0 && quantityMatches(BigDecimal(count), clauses.filter(context::containsMatchIn), allowZeroReport = true)
         } &&
-        ("symptoms" !in args || literalMatches(args["symptoms"], clauses))
+        ("symptoms" !in args || (args["symptoms"] as? JsonPrimitive)?.takeIf { it.isString && it.content.length <= 80 }
+            ?.content?.split("，")?.all { literalMatches(JsonPrimitive(it), clauses) } == true)
 }
 
 private fun ledgerMatches(args: JsonObject, clauses: List<String>): Boolean {
