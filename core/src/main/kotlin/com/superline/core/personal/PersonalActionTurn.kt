@@ -248,6 +248,9 @@ internal class PersonalActionTurn(
         val date = if (booking) ScheduleBinding.date(intent.words, today, priorSchedule) else null
         val time = if (booking) PatientActions.explicitTime(intent.words) else null
         val services = if (booking) ScheduleBinding.services(intent.words, priorSchedule) else emptySet()
+        // FX6C: Without the server date no day can be bound. Asking the model would only confirm a guessed date, and the
+        // answer to that question could not be booked either, so say so instead.
+        if (booking && date == null && today == null) return ActionReplyPolicy.dateUnavailable(ScheduleBinding.dayWord(intent.words))
         var periodFallback = false
         val availableProposal = if (booking && date != null && time == null && services.isNotEmpty() &&
             ScheduleBinding.flexibleTime(intent.words, services)) {

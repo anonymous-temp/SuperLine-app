@@ -83,6 +83,19 @@ internal object ScheduleBinding {
     private val bookingWords = Regex("预约|抽血|采血|验血|打针|注射|复诊|门诊|挂号|泌尿(?:外)?科|只(?:看|要|约)|(?:这|那)个?时(?:间)?段|时段|" +
         "请|出方案|那天|当天|帮我|给我|替我|就行|以及|然后|再|先|[就约选定要的和与号吧、，,。\\s]")
     fun earliestChoice(raw: String, words: String = Recognition.fold(raw)) = slotChoice.matches(words.trim().trimEnd('。', '！', '!'))
+
+    // FX6C: "就约早上第一个号" may open with an acknowledgement or "那就"; the choice itself is the same.
+    private val followLead = Regex("^(?:好的?|行|嗯)?[，,、\\s]*(?:那么?|还是)?")
+    fun earliestFollowUp(raw: String, words: String = Recognition.fold(raw)) = earliestChoice(followLead.replaceFirst(words.trim(), ""))
+    fun withoutPeriod(words: String) = period.replace(words, "")
+
+    // FX6C: A plain yes to the assistant's own confirmation question ("约11月24日周二上午泌尿外科复诊，对吧？").
+    private val affirmation = Regex("^(?:(?:对|对的|对啊|对呀|是|是的|是啊|没错|嗯|嗯嗯|好|好的|行|可以|确认|没问题|就这样|就这个|约吧)[，,、。！!\\s]*)+$")
+    private val confirmationTail = Regex("[，,\\s]*(?:对吧|对吗|对不对|是吗|是不是|没错吧|可以吗|行吗|好吗)[？?]$")
+    fun affirmative(raw: String, words: String = Recognition.fold(raw)) = affirmation.matches(words.trim())
+    /** What the question asked him to confirm, or null when it is not a yes/no confirmation. */
+    fun confirmationBody(question: String): String? = confirmationTail.find(question.trim())
+        ?.let { question.trim().substring(0, it.range.first).trim() }?.takeIf { it.length in 2..80 }
     fun flexibleTime(words: String, services: Set<String>): Boolean {
         if (!earliest.containsMatchIn(words) && !period.containsMatchIn(words) && services.size < 2) return false
         // Preserve unrecognized constraints such as a named doctor, a time range or a latest slot.

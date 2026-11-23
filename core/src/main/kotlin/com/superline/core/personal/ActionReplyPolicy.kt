@@ -109,10 +109,47 @@ object ActionReplyPolicy {
 
     private fun asksAboutMemory(question: String) = PatientActions.memoryQuestion(question) || "记忆" in question
 
-    internal class Publication(private val hasLiveTask: () -> Boolean = { false }, private val request: String = "") {
+    /** FX6C: A booking day cannot be bound without the server date; say so instead of confirming a guessed date. */
+    internal fun dateUnavailable(day: String?) =
+        "现在取不到今天的日期，" + (day?.let { "${it}是几号我说不准，" } ?: "") + "先不约，免得约错日子。过一会儿再跟我说一次。"
+
+    // FX6C: Saying that something was looked up ("排期查询没返回结果", "我查了一下", "系统显示…") is a claim about a
+    // read. In a turn that called no tool at all, it is not true and is not published.
+    private val lookupClaims = listOf("查询没返回", "没返回结果", "没有返回结果", "没返回", "未返回", "返回结果", "返回的结果",
+        "查询结果", "查询失败", "查询超时", "排期查询", "排期显示", "排期上", "排期里", "排班显示", "系统显示", "系统里显示",
+        "系统上显示", "系统那边", "系统里没", "系统没", "我查了", "我查过", "查了一下", "查过了", "帮你查了", "帮你查过",
+        "给你查了", "替你查了", "帮您查了", "刚查了", "刚查过", "刚才查了", "刚才查过", "已经查", "已查", "查到了", "查到的",
+        "没查到", "查不到结果", "显示约满", "显示已满", "号都满了", "号已经满", "都约满了")
+    private val lookupWords = Regex(lookupClaims.joinToString("|") { Regex.escape(it) })
+    private fun lookupClaim(text: String) = claim(text, lookupWords)
+    // An opening "我查了一下（你的记录），" only frames what follows, which may come from the records already given to the
+    // model. Without a lookup that framing clause is dropped; a claimed result of a lookup still is not published.
+    private val lookupFraming = Regex("(?:^|(?<=[。！？!?\\n]))\\s*(?:我这边|我|刚才?|刚刚)?(?:已经)?(?:帮你|给你|替你|帮您)?" +
+        "(?:查了一下|查了查|查了|查过了|查过|查到了)[^，,。！？!?\\n]{0,12}[，,：:]\\s*")
+    internal const val NO_LOOKUP = "这次我没去查，也没办成。再说一次要办的事就行。"
+    internal const val NO_LOOKUP_ANSWER = "这次我没去查，说不准。想查的话跟我说一声。"
+
+    /**
+     * FX6C: A successful record write in this turn is said in the server's own words ([says], the receipts' `say`).
+     * The model's own "记下了" is not published without evidence, so the receipt takes the place of the no-record
+     * fallback, or follows whatever else was said (the emergency advice, an answer).
+     */
+    internal fun withRecorded(text: String, says: List<String>): String {
+        val told = says.map(String::trim).filter(String::isNotEmpty).distinct()
+            .filterNot { say -> text.replace(" ", "").contains(say.replace(" ", "").trimEnd('。')) }
+        if (told.isEmpty()) return text
+        val kept = text.lines().filterNot { it.trim() in setOf(NO_RECORD, NO_LOOKUP, NO_LOOKUP_ANSWER, noReadRecord) }
+            .joinToString("\n").trim()
+        return (listOf(kept) + told).filter(String::isNotEmpty).joinToString("\n")
+    }
+    private const val NO_RECORD = "我这边查不到记录，说不准办成没有。"
+
+    internal class Publication(private val hasLiveTask: () -> Boolean = { false }, private val request: String = "",
+        private val lookedUp: () -> Boolean = { true }) {
         private fun unverified(text: String) = unsupported(text) ||
             hasLiveTask() && claim(text, stopDraft) ||
-            actionObject.containsMatchIn(request) && claim(text, commitment)
+            actionObject.containsMatchIn(request) && claim(text, commitment) ||
+            !lookedUp() && lookupClaim(text)
         private var held = false
         fun preview(text: String): String {
             if (held || obsoleteFallback in text || noReadRecord in text) return busy
@@ -132,10 +169,13 @@ object ActionReplyPolicy {
         fun finish(draft: String, question: String? = null, readAnswer: String? = null): String {
             if (noReadRecord in draft && readAnswer == null) return noReadRecord
             val text = withoutObsoleteFallback(draft).replace(noReadRecord, "").trim()
+                .let { if (lookedUp()) it else lookupFraming.replace(it, "").trim() }
             if (text.isNotEmpty() && !unverified(text)) return text
             if (question == null && readAnswer == null && draft.isBlank()) return draft
             if (!readAnswer.isNullOrBlank()) return readAnswer
-            if (question == null) return "我这边查不到记录，说不准办成没有。"
+            // FX6C: The draft reported a lookup that never happened. Say that nothing was looked up.
+            if (!lookedUp() && lookupClaim(draft)) return if (question == null) NO_LOOKUP else NO_LOOKUP_ANSWER
+            if (question == null) return NO_RECORD
             // Only an independent memory answer can survive removal of an unsupported write claim.
             // Other clauses may depend on it (for example, instructions to attend a nonexistent booking).
             if (asksAboutMemory(question) || "喜欢" in question) {

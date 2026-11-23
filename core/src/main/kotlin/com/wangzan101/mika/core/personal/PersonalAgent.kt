@@ -433,6 +433,8 @@ class PersonalAgent(
         val publication = ActionReplyPolicy.Publication(
             hasLiveTask = { actionOwner != null && state.value.tasks.any { !it.terminal } },
             request = waiting.lastOrNull()?.text.orEmpty(),
+            // Super-Line: A reply may only say something was looked up when this turn called a tool.
+            lookedUp = { toolCount.get() > 0 },
         )
         val actionQueued = actionOwner != null && waiting.any { PatientActions.parse(it.id, it.text, null).isNotEmpty() }
         val waitingText = waiting.joinToString("\n") { it.text }
@@ -531,6 +533,10 @@ class PersonalAgent(
                 val blocked = actionOwner != null && batch.any { PatientActions.blocked(it.text) }
                 val ruleIntents = if (actionOwner == null || blocked) emptyList() else {
                     PatientActions.parse(latestPatient.id, latestPatient.text, serverTime?.today)
+                        // Super-Line: "就约早上第一个号" right after a booking request continues it, unless the last reply
+                        // offered checked times (then the existing schedule evidence decides which slot is meant).
+                        .let { parsed -> if (snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()?.schedule != null) parsed
+                            else PatientActions.continueBooking(latestPatient.id, latestPatient.text, priorPatient?.text, serverTime?.today, parsed) }
                         .filter { (medical || it.tool != "checkin") && !(dangerous && it.tool == "checkin") }.ifEmpty {
                         val previous = snapshot.messages.takeWhile { it.id != latestPatient.id }.lastOrNull()
                         val stopTarget = previous?.stopQuestionTaskId?.takeIf { previous.role == "assistant" &&
@@ -548,7 +554,7 @@ class PersonalAgent(
                         if (previous?.schedule != null && PatientActions.explicitTime(latestPatient.text) != null &&
                             prior?.tool == "booking_propose" && PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, prior) != null)
                             return@ifEmpty listOf(prior.copy(source = latestPatient.id, words = latestPatient.text))
-                        listOfNotNull(prior?.let { PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, it) })
+                        listOfNotNull(prior?.let { PatientActions.clarificationAnswer(latestPatient.id, latestPatient.text, it, question = previous?.text) })
                     }
                 }
                 // Super-Line: A denied launch leaves an existing phone task under the user's control.
@@ -819,7 +825,7 @@ class PersonalAgent(
                                 Message(Role.User, listOf(Part.Text(question)), Author.User)
                             ), emptyList())
                             val freeText = chat.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
-                            ActionReplyPolicy.Publication().finish(freeText, question).trim().takeIf(String::isNotEmpty)
+                            ActionReplyPolicy.Publication(lookedUp = { false }).finish(freeText, question).trim().takeIf(String::isNotEmpty)
                         } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                     }
                     finish((answers + listOfNotNull(extra)).joinToString("\n"))
@@ -915,13 +921,18 @@ class PersonalAgent(
                             !memorySaved && calls.isNotEmpty() || calls.isEmpty() && raw.isBlank())) {
                         finish(memoryFeedback?.wireString("result") ?: memoryFeedback?.wireString("error") ?: "这次没记上。")
                     } else if (calls.isEmpty()) {
-                        finish(when {
+                        val reply = when {
                             missingWriteReceipt() -> if (actionAttempted) "暂时无法确认这项请求的办理结果。" else "这次没办新的事。"
                             deniedApp != null -> phoneAdvice(raw)
                             actionOwner != null && dangerous -> publication.verifiedSentences(raw).ifBlank { readAnswer.orEmpty() }
                             actionOwner != null -> publication.finish(raw, question, readAnswer)
                             else -> raw
-                        })
+                        }
+                        // Super-Line: What a record write in this turn stored is said, in the receipt's own words.
+                        finish(if (actionOwner == null) reply else ActionReplyPolicy.withRecorded(reply, receipts.mapNotNull { (key, result) ->
+                            parseObject(result.content)?.takeIf { key.first in PatientActions.otherWrites && !result.isError &&
+                                it["ok"] == JsonPrimitive(true) && it["data"] is JsonObject }?.wireString("say")
+                        }))
                     } else {
                         val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
                         val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)
