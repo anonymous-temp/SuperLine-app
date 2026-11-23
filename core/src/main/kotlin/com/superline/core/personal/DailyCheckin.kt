@@ -16,10 +16,11 @@ internal object DailyCheckin {
     private val questionMarker = Regex("几(?:片|组|回|次)|多少|记过没有|记没记|记了没|打过卡没")
     private val observationTopic = Regex("打(?:过|了)?卡|尿垫|护垫|垫片|用垫|起夜|夜尿|盆底|凯格尔|提肛|小便|漏尿")
     private val pieces = Regex("[，,。；;、：:\\n]+|并且|然后|以及|(?:还|和)(?=(?:用|换|起|练|做|夜里|夜间|起夜|盆底))")
+    private val lookup = Regex("^(?:请|帮我|麻烦)?(?:查一下|查查|查一查|查看|看看|查询)")
     private val fields = mapOf(
-        "pads" to Regex("(?:(?:用|换)(?:了|过)?$count(?:片|块|张)$pad|$pad(?:用|换)?了?$count(?:片|块|张)|没(?:有)?(?:用|换)$pad)"),
+        "pads" to Regex("(?:(?:用|换)(?:了|过)?$count(?:片|块|张)$pad|(?:用垫|换垫|$pad)(?:用|换)?了?$count(?:片|块|张)|没(?:有)?(?:用|换)$pad)"),
         "nocturia" to Regex("(?:(?:夜里|夜间|晚上|昨晚|昨夜)(?:起来?|上厕所|小便|排尿)了?$count(?:回|趟|次)|(?:起夜|夜尿)了?$count(?:回|趟|次)|(?:夜里|夜间|晚上|昨晚|昨夜)上了?$count(?:次|趟)厕所|起了?$count(?:回|趟|次)夜|没(?:有)?起夜)"),
-        "pfmt_sets" to Regex("(?:$exercise(?:练|做|完成)?了?${count}组|(?:练|做|完成)了?${count}组$exercise|(?:做|练)了?${count}组|没(?:有)?练$exercise)"),
+        "pfmt_sets" to Regex("(?:$exercise(?:练|做|完成)?了?${count}组|(?:练|做|完成)了?${count}组$exercise|没(?:有)?练$exercise)"),
     )
     private val symptom = Regex("(?:小便|排尿|尿道|下腹|会阴|伤口)(?:时|的时候)?(?:有点|有些|有|很|比较)?(?:疼痛?|痛|刺痛|灼热|不适|不舒服)|(?:有点|有些|有)?(?:尿急|尿频|漏尿|血尿|尿痛|排尿困难)")
     private val prohibited = Regex("要是|假定|打算|计划|预计|想要|明天|后天|听说|转述|别人|家人|我(?:爸|妈|父亲|母亲|爱人|朋友)|(?:护士|大夫|病友|同事|邻居).{0,4}(?:说|提到)|先别记|别记")
@@ -29,7 +30,7 @@ internal object DailyCheckin {
     fun blockedReport(words: String) = excluded(words) && (observationTopic.containsMatchIn(words) || "片垫" in words)
 
     fun recordQuestion(words: String): Boolean {
-        if (!PatientActions.isQuestion(words) && !questionMarker.containsMatchIn(words)) return false
+        if (!PatientActions.isQuestion(words) && !questionMarker.containsMatchIn(words) && !lookup.containsMatchIn(words)) return false
         if (Regex("偏好|喜好|喜欢|记忆|爱听|为什么|怎么办|正常吗|严重吗").containsMatchIn(words)) return false
         val asksForRecord = Regex("打(?:过|了)?卡|记(?:了|过|下|录|没)|查查").containsMatchIn(words)
         return asksForRecord && (observationTopic.containsMatchIn(words) || fields.values.any { it.containsMatchIn(words) } ||
