@@ -78,7 +78,7 @@ class LabDocumentsTest {
             assertEquals(2, server.requestCount)
             assertTrue(card.summary.lines.any { it.contains("PSA：0.03 ng/mL") })
             assertTrue(card.summary.lines.any { it.contains("会记下") })
-            assertTrue(card.summary.lines.any { it.contains("不记，只给你看：单位对不上") })
+            assertTrue(card.summary.lines.any { it.contains("这项先不记：单位对不上") })
             assertFalse(coordinator.decide(Any(), card.challenge, ConfirmChoice.Approve))
             assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
             assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
@@ -102,35 +102,35 @@ class LabDocumentsTest {
         }
     }
 
-    @Test fun offlineDeclineSurvivesRestartAndReplaysOnlyTheOriginalDecision() = runBlocking {
-        localServer().use { server ->
-            server.queueLab()
-            val api = server.api()
-            val proposal = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
-            val coordinator = coordinator()
-            val foreground = Any()
-            coordinator.foreground(foreground, true)
-            val result = async {
+    private suspend fun LabDocuments.declineOnce(server: MockWebServer, coordinator: ConfirmCoordinator): LabDocuments.Proposal.Pending {
+        val proposal = read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+        val foreground = Any()
+        coordinator.foreground(foreground, true)
+        val result = kotlinx.coroutines.coroutineScope {
+            val outcome = async {
                 coordinator.labs(proposal.summary, persistDecline = {
-                    api.recordDecline("patient", proposal.digest, proposal.ref)
+                    recordDecline("patient", proposal.digest, proposal.ref)
                 }) { error("Unexpected approval") }
             }
             val card = withTimeout(2000) { coordinator.pending.filterNotNull().first() }
             assertTrue(coordinator.decide(foreground, card.challenge, ConfirmChoice.Decline))
-            assertEquals(LabOutcome.Declined, result.await())
-            assertFalse(coordinator.decide(foreground, card.challenge, ConfirmChoice.Approve))
+            outcome.await()
+        }
+        assertEquals(LabOutcome.Declined, result)
+        return proposal
+    }
+
+    @Test fun offlineDeclineIsRetriedUntilTheServerAcknowledgesIt() = runBlocking {
+        localServer().use { server ->
+            server.queueLab()
+            val api = server.api()
+            api.declineOnce(server, coordinator())
             server.enqueue(MockResponse().setResponseCode(503))
             api.syncDeclines("patient") { true }
-
             val restarted = server.api()
-            val same = restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished
-            assertEquals(ref, same.ref)
-            assertTrue(same.message.contains("先不记"))
-            assertEquals(3, server.requestCount)
             server.enqueue(json("""{"decision":"decline","receipt":{"written":0,"fact_ids":[]}}"""))
             restarted.syncDeclines("patient") { true }
             restarted.syncDeclines("patient") { true }
-            assertTrue((restarted.read(server.uploadUrl()) as LabDocuments.Proposal.Finished).message.contains("先不记"))
             repeat(2) { assertNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
             repeat(2) {
                 val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
@@ -141,12 +141,74 @@ class LabDocumentsTest {
         }
     }
 
+    @Test fun theSamePhotoSentAgainAfterADeclineIsRecognisedAgainWithANewConfirmation() = runBlocking {
+        localServer().use { server ->
+            server.queueLab()
+            val api = server.api()
+            api.declineOnce(server, coordinator())
+            // The unsent decline is delivered first, then the same bytes go up again and get a fresh proposal.
+            server.enqueue(json("""{"decision":"decline","receipt":{"written":0,"fact_ids":[]}}"""))
+            val newRef = "labprop_654321"
+            server.enqueue(json("""{"doc_id":"doc_2","proposal_id":"$newRef","card_id":"$cardId","elapsed_ms":7}"""))
+            server.enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","data":{"proposal_id":"$newRef","writable_count":1,
+                "items":[{"name":"PSA","value":"0.03","unit":"ng/mL","date":"2026-11-19","writable":true,"reason":null}],
+                "source":{"file_name":"report.jpg","pages":1}}}"""))
+            val again = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+            assertEquals(newRef, again.ref)
+            assertTrue(again.summary.canApprove)
+            assertEquals(LabDocuments.RESENT_AFTER_DECLINE, again.summary.lines.first())
+            assertTrue(journal["patient"].orEmpty().isEmpty())
+            repeat(2) { assertNotNull(server.takeRequest(1, TimeUnit.SECONDS)) }
+            val delivered = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals("""{"kind":"labs","ref":"$ref","decision":"decline"}""", delivered.body.readUtf8())
+            // A second decline of the new proposal is recorded on its own and does not touch the old one.
+            api.recordDecline("patient", again.digest, again.ref)
+            assertEquals(newRef, journal["patient"]?.get("digest")?.ref)
+        }
+    }
+
+    @Test fun aDeclineThatCouldNotBeDeliveredDoesNotBlockSendingThePhotoAgain() = runBlocking {
+        localServer().use { server ->
+            server.queueLab()
+            val api = server.api()
+            api.declineOnce(server, coordinator())
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(json("""{"doc_id":"doc_1","proposal_id":"$ref","card_id":"$cardId","elapsed_ms":7}"""))
+            server.enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","data":{"proposal_id":"$ref","writable_count":1,
+                "items":[{"name":"PSA","value":"0.03","unit":"ng/mL","date":"2026-11-19","writable":true,"reason":null}],
+                "source":{"file_name":"report.jpg","pages":1}}}"""))
+            val again = api.read(server.uploadUrl()) as LabDocuments.Proposal.Pending
+            assertEquals(ref, again.ref)
+            assertTrue(again.summary.canApprove)
+            // The old decision is forgotten so a later sync cannot reject the reopened proposal.
+            val before = server.requestCount
+            api.syncDeclines("patient") { true }
+            assertEquals(before, server.requestCount)
+        }
+    }
+
+    @Test fun comparatorRowsShowTheSourceTextAndSkippedRowsGiveAPlainReason() = runBlocking {
+        localServer().use { server ->
+            server.enqueue(json("""{"doc_id":"doc_1","proposal_id":"$ref","card_id":"$cardId"}"""))
+            server.enqueue(json("""{"card_id":"$cardId","type":"confirm.labs","data":{"proposal_id":"$ref","writable_count":1,
+                "items":[{"name":"超敏PSA","value":"<0.01","qualifier":"<","unit":"ng/mL","date":"2026-11-19","writable":true,"reason":null},
+                {"name":"游离PSA","value":"0.012","unit":"ng/mL","writable":false,"reason":"unknown_point"},
+                {"name":"总PSA","value":"0.08","writable":false,"reason":"unit_missing"}],
+                "source":{"file_name":"report.jpg","pages":1}}}"""))
+            val summary = (server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending).summary
+            assertTrue(summary.canApprove)
+            assertTrue(summary.lines.contains("超敏PSA：<0.01 ng/mL\n日期：2026-11-19\n会记下（单子上写的是 <0.01）"))
+            assertTrue(summary.lines.contains("游离PSA：0.012 ng/mL\n这项先不记：${LabDocuments.UNMAPPED_REASON}"))
+            assertTrue(summary.lines.contains("总PSA：0.08\n这项先不记：单子上没写单位"))
+        }
+    }
+
     @Test fun readOnlyCardRejectsApprovalAndDismissDoesNotRecordAChoice() = runBlocking {
         localServer().use { server ->
             server.queueLab(writableCount = 0)
             val proposal = server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending
             assertFalse(proposal.summary.canApprove)
-            assertTrue(proposal.summary.lines.any { "不记，只给你看：看不出抽血日期" in it })
+            assertTrue(proposal.summary.lines.any { "这项先不记：看不出抽血日期" in it })
             val coordinator = coordinator()
             val foreground = Any()
             coordinator.foreground(foreground, true)
@@ -207,10 +269,10 @@ class LabDocumentsTest {
                 "unmatched":[{"name":"卡片里的项目","reason":"unit_mismatch"}],"source":{"file_name":"report.jpg"}}}"""))
             val summary = (server.api().read(server.uploadUrl()) as LabDocuments.Proposal.Pending).summary
             assertFalse(summary.canApprove)
-            for (n in 1..9) assertTrue(summary.lines.contains("项目$n：$n\n不记，只给你看：不在要跟踪的项目里"))
-            assertTrue(summary.lines.contains("没有数值的项目：没认出数值\n不记，只给你看：数值的写法认不出"))
-            assertTrue(summary.lines.contains("上传回报里的项目\n不记，只给你看：看不出抽血日期"))
-            assertTrue(summary.lines.contains("卡片里的项目\n不记，只给你看：单位对不上"))
+            for (n in 1..9) assertTrue(summary.lines.contains("项目$n：$n\n这项先不记：${LabDocuments.UNMAPPED_REASON}"))
+            assertTrue(summary.lines.contains("没有数值的项目：没认出数值\n这项先不记：数值的写法认不出"))
+            assertTrue(summary.lines.contains("上传回报里的项目\n这项先不记：看不出抽血日期"))
+            assertTrue(summary.lines.contains("卡片里的项目\n这项先不记：单位对不上"))
         }
     }
 

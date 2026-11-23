@@ -133,6 +133,9 @@ fun PersonalAgentScreen(
     onSharedTextConsumed: () -> Unit = {},
     // Super-Line: Hand ordinary attachments to Mika's native conversation draft.
     onNativeAttachment: (android.net.Uri, String) -> Boolean = { _, _ -> false },
+    // Super-Line: A photo shared in from the system is read as a lab report, like one picked from 相册.
+    sharedPhoto: com.superline.app.composer.SharedLabPhoto? = null,
+    onSharedPhotoDone: (com.superline.app.composer.SharedLabPhoto) -> Unit = {},
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -351,6 +354,8 @@ fun PersonalAgentScreen(
             },
             onLabOutcome = runtime::recordLabOutcome,
             modifier = Modifier.testTag("personal-composer"),
+            sharedPhoto = sharedPhoto,
+            onSharedPhotoDone = onSharedPhotoDone,
         )
     }
     if (profile) {

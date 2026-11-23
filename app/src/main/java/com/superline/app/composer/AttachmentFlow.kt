@@ -26,6 +26,8 @@ internal data class AttachmentFlow(
     val busy: Boolean,
     val message: String?,
     val pick: (Uri, Boolean, Boolean, String) -> Unit,
+    /** A photo shared in from another app: same recognition and confirmation as the album pick; [done] runs once finished. */
+    val pickShared: (Uri, String, () -> Unit) -> Unit,
     val show: (String) -> Unit,
 )
 
@@ -41,9 +43,11 @@ internal fun rememberAttachmentFlow(
     val scope = rememberCoroutineScope()
     val status = remember { AttachmentStatus() }
 
-    fun pick(uri: Uri, photo: Boolean, captured: Boolean, draft: String) {
+    fun start(uri: Uri, photo: Boolean, captured: Boolean, draft: String, done: () -> Unit) {
         if (status.busy) {
             if (captured) AttachFiles.discardCamera(context, uri)
+            status.message = "还在识别上一张，等它好了再发。"
+            done()
             return
         }
         status.message = null
@@ -53,6 +57,7 @@ internal fun rememberAttachmentFlow(
                 if (captured) AttachFiles.discardCamera(context, uri)
                 status.message = "这个文件加不上，再试一次。"
             }
+            done()
             return
         }
         val uploadUrl = (target as? AttachmentTarget.Upload)?.url
@@ -64,6 +69,7 @@ internal fun rememberAttachmentFlow(
         if (uploadUrl == null || managed == null || api == null || coordinator == null || session == null || owner == null) {
             if (captured) AttachFiles.discardCamera(context, uri)
             status.message = "发不出去，等一会儿再试。"
+            done()
             return
         }
         fun active() = managed.isMedicalSession(session)
@@ -115,11 +121,15 @@ internal fun rememberAttachmentFlow(
             } finally {
                 if (captured) AttachFiles.discardCamera(context, uri)
                 status.busy = false
+                done()
             }
         }
     }
+
+    fun pick(uri: Uri, photo: Boolean, captured: Boolean, draft: String) = start(uri, photo, captured, draft) {}
+    fun pickShared(uri: Uri, draft: String, done: () -> Unit) = start(uri, true, false, draft, done)
     return AttachmentFlow(medical, if (medical) ManagedConfig.quickActions(context) else emptyList(), status.busy, status.message,
-        ::pick, { status.message = it })
+        ::pick, ::pickShared, { status.message = it })
 }
 
 private class AttachmentStatus {
