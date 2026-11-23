@@ -111,12 +111,15 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
             when (val u = ui) {
                 TimelineUi.Loading -> Unit
                 TimelineUi.Expired -> EmptyNote(TimelineUi.EXPIRED_TEXT, Modifier.padding(top = 80.dp))
-                is TimelineUi.Ready -> LazyColumn(
+                is TimelineUi.Ready -> {
+                    // Super-Line: Patient mode shows plain steps; timings and package names wait under More details.
+                    var details by rememberSaveable { mutableStateOf(false) }
+                    LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 16.dp),
                 ) {
                     item("header") {
-                        HeaderGroup(u.header, u.steps.size) {
+                        HeaderGroup(u.header, u.steps.size, details, { details = !details }) {
                             try {
                                 saveLog.launch("superline-usage-${vm.runId}.jsonl")
                             } catch (_: ActivityNotFoundException) {
@@ -131,11 +134,12 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
                             GroupCard {
                                 Column(Modifier.padding(start = 16.dp)) {
                                     u.steps.forEachIndexed { i, s ->
-                                        TimelineRow(s, first = i == 0, last = i == u.steps.lastIndex, vm)
+                                        TimelineRow(s, first = i == 0, last = i == u.steps.lastIndex, vm, showMetrics = !vm.patientFacing || details)
                                     }
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -144,9 +148,8 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun HeaderGroup(h: TimelineHeader, stepCount: Int, onExport: () -> Unit) {
+private fun HeaderGroup(h: TimelineHeader, stepCount: Int, more: Boolean, onMore: () -> Unit, onExport: () -> Unit) {
     val c = MikaTheme.colors
-    var more by rememberSaveable { mutableStateOf(false) }
     // 1. 目标:一句人话,Markdown 正常渲染
     GroupCard {
         MarkdownText(
@@ -172,7 +175,7 @@ private fun HeaderGroup(h: TimelineHeader, stepCount: Int, onExport: () -> Unit)
     }
     // 4. 技术详情(折叠):模型来回、Token、步数上限这些细节收起来
     GroupCard {
-        ListRow(null, stringResource(R.string.timeline_more), onClick = { more = !more }) {
+        ListRow(null, stringResource(R.string.timeline_more), onClick = onMore) {
             RowValue(if (more) stringResource(R.string.collapse) else stringResource(R.string.expand))
             RowChevron()
         }
@@ -240,7 +243,7 @@ private fun OutcomeBanner(h: TimelineHeader, stepCount: Int) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunTimelineViewModel) {
+private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunTimelineViewModel, showMetrics: Boolean = true) {
     val c = MikaTheme.colors
     var open by rememberSaveable(s.step) { mutableStateOf(false) }
     val shot = s.screenshotId
@@ -258,19 +261,21 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
                     Modifier.weight(1f).padding(start = 8.dp),
                     style = MikaType.Body, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                s.result?.let {
+                val effective = s.result == stringResource(R.string.result_effective)
+                // Super-Line: Patients read good / not done instead of internal result words.
+                (if (vm.patientFacing) com.superline.app.progress.PatientStepText.result(s.result, failed, effective) else s.result)?.let {
                     Text(
                         it, Modifier.padding(start = 8.dp).widthIn(max = 120.dp), style = MikaType.Caption,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = when {
                             failed -> c.bad
-                            it == stringResource(R.string.result_effective) -> c.ok
+                            effective || it == com.superline.app.progress.PatientStepText.DONE -> c.ok
                             else -> c.ink3
                         },
                     )
                 }
             }
-            Text(RunTimelineViewModel.timingLabel(s.timing), Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
+            if (showMetrics) Text(RunTimelineViewModel.timingLabel(s.timing), Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
             if (s.said.isNotEmpty()) {
                 MarkdownText(s.said, MikaType.Caption.copy(color = c.ink2), Modifier.padding(top = 3.dp))
             }
@@ -279,7 +284,8 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
                 // 和对话里点开一步用的是同一份说法(错误码只对开发有意义,给人看的是没成功)
                 val effect = ChatCopy.effectLabel(a.effect)
                 Text(
-                    listOfNotNull(action, a.target?.takeIf(String::isNotBlank), effect.takeIf(String::isNotBlank)).joinToString(" · "),
+                    listOfNotNull(action, (if (showMetrics) a.target else com.superline.app.progress.PatientStepText.target(a.target))?.takeIf(String::isNotBlank),
+                        effect.takeIf(String::isNotBlank)).joinToString(" · "),
                     Modifier.padding(top = 3.dp), style = MikaType.Caption, color = c.ink2,
                 )
             }
