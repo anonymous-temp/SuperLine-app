@@ -271,10 +271,29 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
     }
 
+    // Super-Line: Patient-facing names of the steps a task took, for the report of an interrupted task.
+    private val patientLabels by lazy {
+        com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools(), patientFacing = true)
+    }
+
     private suspend fun refresh() {
         state.value.tasks.filter { it.needsRefresh }.forEach { task ->
             val turns = app.conversations.turns(task.conversationId)
             val turn = turns.lastOrNull()
+            // Super-Line: A task whose process died is reported from its own run log, so what it had already done
+            // (a timer that is running) is not reported as not done.
+            if (medical && (turn == null || turn.status == "failed") && app.taskState.run(task.conversationId) == null) {
+                val persisted = app.runStore.all().lastOrNull { it.threadId == task.conversationId }
+                if (persisted?.phase == RunPhase.Interrupted) {
+                    val events = persisted.recordId?.let { id ->
+                        try { com.wangzan101.mika.record.RunStore(app).reader().events(id) }
+                        catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                    }.orEmpty()
+                    val report = com.superline.app.personal.interruptedTaskReport(events, patientLabels::label)
+                    agent.updateTask(task.id, report.status, result = report.text, serverTime = managed?.serverTime())
+                    return@forEach
+                }
+            }
             if (turn != null) {
                 val status = when (turn.status) {
                     "cancelled" -> "cancelled"

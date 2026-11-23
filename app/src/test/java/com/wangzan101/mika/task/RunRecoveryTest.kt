@@ -265,6 +265,20 @@ class RunRecoveryTest {
         assertTrue((rig.channel.sent.single() as Delivery.Notice).text.length < 100)
     }
 
+    // Super-Line: The interrupted turn opens the run's own record ("查看过程" showed "这次的记录已过期" in the r12rc2 walk);
+    // a run without a record keeps the notice id, and recovery still writes the turn only once.
+    @Test fun interruptedTurnPointsAtTheRunRecord() = runTest(UnconfinedTestDispatcher()) {
+        val rig = Rig(this)
+        rig.store.save(run("a").copy(recordId = "detail-a"))
+        rig.store.save(run("b"))
+        rig.recovery.recover()
+        rig.recovery.settleInterrupted()
+
+        assertEquals(listOf("detail-a"), rig.conversations.turns("thread-a").map { it.runId })
+        assertEquals(listOf("interrupted:b"), rig.conversations.turns("thread-b").map { it.runId })
+        assertEquals(setOf("interrupted:a", "interrupted:b"), rig.channel.sent.map { it.id }.toSet())
+    }
+
     // 条件检查运行的目标带着网页来的基准:中断时对话里记用户写的条件,不记生成的检查目标
     @Test fun interruptedConditionCheckIsWrittenWithTheUsersCondition() = runTest(UnconfinedTestDispatcher()) {
         val rig = Rig(this)

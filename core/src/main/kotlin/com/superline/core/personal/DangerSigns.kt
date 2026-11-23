@@ -63,7 +63,7 @@ internal object DangerSigns {
     // Replies that only say nothing was done. Next to the safety advice they add nothing and read as a refusal.
     private val emptyFallbacks = setOf("我这边查不到记录，说不准办成没有。", "这次没办新的事。", "记录里没查到这件事。",
         "你想让我查什么，还是办什么事？", "这次没让手机去办新的事。", "说不准这件事办成没有。", "现在查不到，等会儿再问我。",
-        "另外那件事我没办。", "暂时无法确认这项请求的办理结果。")
+        "另外那件事我没办。", "暂时无法确认这项请求的办理结果。", ActionReplyPolicy.NO_LOOKUP, ActionReplyPolicy.NO_LOOKUP_ANSWER)
 
     /** The reply that is published for [request]: the safety advice first, then whatever else the turn produced. */
     fun guard(request: String, reply: String): String {

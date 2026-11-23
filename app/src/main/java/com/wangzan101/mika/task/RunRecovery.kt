@@ -104,10 +104,13 @@ class RunRecovery(
         } else {
             val said = run.userText ?: run.goal
             val turnId = "interrupted:${run.id.value}"
-            if (conversations.turns(run.threadId).none { it.runId == turnId }) {
+            // Super-Line: The turn points at the run's own record (written up to the moment the process died), so
+            // "查看过程" shows the steps instead of "这次的记录已过期". Without a record it keeps the notice id.
+            val recorded = run.recordId ?: turnId
+            if (conversations.turns(run.threadId).none { it.runId == turnId || it.runId == recorded }) {
                 val reason = tr(R.string.recover_interrupted_turn)
                 val summary = interruptedSummary(run, said)
-                conversations.append(run.threadId, Turn(said, listOfNotNull(reason, summary).joinToString("\n"), "failed", runId = turnId))
+                conversations.append(run.threadId, Turn(said, listOfNotNull(reason, summary).joinToString("\n"), "failed", runId = recorded))
             }
             outbox.deliver(channel, peer, Delivery.Notice(turnId, run.threadId,
                 tr(R.string.recover_interrupted, said.take(40))))

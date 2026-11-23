@@ -509,6 +509,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         // 用户点了「完全退出」:进程可能被无障碍服务重新拉起。胶囊照样接线(开关按退出算关着,见 CapsuleController),
         // 但运行环境准备和没结束的运行的善后先不做,免得刚退出就冒出一条通知;用户下次打开 Mika 时补上(见 [resumeAfterQuit])。
         val quit = flags.quitRequested()
+        // Super-Line: Decide before any screen read whether on-device text recognition may run here (see OcrGuard).
+        com.superline.app.phone.OcrGuard.install(this)
         // Super-Line: Keep the effective medical configuration current for the resident process.
         managedInstallation.start()
         // 设置 › 网络代理:Mika 自己的连接从第一个请求起就按它走;SOCKS 代理的账号密码经全进程的认证器给

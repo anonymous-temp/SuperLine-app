@@ -163,6 +163,9 @@ internal class NewDataTracker {
     private val seen = mutableSetOf<Long>()
     var stale = 0
         private set
+    // Super-Line: Whether the current run of stale results only re-read the same screen (no scroll or swipe in it).
+    var onlyRereads = true
+        private set
 
     /** 返回 true 表示已到连续无新数据上限。失败、没有文字的调用不打断也不增加计数。 */
     fun after(verb: Verb?, exec: ToolExecution): Boolean {
@@ -172,10 +175,18 @@ internal class NewDataTracker {
         val fresh = reads.map { seen.add(fingerprint(it)) }.any { it }
         if (fresh) {
             stale = 0
+            onlyRereads = true
             return false
         }
         stale++
+        if (verb !in REREAD_VERBS) onlyRereads = false
         return stale >= LIMIT
+    }
+
+    /** Super-Line: Count again from zero after the loop told the model to stop re-reading; what was seen stays seen. */
+    fun restart() {
+        stale = 0
+        onlyRereads = true
     }
 
     private fun fingerprint(o: Observation): Long {
@@ -191,5 +202,7 @@ internal class NewDataTracker {
             Verb.Observe, Verb.ListElements, Verb.Query, Verb.Collect, Verb.PhoneExtract,
             Verb.ReadPage, Verb.EvaluateJs, Verb.SiteCommand, Verb.Scroll, Verb.Swipe,
         )
+        // Super-Line: Reading the screen as it is, without moving or collecting further.
+        private val REREAD_VERBS = setOf(Verb.Observe, Verb.ListElements, Verb.Query, Verb.ReadPage)
     }
 }

@@ -232,9 +232,16 @@ internal object PatientActions {
     }
 
     /** Only a short answer to the immediately preceding clarification inherits its command. */
-    fun clarificationAnswer(id: String, raw: String, prior: ActionIntent, answer: String = Recognition.fold(raw)): ActionIntent? {
+    fun clarificationAnswer(id: String, raw: String, prior: ActionIntent, answer: String = Recognition.fold(raw),
+        question: String? = null): ActionIntent? {
         if (blocked(answer)) return null
         val value = clean(answer)
+        // FX6C: A yes to the assistant's confirmation of a booking confirms what that question said. Its date and service
+        // are bound together with the original request, so a question that contradicts the request still asks again.
+        if (prior.tool == "booking_propose" && ScheduleBinding.affirmative(value)) {
+            val confirmed = question?.let(ScheduleBinding::confirmationBody) ?: return null
+            return prior.copy(source = id, index = 0, words = prior.words + "，" + Recognition.fold(confirmed))
+        }
         val fits = when (prior.tool) {
             "booking_propose", "sched_constraints" -> ScheduleBinding.earliestChoice(value) || hasScheduleHint(value) && Regex(
                 "(?:(?:就|选|定在|改到|下个|下|本|这|周|星期|礼拜|工作日|开诊日|今|明|后|天|早晨|早上|上午|中午|下午|晚上|早|晚|" +
@@ -244,6 +251,23 @@ internal object PatientActions {
             else -> false
         }
         return if (fits) prior.copy(source = id, index = 0, words = prior.words + "，" + value) else null
+    }
+
+    /**
+     * FX6C: "就约早上第一个号" right after a booking request (whether its card was accepted or declined) continues that
+     * request: same day and services, the first slot. [parsed] is what the message alone gave; it is kept unless it is
+     * empty or a booking without its own date. A follow-up that names its own half-day replaces the earlier one.
+     */
+    fun continueBooking(id: String, raw: String, priorRequest: String?, today: LocalDate?, parsed: List<ActionIntent>,
+        words: String = Recognition.fold(raw)): List<ActionIntent> {
+        if (priorRequest == null || !ScheduleBinding.earliestFollowUp(words)) return parsed
+        val ownBooking = parsed.singleOrNull()?.takeIf { it.tool == "booking_propose" }
+        if (parsed.isNotEmpty() && !(ownBooking != null && ScheduleBinding.date(ownBooking.words, today) == null)) return parsed
+        val prior = parse(id, priorRequest, today).singleOrNull()
+            ?.takeIf { it.tool == "booking_propose" && it.clarification == null } ?: return parsed
+        val base = if (ScheduleBinding.periodWord(words) != null) ScheduleBinding.withoutPeriod(prior.words) else prior.words
+        // The opening "那就/好，" is not a constraint of the slot; only the choice itself joins the request.
+        return listOf(prior.copy(source = id, index = 0, words = base + "，" + clean(ScheduleBinding.followChoice(words))))
     }
 
     private fun parseCommand(id: String, actionWords: String, today: LocalDate?): List<ActionIntent> {

@@ -1,0 +1,30 @@
+package com.superline.app.personal
+
+import com.superline.app.progress.PatientProgressText
+import com.wangzan101.mika.core.record.RunEvent
+
+/** What the patient is told about a phone task whose process died before it finished. */
+internal data class InterruptedTaskReport(val status: String, val text: String)
+
+// Moving around the screen is how a task gets somewhere, not something it got done.
+private val navigation = setOf(
+    "phone_tap", "phone_back", "phone_scroll", "phone_swipe", "phone_gesture", "phone_launch_app", "phone_open_link",
+    "phone_press_key", "phone_type_text", "phone_clear_text", "phone_set_wheel", "phone_wait", "phone_find", "phone_dialog",
+    "phone_app_after_task", "wait", "do_steps",
+)
+
+/**
+ * FX6C: The run log written before the process died is the evidence. A step that changed something on the phone (the
+ * timer it set, the alarm it saved) was done, and is said so; the rest was not carried on. Nothing is guessed: a log with
+ * no such step reads as not done.
+ */
+internal fun interruptedTaskReport(events: List<RunEvent>, label: (String) -> String): InterruptedTaskReport {
+    val done = events.filterIsInstance<RunEvent.Activity>()
+        .filter { it.kind == "act" && !it.failed && it.label !in navigation }
+        .map { label(it.label).trim() }
+        .filter { it.isNotEmpty() && it != PatientProgressText.WORKING && !PatientProgressText.internalText(it) }
+        .distinct()
+    if (done.isEmpty()) return InterruptedTaskReport("failed", "手机助手中途断了，这件事还没办成。再跟我说一次就重新办。")
+    return InterruptedTaskReport("partial",
+        "手机助手中途断了。断之前已经做好的：${done.take(4).joinToString("、")}。后面的没接着做，要的话再跟我说一次。")
+}

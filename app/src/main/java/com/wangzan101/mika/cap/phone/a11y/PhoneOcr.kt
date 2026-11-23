@@ -29,12 +29,22 @@ internal object PhoneOcr {
     }
 
     suspend fun read(bitmap: Bitmap): List<VisibleTextLine> {
+        // Super-Line: Recognition is off where its native code is known to abort the whole app (see OcrGuard). While it
+        // runs, the guard's marker stays until both recognizers have finished, even if the caller stopped waiting.
+        if (!com.superline.app.phone.OcrGuard.begin()) {
+            bitmap.recycle()
+            throw com.superline.app.phone.OcrUnavailableException(com.superline.app.phone.OcrGuard.reason.orEmpty())
+        }
+        val ended = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun endGuard() { if (ended.compareAndSet(false, true)) com.superline.app.phone.OcrGuard.end() }
         val recognizers = try { listOf(chinese, latin) } catch (e: Exception) {
             bitmap.recycle()
+            endGuard()
             throw e
         }
         val image = try { InputImage.fromBitmap(bitmap, 0) } catch (e: Exception) {
             bitmap.recycle()
+            endGuard()
             throw e
         }
         return suspendCancellableCoroutine { continuation ->
@@ -56,6 +66,7 @@ internal object PhoneOcr {
                 if (remaining.decrementAndGet() == 0) {
                     val complete = lines.toList()
                     bitmap.recycle()
+                    endGuard()
                     // 两套都出错不是「屏上没字」:照实报错,读屏结果才写得出 ocr: failed
                     if (continuation.isActive) {
                         if (succeeded.get() == 0) continuation.resumeWithException(IllegalStateException("text recognition failed"))

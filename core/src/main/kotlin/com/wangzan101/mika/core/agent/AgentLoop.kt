@@ -502,6 +502,8 @@ class AgentLoop(
         val track = StepTrack()
         var completion = CompletionPlan()
         val newData = NewDataTracker()
+        // Super-Line: A task that only re-reads the same screen is told once to move on before the guard stops it.
+        var rereadHinted = false
         fun progressState() = completion.metric?.state()
         fun progressText(raw: String): String {
             val parsed = CompletionPlanBlock.extract(raw)
@@ -800,6 +802,15 @@ class AgentLoop(
                 is KnowledgeLookup.Site -> if (visitedSites.add(lookup.host)) knowledge?.byDomain(lookup.host).let { injectKnowledge(history, it) }
             }
             if (completion.complete) return finalTurn(task, history, specs, step + 1, labels, place, recorder, facts(), inbox, Closeout.Completed, completion)
+            if (noNewData && !rereadHinted && newData.onlyRereads && completion.metric == null) {
+                // Super-Line: Not a collection that reached its end: the model kept reading one unchanged screen (shot
+                // 113: Settings read four times, never scrolled or searched). Say so once and give it another round.
+                rereadHinted = true
+                newData.restart()
+                TurnPolicy.rereadHint().let { history += ctx.notice(it.source, it.text) }
+                emit(RunEvent.State(now(), "no_new_data_hint", NewDataTracker.LIMIT.toString()))
+                continue
+            }
             if (noNewData) return finalTurn(task, history, specs, step + 1, labels, place, recorder, facts(), inbox, Closeout.NoNewData, completion)
         }
         appendSteers(history, inbox)
