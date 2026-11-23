@@ -935,7 +935,7 @@ class TaskService : Service() {
 
     // Super-Line: Use the same public failure summary in chats and local notifications.
     private fun describeResult(run: TaskRun, end: TaskState): Pair<String, String> {
-        val plain = describe(end)
+        val plain = describe(end, patientFacing = com.superline.app.MedicalLayer.isEnabled(this))
         if (end !is TaskState.Failed) return plain
         val task = (application as com.wangzan101.mika.MikaApp).managedPersonalTask(run.conversationId) ?: return plain
         return plain.first to com.superline.app.personal.managedTaskFailure(end.reason, task.goal).summary
@@ -1277,7 +1277,7 @@ class TaskService : Service() {
             is TaskState.Succeeded ->
                 if (!state.doubtful) tr(R.string.task_done) to state.answer
                 else tr(R.string.chat_unverified) to (state.note?.let { tr(R.string.task_reason, it) + "\n" }.orEmpty() + state.answer)
-            is TaskState.Failed -> tr(R.string.task_not_done) to state.reason
+            is TaskState.Failed -> tr(R.string.task_not_done) to if (patientFacing) com.superline.app.progress.PatientProgressText.failure(state.reason) else state.reason
             TaskState.Cancelled -> tr(R.string.task_stopped) to tr(R.string.task_stopped_body)
         }
     }

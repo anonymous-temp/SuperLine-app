@@ -153,6 +153,8 @@ class RunTimelineViewModel(
         internal fun steps(
             events: List<RunEvent>, toolLabel: (String) -> String = { it }, patientFacing: Boolean = false,
         ): List<TimelineStep> {
+            // Super-Line: Historical events can contain names absent from the current catalogue.
+            fun label(name: String) = toolLabel(name).let { if (patientFacing) com.superline.app.progress.PatientProgressText.label(it) else it }
             val rows = LinkedHashMap<Int, TimelineStep>()
             val modelTimes = mutableMapOf<Int, Long>()
             val retryTimes = mutableMapOf<Int, Long>()
@@ -172,7 +174,7 @@ class RunTimelineViewModel(
                         val said = if (patientFacing) "" else listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
                         rows[e.step] = row.copy(
                             said = said,
-                            tool = e.tool?.let(toolLabel) ?: row.tool,
+                            tool = e.tool?.let(::label) ?: row.tool,
                             detail = if (patientFacing) null else e.argsJson?.let(::detailOf) ?: row.detail,
                         )
                     }
@@ -189,9 +191,10 @@ class RunTimelineViewModel(
                 is RunEvent.Media -> at(e.step).let { rows[e.step] = it.copy(screenshotId = it.screenshotId ?: e.mediaId) }
                 is RunEvent.Activity -> {
                     val row = at(e.step)
-                    val next = TimelineActivity(e.kind, toolLabel(e.label), e.target, e.effect, obsIds = e.obsIds)
+                    val target = if (patientFacing) com.superline.app.progress.PatientProgressText.activity(e).target else e.target
+                    val next = TimelineActivity(e.kind, label(e.label), target, e.effect, obsIds = e.obsIds)
                     val last = row.activities.lastOrNull()
-                    val activities = if (e.kind == "observe" && last?.kind == "observe" && last.target == e.target) {
+                    val activities = if (e.kind == "observe" && last?.kind == "observe" && last.target == target) {
                         row.activities.dropLast(1) + last.copy(count = last.count + 1, obsIds = (last.obsIds + e.obsIds).distinct())
                     } else row.activities + next
                     rows[e.step] = row.copy(activities = activities)

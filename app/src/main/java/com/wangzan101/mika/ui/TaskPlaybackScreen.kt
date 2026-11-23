@@ -53,7 +53,9 @@ import kotlin.math.sin
 
 @Composable
 private fun stepLabel(step: PlaybackStep): String {
-    val labels = remember { ToolLabels(knownTools()) }
+    // Super-Line: Replay may contain tool names from an older catalogue.
+    val medical by com.superline.app.MedicalLayer.observe(androidx.compose.ui.platform.LocalContext.current).collectAsState()
+    val labels = remember(medical) { ToolLabels(knownTools(), patientFacing = medical) }
     return step.tool?.let(labels::label) ?: stringResource(R.string.step_number, step.step)
 }
 
