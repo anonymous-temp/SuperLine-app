@@ -10,7 +10,9 @@ internal object DailyCheckin {
     private const val count = "([零〇一二两三四五六七八九十0-9]+)"
     private const val pad = "(?:尿垫|护垫|垫片|垫子|垫|尿裤)"
     private const val exercise = "(?:盆底肌?(?:训练|练习)?|凯格尔(?:训练)?|提肛(?:练习)?)"
-    private val instruction = Regex("^(?:请|帮我|麻烦)?(?:记一下|记下来|记住|记录|记入|记到|记上|记)(?:[，,：:\\s]*)")
+    private val instruction = Regex("^(?:请|帮我|麻烦)?(?:记一下|记下来|记下|记住|记录|记入|记到|记上|记)(?:[，,：:\\s]*)")
+    // Super-Line: "把今天两组盆底训练记下" frames the report inside the instruction.
+    private val framed = Regex("^把(.+?)都?(?:记下来?|记上|记一下|记录下来|(?:记到|记进|记入)[^，,。；;]{0,12})$")
     private val checkinLabel = Regex("^(?:$day(?:的)?)?(?:日常)?打卡(?:记录)?[，,：:\\s]*")
     private val reportPrefix = Regex("^(?:我|$day|的|一共|总共|共|这次|感觉|有过|出现了?)*")
     private val questionMarker = Regex("几(?:片|组|回|次)|多少|记过没有|记没记|记了没|打过卡没")
@@ -20,7 +22,7 @@ internal object DailyCheckin {
     private val fields = mapOf(
         "pads" to Regex("(?:(?:用|换)(?:了|过)?$count(?:片|块|张)$pad|(?:用垫|换垫|$pad)(?:用|换)?了?$count(?:片|块|张)|没(?:有)?(?:用|换)$pad)"),
         "nocturia" to Regex("(?:(?:夜里|夜间|晚上|昨晚|昨夜)(?:起来?|上厕所|小便|排尿)了?$count(?:回|趟|次)|(?:起夜|夜尿)了?$count(?:回|趟|次)|(?:夜里|夜间|晚上|昨晚|昨夜)上了?$count(?:次|趟)厕所|起了?$count(?:回|趟|次)夜|没(?:有)?起夜)"),
-        "pfmt_sets" to Regex("(?:$exercise(?:练|做|完成)?了?$count(?:组)|(?:练|做|完成)了?$count(?:组)$exercise|没(?:有)?练$exercise)"),
+        "pfmt_sets" to Regex("(?:$exercise(?:练|做|完成)?了?$count(?:组)|(?:练|做|完成)?了?$count(?:组)(?:的)?$exercise|没(?:有)?练$exercise)"),
     )
     private val symptom = Regex("(?:小便|排尿|尿道|下腹|会阴|伤口)(?:时|的时候)?(?:有点|有些|有|很|比较)?(?:疼痛?|痛|刺痛|灼热|不适|不舒服)|(?:有点|有些|有)?(?:尿急|尿频|漏尿|血尿|尿痛|排尿困难)")
     private val prohibited = Regex("要是|假定|打算|计划|预计|想要|明天|后天|听说|转述|别人|家人|我(?:爸|妈|父亲|母亲|爱人|朋友)|(?:护士|大夫|病友|同事|邻居).{0,4}(?:说|提到)|先别记|别记")
@@ -44,7 +46,7 @@ internal object DailyCheckin {
 
     fun intent(id: String, cmd: String, words: String, today: LocalDate?): ActionIntent? {
         if (excluded(cmd)) return null
-        val parts = clauses(cmd)
+        val parts = clauses(framed.matchEntire(cmd)?.groupValues?.get(1) ?: cmd)
         val values = mutableMapOf<String, JsonPrimitive>()
         var incomplete = false
         var recognized = false

@@ -734,6 +734,28 @@ class PersonalAgent(
                     }
                     return@withTimeout
                 }
+                // Super-Line: A prescreen request reads the prescreen once and answers against the conditions he gave.
+                if (single?.tool == "trial_prescreen") {
+                    val spec = reads?.specs?.singleOrNull { it.name == single.tool }
+                    val result = if (spec != null && sameSession()) toolResult(Part.ToolCall("read_" + UUID.randomUUID(), spec.name,
+                        buildJsonObject { put("limit", 5) }.toString())) else null
+                    if (spec == null || result == null || !sameSession()) {
+                        finish(com.superline.core.personal.TrialPrescreenAnswer.unavailable)
+                        return@withTimeout
+                    }
+                    attachCards(result)
+                    (parseObject(result.content)?.takeIf { it["ok"] == JsonPrimitive(true) }?.get("data") as? JsonObject)?.let {
+                        screened.putAll(com.superline.core.personal.trialChoices(it).entries.take(10).associate { e -> e.toPair() })
+                    }
+                    val evidence = ActionReplyPolicy.readAnswer(single.words, spec.name, result)
+                    val draft = try {
+                        requireModel().complete(system + "\n" + com.superline.core.personal.TrialPrescreenAnswer.prompt, listOf(Message(Role.User,
+                            listOf(Part.Text(com.superline.core.personal.TrialPrescreenAnswer.request(latestPatient.text, result.content))), Author.User)),
+                            emptyList()).parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
+                    finish(publication.finish(draft, latestPatient.text, evidence ?: com.superline.core.personal.TrialPrescreenAnswer.unavailable))
+                    return@withTimeout
+                }
                 if (intents.isNotEmpty() && single?.tool != "recall") {
                     _preview.value = safetyPreview(source.text, ActionReplyPolicy.busy)
                     activeIntents = intents

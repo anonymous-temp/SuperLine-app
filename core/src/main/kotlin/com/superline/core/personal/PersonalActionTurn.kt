@@ -264,8 +264,9 @@ internal class PersonalActionTurn(
         val direct = when {
             availableProposal != null -> availableProposal
             !intent.classified && intent.tool in setOf("reminder_set", "cancel_task", "checkin") -> intent.args
-            intent.tool == "delegate_task" && PatientActions.explicitTask(intent.args.wireString("goal").orEmpty()) -> JsonObject(intent.args +
-                ("title" to JsonPrimitive(if (PatientActions.browserTask(intent.args.wireString("goal").orEmpty())) "查看网页" else "手机操作")))
+            intent.tool == "delegate_task" && PatientActions.directTask(intent.args.wireString("goal").orEmpty()) -> JsonObject(intent.args +
+                ("title" to JsonPrimitive(intent.args.wireString("goal").orEmpty().let {
+                    if (PatientActions.browserTask(it) || PatientActions.webLookup(it)) "查看网页" else "手机操作" })))
             else -> null
         }
         val selected = if (direct != null) {

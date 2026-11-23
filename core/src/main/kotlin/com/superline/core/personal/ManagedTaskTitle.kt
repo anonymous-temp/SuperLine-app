@@ -22,4 +22,12 @@ fun legacyTaskTitle(title: String, goal: String): Boolean =
 fun isPhoneInstruction(text: String) = phoneInstruction.containsMatchIn(text)
 
 fun requiresPhoneAccess(goal: String) =
-    !PatientActions.browserTask(goal) && (isPhoneInstruction(goal) || PatientActions.explicitTask(goal) || "打开" in goal || "操作手机" in goal || "查手机" in goal)
+    !PatientActions.browserTask(goal) && !PatientActions.webLookup(goal) && (isPhoneInstruction(goal) || PatientActions.directTask(goal) ||
+        "打开" in goal || "操作手机" in goal || "查手机" in goal)
+
+// Super-Line: A web answer names the full address of the page it came from and never guesses.
+private const val webCitation = "\n回答时写明出处网页的完整网址（从 http 开头，不要省略成“…/页面”）；没查到就直说没查到，不要猜。"
+
+/** The goal handed to the background task. The stored goal stays the patient's own words. */
+fun managedTaskGoal(goal: String) =
+    if ((PatientActions.browserTask(goal) || PatientActions.webLookup(goal)) && webCitation !in goal) goal + webCitation else goal
