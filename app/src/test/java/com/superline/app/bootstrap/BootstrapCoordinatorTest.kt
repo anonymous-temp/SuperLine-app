@@ -50,6 +50,35 @@ class BootstrapCoordinatorTest {
         override fun save(record: BootstrapRecord) { this.record = record }
     }
 
+    @Test fun r5CachedTransientFailureRetriesAfterFiveSeconds() = runBlocking {
+        localServer().use { server ->
+            var now = 0L
+            val coordinator = BootstrapCoordinator(SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }),
+                Settings(), "scope", nowMs = { now })
+            server.enqueue(MockResponse().setBody(server.bootstrap()))
+            coordinator.ensureReady()
+            now += 600_000
+            server.enqueue(MockResponse().setResponseCode(503))
+            val first = coordinator.periodicCheck() as BootstrapState.Ready
+            assertTrue(first.offline)
+            assertFalse(first.showOfflineNotice)
+            assertEquals(5_000L, coordinator.untilPeriodicCheck())
+            repeat(3) { assertFalse((coordinator.beforeSend() as BootstrapState.Ready).showOfflineNotice) }
+            now += 5_000
+            server.enqueue(MockResponse().setResponseCode(502))
+            assertTrue((coordinator.periodicCheck() as BootstrapState.Ready).showOfflineNotice)
+            now += 5_000
+            server.enqueue(MockResponse().setBody(server.bootstrap()))
+            assertFalse((coordinator.beforeSend() as BootstrapState.Ready).offline)
+            now += 600_000
+            server.enqueue(MockResponse().setResponseCode(504))
+            assertFalse((coordinator.periodicCheck() as BootstrapState.Ready).showOfflineNotice)
+            now += 5_000
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertEquals(BootstrapState.Failed(BootstrapFailure.Unauthorized), coordinator.periodicCheck())
+        }
+    }
+
     @Test fun bootstrapGreetingIsTrimmedAndSurvivesReloadingTheSavedRecord() = runBlocking {
         val config = fetchBootstrap(" \n周叔，您好！\t ")
         val record = BootstrapRecord("scope", config, complete = true)

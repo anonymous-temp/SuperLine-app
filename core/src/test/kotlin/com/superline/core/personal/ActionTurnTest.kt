@@ -87,6 +87,158 @@ class ActionTurnTest {
             phoneAccessibility = { phoneAccessibility }, toolRegistry = registry, serverMemory = memory, cardTrial = cardTrial, actionOwner = { "subject" }, logTiming = timing::add)
     }
 
+    @Test fun r5DailyReportsDispatchAllFieldsAndUseAtomicWriteReceipt() = runTest {
+        val cases = mapOf(
+            "今天用了两片垫，夜里起了两次" to """{"pads":2,"nocturia":2}""",
+            "帮我记一下今天的打卡：夜尿三次，尿垫两片" to """{"pads":2,"nocturia":3}""",
+            "盆底肌练了三组，请记入今天的打卡" to """{"pfmt_sets":3}""",
+            "今日起夜一次，换了三片尿垫" to """{"nocturia":1,"pads":3}""",
+            "今天小便有点疼" to """{"symptoms":"小便有点疼"}""",
+        )
+        for ((words, json) in cases) {
+            val store = Store()
+            val expected = parseObject(json)!!
+            val sent = mutableListOf<JsonObject>()
+            val descriptor = McpToolDescriptor("checkin", "", buildJsonObject {
+                put("type", "object")
+                put("properties", JsonObject((expected.keys + "observed_at").associateWith { buildJsonObject {} }))
+            }, McpAnnotations(readOnlyHint = false))
+            val registry = PersonalToolRegistry {
+                PersonalToolRegistry.snapshot("superline", listOf(descriptor), emptySet(), null, true) { _, _, args ->
+                    sent += args
+                    McpResult("""{"ok":true,"data":{"recorded":${expected.keys.indices.map { it + 1 }},"observed_at":"2026-11-21"}}""")
+                }
+            }
+            agent(store, registry) { _, _ -> text("好的") }.send(words)
+            runCurrent()
+            assertEquals(words, 1, sent.size)
+            val args = sent.single()
+            assertEquals(words, args.wireString("source_text"))
+            assertEquals(expected, JsonObject(args - "observed_at" - "request_id" - "reason" - "source_text"))
+            assertEquals("2026-11-21", args.wireString("observed_at"))
+            assertTrue(store.state.value.messages.last().text.contains("已记入"))
+        }
+        assertNotNull(PatientActions.parse("u", "请记入今天的打卡", time.toLocalDate()).single().clarification)
+    }
+
+    @Test fun r5CheckinConflictAndReadOnlyQuestionsUseStoredValues() = runTest {
+        val calls = mutableListOf<String>()
+        val registry = PersonalToolRegistry {
+            ReadToolTurn(listOf("checkin", "ledger_query").map { ToolSpec(it, "", "{}") }, setOf("checkin")) { c, _ ->
+                calls += c.name
+                if (c.name == "checkin") McpResult("""{"ok":true,"data":{"status":"already_recorded","observed_at":"2026-11-21","existing_items":[{"id":12,"point":"x_pads","value":4}]}}""")
+                else {
+                    assertEquals("2026-11-21", parseObject(c.argsJson)?.wireString("since"))
+                    McpResult("""{"ok":true,"data":{"facts":[{"id":12,"point":"x_pads","value":4,"observed_at":"2026-11-21"}]}}""")
+                }
+            }
+        }
+        val store = Store()
+        val agent = agent(store, registry)
+        for (words in listOf("今天用了两片垫，夜里起了两次", "我今天记过了吗", "今天打过卡没有？",
+            "查查我今天有没有打卡", "今天用垫记了几片？")) {
+            agent.send(words)
+            runCurrent()
+            val answer = store.state.value.messages.last().text
+            assertTrue(answer, "用垫4片" in answer && "起夜2次" !in answer)
+        }
+        assertEquals(listOf("checkin") + List(4) { "ledger_query" }, calls)
+        assertEquals(1, store.state.value.operations.size)
+    }
+
+    @Test fun r5QuestionsConditionalsAndReportedSpeechCannotWrite() {
+        for (words in listOf("我今天记过了吗", "今天用了两片垫吗", "要是今天用了两片垫", "我爸今天用了两片垫",
+            "护士说今天夜尿两次", "今天打算练三组盆底肌", "今天用了两片垫，先别记")) {
+            assertTrue(words, PatientActions.parse("u", words, time.toLocalDate()).isEmpty())
+        }
+        assertEquals("ledger_query", ActionClassifier.readTool("我今天记过了吗"))
+    }
+
+    @Test fun r5DelegatesExplicitPhoneGoalsVerbatim() = runTest {
+        for (goal in listOf("帮我打开手机的时钟 App，定个 12 月 1 日早上 6 点 50 的闹钟，提醒我去抽血",
+            "在手机上设个闹钟提醒我复诊", "用手机时钟定个七点的闹钟，标签写打针", "打开时钟应用，设提醒去抽血")) {
+            val store = Store()
+            agent(store) { _, _ -> text("好的") }.send(goal)
+            runCurrent()
+            assertEquals(goal, goal, store.state.value.tasks.singleOrNull()?.goal)
+            assertFalse(ActionReplyPolicy.medicalCardRequest(goal))
+            assertEquals("闹钟已设置，提醒您抽血。", ActionReplyPolicy.stockCardText("闹钟已设置，提醒您抽血。",
+                ActionReplyPolicy.medicalCardRequest(goal)))
+        }
+    }
+
+    @Test fun r5DelegatesBrowserWithoutWaitingForPhoneAccess() = runTest {
+        val url = "https://85.189.66.192/hospital/clinic?dept=urology"
+        for (goal in listOf("帮我打开 $url 看看泌尿外科这周的专家门诊", "访问 $url 查一下门诊安排",
+            "用浏览器看看 $url 的专家出诊时间", "上网查查泌尿外科这周哪些专家坐诊")) {
+            val store = Store()
+            agent(store, phoneAccessibility = MutableStateFlow(A11yObservation(true, false))) { _, _ -> text("好的") }.send(goal)
+            runCurrent()
+            assertEquals(goal, goal, store.state.value.tasks.singleOrNull()?.goal)
+            assertFalse(requiresPhoneAccess(goal))
+        }
+    }
+
+    @Test fun r5BookingBuildsOneProposalFromDatedServiceAvailability() = runTest {
+        for (words in listOf("帮我约下周二上午的抽血和打针", "请预约下周二早上采血和注射",
+            "下周二上午抽血、打针，请出方案", "给我约下周二最早的验血和注射")) {
+            val calls = mutableListOf<Part.ToolCall>()
+            val registry = PersonalToolRegistry {
+                ReadToolTurn(listOf("sched_constraints", "booking_propose").map { ToolSpec(it, "", "{}") }, setOf("booking_propose")) { c, _ ->
+                    calls += c
+                    if (c.name == "sched_constraints") McpResult("""{"ok":true,"data":{"date":"2026-11-24","available_times":{"lab":["09:30","07:45"],"inject":["14:30","08:15"]}}}""")
+                    else McpResult("""{"ok":true,"card":"card_0123456789ab","data":{"status":"awaiting_confirmation","proposal_id":"prop_0123456789ab"}}""")
+                }
+            }
+            val store = Store()
+            agent(store, registry) { _, _ -> text("好的") }.send(words)
+            runCurrent()
+            assertEquals(words, listOf("sched_constraints", "booking_propose"), calls.map { it.name })
+            assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
+            val items = parseObject(calls.last().argsJson)!!["items"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(mapOf("lab" to "07:45","inject" to "08:15"), items.associate { it.wireString("service") to it.wireString("time") })
+            assertTrue(items.all { it.wireString("date") == "2026-11-24" })
+        }
+        val prior = ActionIntent("p", 0, "booking_propose", words = "约下周二抽血")
+        for (reply in listOf("就约早上第一个号", "最早的号", "早上第一个", "选最早的时段")) {
+            assertNotNull(reply, PatientActions.clarificationAnswer("u", reply, prior))
+        }
+    }
+
+    @Test fun r5EarliestSelectionUsesFreshSlotsAndOneConfirmation() = runTest {
+        for (choice in listOf("就约早上第一个号", "最早的号", "早上第一个", "选最早的时段")) {
+            val store = Store()
+            val sent = mutableListOf<Part.ToolCall>()
+            val registry = PersonalToolRegistry {
+                val names = listOf("booking_propose", "booking_submit", "sched_constraints")
+                ReadToolTurn(names.map { ToolSpec(it, "", "{}") }, names.take(2).toSet()) { c, _ ->
+                    sent += c
+                    when (c.name) {
+                        "sched_constraints" -> McpResult("""{"ok":true,"data":{"date":"2026-11-24","available_times":{"lab":["09:00","08:15"]}}}""")
+                        "booking_propose" -> McpResult("""{"ok":true,"card":"card_0123456789ab","data":{"proposal_id":"prop_0123456789ab"}}""")
+                        else -> McpResult("""{"ok":true,"data":{"status":"declined","proposal_id":"prop_0123456789ab"}}""")
+                    }
+                }
+            }
+            val agent = agent(store, registry) { _, _ -> text("您想约几点？") }
+            agent.send("帮我约下周二抽血")
+            runCurrent()
+            assertTrue(sent.isEmpty())
+            agent.send(choice)
+            runCurrent()
+            assertEquals(choice, listOf("sched_constraints", "booking_propose", "booking_submit"), sent.map { it.name })
+            assertEquals("08:15", parseObject(sent[1].argsJson)!!["items"]!!.jsonArray.single().jsonObject.wireString("time"))
+            assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
+        }
+        val day = time.toLocalDate()
+        for (body in listOf("""{"date":"2026-11-20","available_times":{"lab":["07:00"]}}""",
+            """{"date":"2026-11-21","available_times":{"lab":["14:00"]}}""",
+            """{"date":"2026-11-21","services":{"lab":{"opens":"07:00"}}}""",
+            """{"date":"2026-11-21","truncated":true,"available_times":{"lab":["07:00"]}}""")) {
+            assertNull(ScheduleBinding.availableProposal(parseObject(body)!!, day, setOf("lab"), "上午最早的号"))
+        }
+    }
+
     @Test fun sd01Sd02Sd03Sd16BindMinutesSourceAndIndividualReceipts() = runTest {
         val store = Store()
         val schema = Json.parseToJsonElement("""{"type":"object","properties":{"text":{},"in_minutes":{}}}""").jsonObject
