@@ -55,7 +55,8 @@ internal class LabDocuments(
 
     suspend fun recognise(url: String, file: RequestBody, owner: String, digest: String, active: () -> Boolean): Proposal? {
         if (!active()) return null
-        declines.find(owner, digest)?.let { return Proposal.Finished(it.ref, declineMessage(it.synced)) }
+        // A decline covers only the proposal it was given for: the same photo sent again is read again.
+        val declinedBefore = declines.release(owner, digest) { check(decide(it, "decline").wireString("decision") == "decline") }
         val upload = client.uploadDocument(url, file)
         if (!active()) return null
         val ref = upload.requiredText("proposal_id").also { require(it.length <= 160) }
@@ -85,6 +86,7 @@ internal class LabDocuments(
         val writableRows = items.count { (it as? JsonObject)?.get("writable") == JsonPrimitive(true) }
         val canApprove = (writableCount ?: writableRows) > 0 && writableRows > 0
         val lines = buildList {
+            if (declinedBefore) add(RESENT_AFTER_DECLINE)
             add("来自：$sourceName" + (pages?.let { "（${it} 页）" } ?: ""))
             items.forEach {
                 val item = it as? JsonObject ?: error("Invalid lab item")
@@ -97,7 +99,10 @@ internal class LabDocuments(
                     item.detail("unit")?.let { append(" ").append(it) }
                     item.detail("ref_range")?.let { append("\n参考范围：").append(it) }
                     item.detail("date")?.let { append("\n日期：").append(it) }
-                    append("\n").append(if (writable) "会记下" else "不记，只给你看：${item.readOnlyReason()}")
+                    append("\n").append(
+                        if (writable) item.wireString("qualifier")?.let { "会记下（单子上写的是 $value）" } ?: "会记下"
+                        else "这项先不记：${item.readOnlyReason()}",
+                    )
                 })
             }
             val unmatched = (data["unmatched"] as? JsonArray).orEmpty() + (upload["unmatched"] as? JsonArray).orEmpty()
@@ -108,7 +113,7 @@ internal class LabDocuments(
                     is JsonPrimitive -> entry.takeUnless { it == JsonNull }?.content?.let(::safeConfirmationText)
                     else -> null
                 }
-                detail?.let { add("$it\n不记，只给你看：${(entry as? JsonObject)?.readOnlyReason() ?: "不在要跟踪的项目里"}") }
+                detail?.let { add("$it\n这项先不记：${(entry as? JsonObject)?.readOnlyReason() ?: UNMAPPED_REASON}") }
             }
             if (!canApprove) add("这张单子上没有能记下的项目。")
         }
@@ -147,7 +152,10 @@ internal class LabDocuments(
         ?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
 
     private fun JsonObject.readOnlyReason() = when (wireString("reason")) {
-        "unknown_point" -> "不在要跟踪的项目里"
+        "unknown_point" -> UNMAPPED_REASON
+        "unit_missing" -> "单子上没写单位"
+        "future_date" -> "抽血日期在今天之后"
+        "ambiguous_source_row" -> "单子上有几行都像这一项，没法确认"
         "missing_date" -> "看不出抽血日期"
         "unit_mismatch" -> "单位对不上"
         "unsupported_value" -> "数值的写法认不出"
@@ -159,6 +167,8 @@ internal class LabDocuments(
     }
 
     companion object {
+        const val RESENT_AFTER_DECLINE = "这张单子之前没记，这次重新认了一遍。"
+        const val UNMAPPED_REASON = "还没有这一项的记录位置"
         fun declineMessage(synced: Boolean) =
             if (synced) "好，这张化验单先不记。" else "好，这张化验单先不记。"
     }

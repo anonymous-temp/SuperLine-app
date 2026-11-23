@@ -103,6 +103,8 @@ internal fun PersonalComposer(
     onNativeAttachment: (Uri, String) -> Boolean,
     onLabOutcome: suspend (proposal: String, written: Int?) -> Unit,
     modifier: Modifier = Modifier,
+    sharedPhoto: SharedLabPhoto? = null,
+    onSharedPhotoDone: (SharedLabPhoto) -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = MikaTheme.colors
@@ -116,6 +118,10 @@ internal fun PersonalComposer(
     var attachmentSheet by rememberSaveable { mutableStateOf(false) }
     val attachments = rememberAttachmentFlow(installation, onNativeAttachment, onLabOutcome)
     val quickActions = patientQuickActions(attachments.quickActions)
+    // A photo shared in from another app is read exactly like one picked from the album.
+    LaunchedEffect(sharedPhoto) {
+        sharedPhoto?.let { shared -> attachments.pickShared(shared.uri, "") { onSharedPhotoDone(shared) } }
+    }
     val mode = layout.forDraft(text)
     var insertion by remember { mutableStateOf<VoiceDraft?>(null) }
     var handsFree by remember { mutableStateOf(false) }

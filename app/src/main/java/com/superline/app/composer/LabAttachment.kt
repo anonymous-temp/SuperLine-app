@@ -27,7 +27,7 @@ private const val MAX_EDGE = 2000
 private const val JPEG_QUALITY = 85
 
 private val documents = mapOf("pdf" to "application/pdf", "docx" to DOCX, "txt" to "text/plain")
-private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif", "bmp")
+internal val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif", "bmp")
 
 internal class UnsupportedLabAttachment : IOException()
 internal class LabAttachmentTooLarge : IOException()

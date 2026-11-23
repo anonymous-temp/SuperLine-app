@@ -460,6 +460,7 @@ private fun MikaRoot(
     var openPersonalTasks by rememberSaveable { mutableStateOf(false) }
     fun openPersonalChat() = nav.show(Route.Personal)
     var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharedPersonalPhoto by remember { mutableStateOf<com.superline.app.composer.SharedLabPhoto?>(null) }
     var filesFromDrawer by rememberSaveable { mutableStateOf(false) }
     var filesConversation by rememberSaveable { mutableStateOf<String?>(null) }
     // 从设置页「重新配对」进来时先回到配对一步
@@ -514,6 +515,19 @@ private fun MikaRoot(
                 openPersonalChat()
                 sharedPersonalText = draft.text
                 true
+            } else if (draft.image != null && com.superline.app.composer.SharedLabRoute.takesLabPath(
+                    medical,
+                    com.superline.app.composer.attachmentTarget(true, com.superline.app.bootstrap.ManagedConfig.documents(context)),
+                    draft.image.fileName,
+                )
+            ) {
+                // Super-Line: A shared photo goes to the patient chat's lab path, not the general task agent.
+                val copy = app.sharedDrafts.imageFile(draft.image.fileName)?.takeIf { it.isFile }
+                if (copy == null) false else {
+                    openPersonalChat()
+                    sharedPersonalPhoto = com.superline.app.composer.SharedLabPhoto(android.net.Uri.fromFile(copy), draft.image.fileName)
+                    true
+                }
             } else {
                 app.chat.openSharedDraft(draft, inCurrentConversation = sharedDraft.inCurrentConversation && nav.current == Route.Chat)
                     .also { if (it) openRegularChat() }
@@ -676,6 +690,11 @@ private fun MikaRoot(
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                             sharedText = sharedPersonalText,
                             onSharedTextConsumed = { sharedPersonalText = null },
+                            sharedPhoto = sharedPersonalPhoto,
+                            onSharedPhotoDone = { shared ->
+                                if (sharedPersonalPhoto == shared) sharedPersonalPhoto = null
+                                app.sharedDrafts.discard(com.wangzan101.mika.chat.SharedDraftImage(shared.fileName, "", 0))
+                            },
                             // Super-Line: Keep ordinary picks in the native attachment work area.
                             onNativeAttachment = { uri, caption ->
                                 app.chat.openAttachmentDraft(uri.toString(), caption).also { opened ->

@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class LabDecline(val ref: String, val synced: Boolean = false)
 
-/** Retain the decision for the exact uploaded bytes and retry the original reference until acknowledged. */
+/** Retain each decline until the server acknowledges it; it never blocks recognising the same bytes again. */
 internal class LabDeclines(
     private val load: (String) -> Map<String, LabDecline>,
     private val save: (String, Map<String, LabDecline>) -> Unit,
@@ -23,6 +23,26 @@ internal class LabDeclines(
         if (digest in entries) return
         save(owner, entries + (digest to LabDecline(ref)))
         wake()
+    }
+
+    /**
+     * Forget the retained decision for these bytes so the same photo is recognised afresh: a decline only ever
+     * covers the one proposal it was given for. A decision the server has not seen yet is delivered first on a
+     * best-effort basis. Returns true when a decision had been recorded.
+     */
+    suspend fun release(owner: String, digest: String, submit: suspend (String) -> Unit): Boolean = syncLock.withLock {
+        val entry = synchronized(this) { load(owner)[digest] } ?: return@withLock false
+        if (!entry.synced) {
+            try {
+                submit(entry.ref)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Offline: the old proposal simply stays open on the server and the new upload reuses it.
+            }
+        }
+        synchronized(this) { save(owner, load(owner) - digest) }
+        true
     }
 
     suspend fun flush(owner: String, active: () -> Boolean, submit: suspend (String) -> Unit) = syncLock.withLock {
