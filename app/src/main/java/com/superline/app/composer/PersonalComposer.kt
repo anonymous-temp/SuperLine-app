@@ -208,7 +208,9 @@ internal fun PersonalComposer(
         focus.clearFocus()
         attachmentSheet = !attachmentSheet
     }
-    val shape = MikaShapes.Pill
+    // Super-Line: A pill's corner radius grows with its height and cuts into the first character and the send
+    // button of the tall text box. The text box keeps the corner of the one-line bar.
+    val shape = if (mode == ComposerLayout.Text) TextBoxShape else MikaShapes.Pill
     val voiceGesture = if (hold != null && mode == ComposerLayout.Voice && !attachments.busy) {
         Modifier.composerHold(hold, sendOnRelease = true)
     } else Modifier
@@ -333,6 +335,9 @@ internal fun PersonalComposer(
     hold?.let { VoiceSheetHost(it, onPickSpeech) }
 }
 
+/** Half the height of the one-line bar, so both layouts share one corner. */
+private val TextBoxShape = RoundedCornerShape(26.dp)
+
 @Composable
 private fun MessageField(
     value: TextFieldValue,
@@ -346,7 +351,7 @@ private fun MessageField(
     BasicTextField(
         value = value,
         onValueChange = onValue,
-        modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp)
+        modifier = modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp)
             .semantics { contentDescription = "发消息" }.testTag("personal-message-field"),
         textStyle = MikaType.Body.copy(color = colors.ink),
         cursorBrush = SolidColor(colors.accent),
