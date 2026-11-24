@@ -293,10 +293,11 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 val current = run?.state?.value
                 val pair = when (current) {
                     // Super-Line: Without the model's own words the status line names the step as the step list does.
-                    // A tool without a label leaves the line empty (the card then shows the task's title), never its id.
+                    // A step with no words of its own leaves the line empty (the card then shows the task's title):
+                    // a bare tool id such as phone_list_elements is not a status.
                     is TaskState.Running -> "running" to (current.narration ?: current.reason
-                        ?: current.tool?.let(stepLabels::label)?.takeIf { it != current.tool }
-                        ?: current.note.takeIf { it != current.tool }.orEmpty())
+                        ?: current.tool?.let(stepLabels::label)?.takeUnless(::isToolId)
+                        ?: current.note.takeUnless(::isToolId).orEmpty())
                     is TaskState.WaitingInput -> "needs_you" to current.prompt
                     is TaskState.WaitingConfirmation -> "needs_you" to "需要你确认，点开任务处理"
                     is TaskState.WaitingTakeover -> "needs_you" to current.message
@@ -338,6 +339,9 @@ internal fun personalMemoryText(items: List<MemoryItem>, max: Int = PERSONAL_MEM
     }
     return out.toString()
 }
+
+/** An identifier (letters, digits, `_`, `.`, `-`) rather than words to read. */
+private fun isToolId(text: String) = text.isNotEmpty() && text.all { it.isLetterOrDigit() && it.code < 128 || it in "_.-" }
 
 internal const val PERSONAL_INFERRED_MARK = "(小茵自己归纳的,不是用户说的)"
 private const val PERSONAL_MEMORY_ITEMS = 40
