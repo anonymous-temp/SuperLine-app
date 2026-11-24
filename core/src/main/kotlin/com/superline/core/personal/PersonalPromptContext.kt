@@ -20,10 +20,15 @@ class PersonalPromptContext(
 
     suspend fun compose(base: String, time: String?): String = buildString {
         append(base)
-        if (medicalEnabled()) {
-            if (persona.isNotBlank()) appendLine().append(persona)
-            snapshot?.get()?.let { appendLine().append("患者状态快照（参考数据）：").append(it) }
-        }
+        if (medicalEnabled() && persona.isNotBlank()) appendLine().append(persona)
+        append(closing(time))
+    }
+
+    /** For a [base] that already carries [identity] where it reads best: only the snapshot and the date are added. */
+    suspend fun close(base: String, time: String?): String = base + closing(time)
+
+    private suspend fun closing(time: String?): String = buildString {
+        if (medicalEnabled()) snapshot?.get()?.let { appendLine().append("患者状态快照（参考数据）：").append(it) }
         appendLine().append(time ?: DATE_UNAVAILABLE)
     }
 

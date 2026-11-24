@@ -119,6 +119,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
         managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
         actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
+        // Super-Line: With no persona in force the managed chat still answers to the product's assistant name.
+        assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },
         // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
         onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
         logTiming = { android.util.Log.d("SuperLineTurn", it) },
