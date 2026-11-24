@@ -118,8 +118,7 @@ class CapsuleController(
     private val takeoverQueue: TakeoverQueue,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    // Super-Line: Use the current layer for narration and the text handoff.
-    private val model = CapsuleModel(::reasonLabel) { MedicalLayer.isEnabled(context) }
+    private val model = CapsuleModel(::reasonLabel)
     private val flags = FeatureFlags.get(context)
     /** 任务结束后留在后台运行的那一页(没有任务时胶囊说它,卡片里能看画面、关掉)。 */
     private val keeper get() = (context.applicationContext as MikaApp).pageKeeper
@@ -367,13 +366,11 @@ class CapsuleController(
             else combine(all.map { r ->
                 // 此刻在操作画面:有自己的虚拟屏,或正在用内置浏览器(卡片据此选任务卡片还是对话卡片)
                 combine(r.state, r.takeoverStage, r.activities, r.displayId, r.webOpen) { s, st, acts, display, web ->
-                    // Super-Line: Use the public task label and failure summary in the floating view.
+                    // Super-Line: Use the public task label in the floating view.
                     val task = (context.applicationContext as MikaApp).managedPersonalTask(r.conversationId)
                     val goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: r.goal
-                    val status = if (task != null && s is TaskState.Failed)
-                        s.copy(reason = com.superline.app.personal.managedTaskFailure(s.reason, task.goal).summary) else s
                     CapsuleRun(
-                        r.key, r.conversationId, status, st, goal, exchange(r, status, acts).copy(goal = goal),
+                        r.key, r.conversationId, s, st, goal, exchange(r, s, acts).copy(goal = goal),
                         runId = r.runId.value, onScreen = display >= 0 || web,
                     )
                 }.combine(r.steers) { c, steers -> c.copy(steers = steers) }
@@ -390,8 +387,7 @@ class CapsuleController(
 
     private fun exchange(r: TaskRun, s: TaskState, acts: List<RunEvent.Activity>): Exchange {
         val before = exchanges[r.key] ?: Exchange(r.goal, emptyList(), ExchangeStatus.Working, live = true)
-        // Super-Line: Embedded views use the same patient-facing task projection.
-        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label, MedicalLayer.isEnabled(context)).also { exchanges[r.key] = it }
+        return ChatViewModel.reduce(before.copy(activities = acts), s, ::appLabel, toolLabels::label).also { exchanges[r.key] = it }
     }
 
     private fun render(s: Snapshot) {
@@ -846,7 +842,7 @@ class CapsuleController(
                 val turns = runCatching { ConversationStore.shared(context).turns(id) }.getOrDefault(emptyList())
                 turns to turns.takeLast(n).mapNotNull { it.runId }.filter { it !in known }.associateWith(::placesIn)
             }
-            // Super-Line: Reopening a delegated thread keeps the same public title and summary.
+            // Super-Line: Reopening a delegated thread keeps the same public title.
             val app = context.applicationContext as MikaApp
             val title = withContext(Dispatchers.IO) { app.managedConversationTitle(id, ConversationStore.shared(context).title(id)) }
             placesOf += found
@@ -854,11 +850,8 @@ class CapsuleController(
             pastTitle = title
             val task = app.managedPersonalTask(id)
             past = turns.mapIndexed { i, turn ->
-                val shown = if (task != null && i == 0) turn.copy(
-                    userText = com.superline.core.personal.managedTaskTitle(task.title, task.goal),
-                    outcome = if (turn.status == "failed")
-                        com.superline.app.personal.managedTaskFailure(turn.outcome, task.goal).summary else turn.outcome,
-                ) else turn
+                val shown = if (task != null && i == 0)
+                    turn.copy(userText = com.superline.core.personal.managedTaskTitle(task.title, task.goal)) else turn
                 PastTurn(shown, turn.runId?.let(placesOf::get).orEmpty())
             }
             rebuildThread()

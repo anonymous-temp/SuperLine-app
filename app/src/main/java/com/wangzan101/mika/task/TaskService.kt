@@ -750,9 +750,7 @@ class TaskService : Service() {
     }
 
     private fun progressNotification(run: TaskRun, state: TaskState): Notification {
-        val (_, text) = describe(state, patientFacing = com.superline.app.MedicalLayer.isEnabled(this)) {
-            ConfirmationNotifier.appLabel(this, it)
-        }
+        val (_, text) = describe(state) { ConfirmationNotifier.appLabel(this, it) }
         val warning = run.muteFailedFor?.let { "\n" + tr(R.string.task_may_make_sound) }.orEmpty() +
             (if (state is TaskState.WaitingTakeover && !takeoverFirst(run)) "\n$TAKEOVER_QUEUED" else "")
         // Super-Line: Personal delegation has a separate notification title.
@@ -911,7 +909,7 @@ class TaskService : Service() {
     }
 
     private suspend fun prepareResult(run: TaskRun, end: TaskState, deliveryId: String) {
-        val (title, text) = describeResult(run, end)
+        val (title, text) = describe(end)
         val peer = run.channelPeer ?: ChannelPeer(LocalChannel.ID, "phone-owner", run.conversationId)
         ResultDelivery.prepare(outbox, channelFor(peer, run.triggerWindowKey != null), peer,
             Delivery.Result(deliveryId, run.conversationId, text, title = title), run.sharedFiles.value)
@@ -919,7 +917,7 @@ class TaskService : Service() {
 
     private suspend fun notifyResult(run: TaskRun, end: TaskState, deliveryId: String): DeliveryState {
         prepareResult(run, end, deliveryId)
-        val (title, text) = describeResult(run, end).let { plain ->
+        val (title, text) = describe(end).let { plain ->
             val streak = failureStreak(run, end) ?: return@let plain
             tr(R.string.trigger_failed_streak, streak) to "${plain.second}\n${tr(R.string.trigger_failed_streak_hint)}"
         }
@@ -931,14 +929,6 @@ class TaskService : Service() {
         val sinceReady = if (run.resultReadyAtMs > 0) finished - run.resultReadyAtMs else -1
         Log.i(TAG, "result $delivered: delivery ${finished - started} ms, since ready $sinceReady ms")
         return delivered
-    }
-
-    // Super-Line: Use the same public failure summary in chats and local notifications.
-    private fun describeResult(run: TaskRun, end: TaskState): Pair<String, String> {
-        val plain = describe(end, patientFacing = com.superline.app.MedicalLayer.isEnabled(this))
-        if (end !is TaskState.Failed) return plain
-        val task = (application as com.wangzan101.mika.MikaApp).managedPersonalTask(run.conversationId) ?: return plain
-        return plain.first to com.superline.app.personal.managedTaskFailure(end.reason, task.goal).summary
     }
 
     /**
@@ -1252,16 +1242,9 @@ class TaskService : Service() {
         }
 
         /** 通知的标题和正文;[appLabel] 把包名换成 App 名。 */
-        internal fun describe(
-            state: TaskState,
-            patientFacing: Boolean = false,
-            appLabel: (String) -> String = { it },
-        ): Pair<String, String> = when (state) {
+        internal fun describe(state: TaskState, appLabel: (String) -> String = { it }): Pair<String, String> = when (state) {
             TaskState.Idle -> "Super-Line" to ""
-            // Super-Line: Task notifications display the same status as the task card.
-            is TaskState.Running -> tr(R.string.task_running) to (if (patientFacing)
-                com.superline.app.progress.PatientProgressText.running(state)
-            else state.progress?.let(StatusCopy::progress) ?: when {
+            is TaskState.Running -> tr(R.string.task_running) to (state.progress?.let(StatusCopy::progress) ?: when {
                 state.step == 0 -> state.note
                 else -> tr(R.string.task_step_note, state.step, state.note).trimEnd(':', ' ')
             })
@@ -1277,7 +1260,7 @@ class TaskService : Service() {
             is TaskState.Succeeded ->
                 if (!state.doubtful) tr(R.string.task_done) to state.answer
                 else tr(R.string.chat_unverified) to (state.note?.let { tr(R.string.task_reason, it) + "\n" }.orEmpty() + state.answer)
-            is TaskState.Failed -> tr(R.string.task_not_done) to if (patientFacing) com.superline.app.progress.PatientProgressText.failure(state.reason) else state.reason
+            is TaskState.Failed -> tr(R.string.task_not_done) to state.reason
             TaskState.Cancelled -> tr(R.string.task_stopped) to tr(R.string.task_stopped_body)
         }
     }

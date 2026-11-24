@@ -51,13 +51,9 @@ fun PersonalTask.displayTitle(): String =
     if (com.superline.app.bootstrap.ManagedInstallation.enabled) com.superline.core.personal.managedTaskTitle(title, goal)
     else title
 
-fun PersonalTask.displayDetail(context: Context): String {
-    val shown = if (detailSystemType == "task_amendment" && detail.startsWith("补充：")) {
+fun PersonalTask.displayDetail(context: Context): String =
+    if (detailSystemType == "task_amendment" && detail.startsWith("补充：")) {
         context.getString(R.string.personal_system_task_amendment, detail.removePrefix("补充："))
     } else personalSystemText(context, detailSystemType, detail)
-    // Super-Line: Old running records have no type marker and can contain raw model progress.
-    return if (com.superline.app.MedicalLayer.isEnabled(context))
-        com.superline.app.progress.PatientProgressText.storedDetail(this, shown) else shown
-}
 
 fun PersonalTask.displayResult(context: Context): String? = result?.let { personalSystemText(context, resultSystemType, it) }

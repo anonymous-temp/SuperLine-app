@@ -454,7 +454,6 @@ private fun MikaRoot(
     // Super-Line: The managed drawer uses the last accepted phone handoff and live accessibility.
     val personalState = if (managed || medical) app.personal.state.collectAsState().value else null
     val medicalTasks = personalState?.tasks.orEmpty().takeIf { medical }.orEmpty()
-    val medicalTaskDetail = medicalTasks.any { it.conversationId == chatUi.conversationId }
     fun openRegularChat() = nav.show(Route.Chat)
     // Super-Line: Open the existing task history from Advanced settings.
     var openPersonalTasks by rememberSaveable { mutableStateOf(false) }
@@ -658,7 +657,6 @@ private fun MikaRoot(
                 }) else null,
                 onPersonalChat = if (medical || nav.current == Route.Chat && managed) ::openPersonalChat else null,
                 medical = medical,
-                delegatedTaskIds = medicalTasks.map { it.conversationId }.toSet(),
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
@@ -736,8 +734,8 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
-                            onReturnToPersonal = if (medicalTaskDetail) ::openPersonalChat else null,
-                            taskDetail = medicalTaskDetail,
+                            // Super-Line: A Mika chat opened with the medical layer on is a full chat, with a way back to 小茵.
+                            onReturnToPersonal = if (medical) ::openPersonalChat else null,
                             delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
                                 com.superline.core.personal.managedTaskTitle(task.title, task.goal)
                             },
@@ -888,10 +886,9 @@ private fun MikaRoot(
         }
         Route.Run -> {
             val id = runId
-            val vm = remember(id, medical) { id?.let { RunTimelineViewModel(
+            val vm = remember(id) { id?.let { RunTimelineViewModel(
                     RunStore(context), it, resolveMemory = app.chat::usedMemoryTexts,
                     alive = { run -> app.taskState.runs.value.any { r -> r.runId.value == run } },
-                    patientFacing = medical,
                     managedTask = { app.managedRunTask(it) },
                 ) } }
             if (vm != null) RunTimelineScreen(vm, back) else LaunchedEffect(Unit) { nav.back() }

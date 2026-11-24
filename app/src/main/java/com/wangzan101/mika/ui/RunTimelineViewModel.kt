@@ -100,8 +100,7 @@ class RunTimelineViewModel(
      * 页面不为它一直按秒重读。
      */
     private val alive: (runId: String) -> Boolean = { false },
-    // Super-Line: The medical display uses patient-facing activity labels.
-    val patientFacing: Boolean = false,
+    // Super-Line: A task handed off by the personal assistant is headed by its public name.
     private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
 ) {
     fun load(): TimelineUi {
@@ -113,13 +112,11 @@ class RunTimelineViewModel(
         val startMs = summary?.startedAtMs ?: events.first().atMs
         val endMs = summary?.endedAtMs ?: ended?.atMs
         val metrics = RunMetrics.of(events, runId)
-        // Super-Line: Show the public task name and omit criteria that repeat the execution prompt.
         val task = managedTask()
-        val criteria = summary?.criteria?.takeIf { it.isNotEmpty() }
-            ?: events.filterIsInstance<RunEvent.Criteria>().lastOrNull()?.criteria.orEmpty()
         val header = TimelineHeader(
             goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: summary?.goal ?: started?.goal.orEmpty(),
-            criteria = if (task == null) criteria else com.superline.app.personal.safeTaskDetails(criteria, task.goal),
+            criteria = summary?.criteria?.takeIf { it.isNotEmpty() }
+                ?: events.filterIsInstance<RunEvent.Criteria>().lastOrNull()?.criteria.orEmpty(),
             outcome = outcomeLabel(summary?.outcome ?: ended?.outcome,
                 summary?.judged ?: events.filterIsInstance<RunEvent.OutcomeJudged>().lastOrNull()?.outcome),
             outcomeTone = outcomeTone(summary?.outcome ?: ended?.outcome,
@@ -139,7 +136,7 @@ class RunTimelineViewModel(
             usedMemory = resolveMemory(events.filterIsInstance<RunEvent.MemoryUsed>().lastOrNull()?.ids.orEmpty()),
             metrics = metrics,
         )
-        return TimelineUi.Ready(header, steps(events, toolLabels::label, patientFacing))
+        return TimelineUi.Ready(header, steps(events, toolLabels::label))
     }
 
     fun screen(screenshotId: Int): File? = store.screen(runId, screenshotId)
@@ -150,11 +147,7 @@ class RunTimelineViewModel(
         const val SAID_MAX = 80
 
         /** 按步号归组;没有步号的事件(核查、确认、接管、障碍)挂在它之前最近的一步上。 */
-        internal fun steps(
-            events: List<RunEvent>, toolLabel: (String) -> String = { it }, patientFacing: Boolean = false,
-        ): List<TimelineStep> {
-            // Super-Line: Historical events can contain names absent from the current catalogue.
-            fun label(name: String) = toolLabel(name).let { if (patientFacing) com.superline.app.progress.PatientProgressText.label(it) else it }
+        internal fun steps(events: List<RunEvent>, toolLabel: (String) -> String = { it }): List<TimelineStep> {
             val rows = LinkedHashMap<Int, TimelineStep>()
             val modelTimes = mutableMapOf<Int, Long>()
             val retryTimes = mutableMapOf<Int, Long>()
@@ -170,12 +163,11 @@ class RunTimelineViewModel(
                     if (e.retryWaitMs > 0) retryTimes[e.step] = retryTimes.getOrDefault(e.step, 0) + e.retryWaitMs
                     if (e.acted) {
                         val row = at(e.step)
-                        // Super-Line: Keep only the step action on the patient timeline.
-                        val said = if (patientFacing) "" else listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                        val said = listOf(row.said, e.text.trim()).filter { it.isNotEmpty() }.joinToString(" ")
                         rows[e.step] = row.copy(
                             said = said,
-                            tool = e.tool?.let(::label) ?: row.tool,
-                            detail = if (patientFacing) null else e.argsJson?.let(::detailOf) ?: row.detail,
+                            tool = e.tool?.let(toolLabel) ?: row.tool,
+                            detail = e.argsJson?.let(::detailOf) ?: row.detail,
                         )
                     }
                 }
@@ -191,10 +183,9 @@ class RunTimelineViewModel(
                 is RunEvent.Media -> at(e.step).let { rows[e.step] = it.copy(screenshotId = it.screenshotId ?: e.mediaId) }
                 is RunEvent.Activity -> {
                     val row = at(e.step)
-                    val target = if (patientFacing) com.superline.app.progress.PatientProgressText.activity(e).target else e.target
-                    val next = TimelineActivity(e.kind, label(e.label), target, e.effect, obsIds = e.obsIds)
+                    val next = TimelineActivity(e.kind, toolLabel(e.label), e.target, e.effect, obsIds = e.obsIds)
                     val last = row.activities.lastOrNull()
-                    val activities = if (e.kind == "observe" && last?.kind == "observe" && last.target == target) {
+                    val activities = if (e.kind == "observe" && last?.kind == "observe" && last.target == e.target) {
                         row.activities.dropLast(1) + last.copy(count = last.count + 1, obsIds = (last.obsIds + e.obsIds).distinct())
                     } else row.activities + next
                     rows[e.step] = row.copy(activities = activities)

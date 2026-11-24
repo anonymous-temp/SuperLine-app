@@ -209,13 +209,11 @@ fun ChatScreen(
     recommendations: RecommendedTaskStore? = null,
     openReport: (String) -> Unit = {},
     openPlayback: (String) -> Unit = {},
+    // Super-Line: With the medical layer on, the way back from a Mika chat to 小茵's chat.
     onReturnToPersonal: (() -> Unit)? = null,
-    // Super-Line: Delegated task detail accepts answers and live steering.
-    taskDetail: Boolean = false,
     // Super-Line: The opening turn of a delegated conversation has a public label.
     delegatedTaskTitle: String? = null,
 ) {
-    val taskOnly = taskDetail
     val recommendationStore = recommendations
         ?: (LocalContext.current.applicationContext as? MikaApp)?.recommendedTasks
     val recommendedTasksFlow = remember(recommendationStore) {
@@ -400,7 +398,7 @@ fun ChatScreen(
                     )
                 },
             ) {
-                if (!taskOnly && ui.exchanges.isEmpty() && ui.blocked == null) {
+                if (ui.exchanges.isEmpty() && ui.blocked == null) {
                     item("empty") {
                         EmptyState(ui.conversationId, recommendedTasks, Modifier.fillParentMaxHeight()) { prompt ->
                             if (input.isEmpty()) vm.input(prompt) else pendingExample = prompt
@@ -415,7 +413,7 @@ fun ChatScreen(
                         i, ex, ui.conversationId, ui.takeoverStage, vm, reduceMotion, backgroundNote, openRun, loadSource, openSource, kept,
                         highlightKey = highlightKey,
                         tokens = ConversationTokens.turn(metrics, includeSideCalls = cost != null), cost = cost,
-                        recover = if (taskOnly) null else { resume ->
+                        recover = { resume ->
                             val label = if (resume) R.string.chat_resume_request else R.string.chat_restart_request
                             vm.send(context.getString(label, ex.goal), check)
                         },
@@ -465,8 +463,7 @@ fun ChatScreen(
                     GlassSurface(backdrop = backdrop) {
                         Text(delegatedTaskTitle ?: ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
                     }
-                    if (onReturnToPersonal != null) TextButton(onClick = onReturnToPersonal) { Text("回到小茵") }
-                    else GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
+                    GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
                         Box(
                             Modifier.fillMaxSize().clip(CircleShape)
                                 .clickable(enabled = vm.canSwitch(), onClickLabel = stringResource(R.string.chat_new), onClick = { vm.newConversation() })
@@ -478,12 +475,22 @@ fun ChatScreen(
                     }
                 }
             }
+            // Super-Line: The bar above stays Mika's own; the way back to 小茵 sits in a row of its own under it.
+            if (onReturnToPersonal != null) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.CenterEnd) {
+                    GlassSurface(backdrop = backdrop) {
+                        Text(
+                            "回到小茵",
+                            Modifier.clickable(onClickLabel = "回到小茵", onClick = onReturnToPersonal)
+                                .padding(horizontal = 14.dp, vertical = 6.dp).testTag("return-to-personal"),
+                            style = MikaType.Label, color = c.accent, maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
 
-        if (taskOnly && ui.composer == ComposerMode.Idle) {
-            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)
-                .onSizeChanged { composerHeight = it.height })
-        } else Composer(
+        Composer(
             Modifier.align(Alignment.BottomCenter).behindMenu(menuOpen) { lift.value }.onSizeChanged { composerHeight = it.height },
             backdrop = backdrop,
             text = input,
@@ -491,11 +498,10 @@ fun ChatScreen(
             onText = vm::input,
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
-            onSend = { vm.send(input, check, forceSteer = taskOnly) },
-            // Super-Line: Teaching remains available in the original mode.
-            onTeach = if (!taskOnly && ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
+            onSend = { vm.send(input, check) },
+            onTeach = if (ui.composer == ComposerMode.Idle) ({ onOpenTeach(input.trim()) }) else null,
             onStop = vm::cancel,
-            queued = if (taskOnly) emptyList() else ui.queued,
+            queued = ui.queued,
             onGuideQueued = { id ->
                 if (!vm.guideQueued(id, check)) Toast.makeText(context, context.getString(R.string.follow_up_already_started), Toast.LENGTH_SHORT).show()
             },
@@ -505,7 +511,7 @@ fun ChatScreen(
             },
             onEditQueued = { id -> vm.editQueued(id)?.let { editRequest++ } },
             onStartQueued = vm::startQueued,
-            attachPanel = if (!taskOnly && ui.attachEnabled) ({
+            attachPanel = if (ui.attachEnabled) ({
                 androidx.compose.runtime.key(ui.conversationId) {
                     AttachPanelHost(ui.attachments, onPicked = { vm.attach(it, ui.conversationId) }, onToggle = vm::toggleAttachment,
                         onDeviceFiles = if (com.wangzan101.mika.settings.FeatureFlags.get(context).deviceFiles()) ({
@@ -513,8 +519,8 @@ fun ChatScreen(
                         }) else null)
                 }
             }) else null,
-            attachBlocked = !taskOnly && ui.attachEnabled && !ui.importing && ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Steer,
-            attachments = if (taskOnly) emptyList() else ui.attachments,
+            attachBlocked = ui.attachEnabled && !ui.importing && ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Steer,
+            attachments = ui.attachments,
             importing = ui.importing,
             rejected = ui.rejectedAttachments,
             overLimit = ui.overLimit,
@@ -527,7 +533,7 @@ fun ChatScreen(
             // Super-Line: The composer supplies the final draft with speech inserted at the starting cursor.
             onVoiceSend = { draft ->
                 vm.input(draft)
-                vm.send(draft, check, forceSteer = taskOnly)
+                vm.send(draft, check)
             },
             onPickSpeech = openSpeechModel,
             steerTarget = null,
@@ -583,9 +589,9 @@ fun ChatScreen(
         // 已经答完的一轮还能从这里分支
         menu?.let { m ->
             val pending = withdrawableSteer(ui.exchanges, m.key)
-            val canEdit = !taskOnly && input.isBlank() && ui.quote == null && ui.attachments.isEmpty() && !ui.importing
-            val branchTurn = if (taskOnly) null else vm.branchTurn(m.key)
-            val retryTurn = if (taskOnly) null else vm.retryTurn(m.key)
+            val canEdit = input.isBlank() && ui.quote == null && ui.attachments.isEmpty() && !ui.importing
+            val branchTurn = vm.branchTurn(m.key)
+            val retryTurn = vm.retryTurn(m.key)
             MessageMenu(
                 m, progress = { lift.value },
                 // Super-Line: Clipboard exports of assistant replies redact managed credentials.
@@ -595,7 +601,7 @@ fun ChatScreen(
                     } else m.text
                     copyMessage(context, text)
                 } },
-                onQuote = if (taskOnly) null else ({ closeMenu { vm.quote(m.from, m.text) } }),
+                onQuote = { closeMenu { vm.quote(m.from, m.text) } },
                 onSelect = {
                     closeMenu {
                         selecting = m.key
@@ -817,8 +823,7 @@ private fun LazyListScope.exchange(
     joined.forEach(::steer)
     ex.draft?.takeIf(String::isNotBlank)?.let { draft -> item("d$index") { DraftText(draft, ex.waitingForModel) } }
     waiting.forEach(::steer)
-    // Super-Line: Run metrics are available from More details in the patient timeline.
-    val receipt = if (delegatedTaskTitle == null && (ex.steps.isNotEmpty() || ex.recordedRun != null)) {
+    val receipt = if (ex.steps.isNotEmpty() || ex.recordedRun != null) {
         // Super-Line: Token counts and cost are developer detail; the managed installation keeps only steps and time.
         val usage = if (com.superline.app.bootstrap.ManagedInstallation.enabled) ""
             else listOfNotNull(tokens?.let(ChatTokensCopy::amount), cost?.let(ChatTokensCopy::cost)).joinToString(" · ")
@@ -826,12 +831,9 @@ private fun LazyListScope.exchange(
     } else ""
     item("r$index") {
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
-            // Super-Line: A managed failure stays readable in its delegated conversation, including from the drawer.
-            val failure = if (delegatedTaskTitle != null && ex.status is ExchangeStatus.Failed)
-                com.superline.app.personal.managedTaskFailure(ex.status.reason, ex.goal) else null
             StatusCard(ex.status, stage, vm, ex.recordedRun, loadSource, openSource, openRun, "r$index",
                 recover = recover, goal = delegatedTaskTitle ?: ex.goal, receipt = receipt, openReport = openReport,
-                openPlayback = openPlayback, managedFailure = failure)
+                openPlayback = openPlayback, delegated = delegatedTaskTitle != null)
         }
     }
     // 这一轮结束后留在后台运行的那一页:还开着是绿色一行(能关),关了是一句原因
@@ -931,7 +933,7 @@ private val ChatThumbWidth = 110.dp
 
 /** 正在生成的回答:和完成后的回答一样放在淡灰底上。 */
 @Composable
-private fun DraftText(text: String, generating: Boolean) {
+internal fun DraftText(text: String, generating: Boolean) {
     MarkdownText(
         text, AnswerText.copy(color = MikaTheme.colors.ink),
         Modifier.fillMaxWidth().padding(bottom = 12.dp).answerSurface(), streaming = generating,
@@ -1199,7 +1201,8 @@ private fun StatusCard(
     key: String,
     recover: ((Boolean) -> Unit)? = null,
     goal: String, receipt: String, openReport: (String) -> Unit, openPlayback: (String) -> Unit,
-    managedFailure: com.superline.app.personal.ManagedTaskFailure? = null,
+    // Super-Line: A task handed off by the personal assistant; its failure may add the pointer to phone setup.
+    delegated: Boolean = false,
 ) {
     when (status) {
         ExchangeStatus.Working -> Unit
@@ -1266,15 +1269,12 @@ private fun StatusCard(
             }
         }
         is ExchangeStatus.Failed -> Column(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 12.dp)) {
-            if (managedFailure != null) {
-                com.superline.app.personal.ManagedTaskFailureContent(managedFailure)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
-                    Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
-                }
-                Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
+                Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
             }
+            Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
+            if (delegated) com.superline.app.personal.PhoneSetupPointer(status.reason, Modifier.padding(top = 4.dp))
             if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }

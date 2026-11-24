@@ -258,10 +258,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
     }
 
-    // Super-Line: Patient-facing names of the steps a task took, for the report of an interrupted task.
-    private val patientLabels by lazy {
-        com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools(), patientFacing = true)
-    }
+    // Super-Line: The names of the steps a task took, for the report of an interrupted task.
+    private val stepLabels by lazy { com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools()) }
 
     private suspend fun refresh() {
         state.value.tasks.filter { it.needsRefresh }.forEach { task ->
@@ -276,7 +274,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                         try { com.wangzan101.mika.record.RunStore(app).reader().events(id) }
                         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                     }.orEmpty()
-                    val report = com.superline.app.personal.interruptedTaskReport(events, patientLabels::label)
+                    val report = com.superline.app.personal.interruptedTaskReport(events, stepLabels::label)
                     agent.updateTask(task.id, report.status, result = report.text, serverTime = managed?.serverTime())
                     return@forEach
                 }
@@ -293,10 +291,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 val run = app.taskState.run(task.conversationId)
                 val current = run?.state?.value
                 val pair = when (current) {
-                    // Super-Line: Give active task cards and historical task details the same status text.
-                    is TaskState.Running -> "running" to if (medical)
-                        com.superline.app.progress.PatientProgressText.running(current)
-                    else (current.narration ?: current.reason ?: current.note)
+                    is TaskState.Running -> "running" to (current.narration ?: current.reason ?: current.note)
                     is TaskState.WaitingInput -> "needs_you" to current.prompt
                     is TaskState.WaitingConfirmation -> "needs_you" to "需要你确认，点开任务处理"
                     is TaskState.WaitingTakeover -> "needs_you" to current.message
@@ -312,7 +307,6 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                     agent.updateTask(task.id, if (persisted.runSucceeded == true) "completed" else "failed",
                         result = persisted.reply, serverTime = managed?.serverTime())
                 } else agent.updateTask(task.id, pair.first, pair.second, detailSystemType = when (current) {
-                    is TaskState.Running -> if (medical) "patient_progress" else null
                     is TaskState.WaitingConfirmation -> "wait_confirmation"
                     is TaskState.Terminal -> "saving"
                     null, TaskState.Idle -> "waiting"

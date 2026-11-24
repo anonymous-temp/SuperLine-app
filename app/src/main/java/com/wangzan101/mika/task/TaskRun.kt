@@ -1434,8 +1434,7 @@ class TaskRun(
         }
         val events = recorded?.takeIf { StopSummary.worthSaying(it, null) } ?: synchronized(activityLog) { activityLog.toList() }
         if (!StopSummary.worthSaying(events, null)) return null
-        // Super-Line: A stop or failure summary uses the same labels as the live steps.
-        val labels = ToolLabels(knownTools(), patientFacing = medicalRun)
+        val labels = ToolLabels(knownTools())
         return StopSummary.plain(k?.agent?.taskText ?: goal, events, null, labels::label) {
             ConfirmationNotifier.appLabel(service, it)
         }
@@ -1455,8 +1454,7 @@ class TaskRun(
         val (main, light) = if (k != null) k.model to k.light else withContext(Dispatchers.IO) {
             runCatching { env.modelFactory(service, session) }.getOrNull() to runCatching { env.lightModelFactory(service, session) }.getOrNull()
         }
-        // Super-Line: A stop or failure summary uses the same labels as the live steps.
-        val labels = ToolLabels(knownTools(), patientFacing = medicalRun)
+        val labels = ToolLabels(knownTools())
         return StopSummary(light ?: main, main).summarize(k?.agent?.taskText ?: goal, events, draft, labels::label) {
             ConfirmationNotifier.appLabel(service, it)
         }

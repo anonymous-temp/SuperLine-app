@@ -1,6 +1,5 @@
 package com.wangzan101.mika.ui
 
-import com.superline.app.progress.PatientProgressText
 import com.superline.app.progress.PatientToolTitles
 import com.wangzan101.mika.R
 import com.wangzan101.mika.cap.web.KeptPage
@@ -432,8 +431,6 @@ class ChatViewModel(
     /** 任务结束后补上的记忆与技能提示,按运行编号。 */
     private val runNotes: StateFlow<Map<String, RunNotes>> = MutableStateFlow(emptyMap()),
     private val learning: LearningActions? = null,
-    // Super-Line: Use Mika narration whenever the medical layer is off.
-    private val patientFacing: () -> Boolean = { false },
     /** 此刻的记忆条目(从加密存储读出);提示的文字和「用到」的内容从这里现取,对话文件里不存内容。 */
     private val memoryItems: StateFlow<List<MemoryItem>> = MutableStateFlow(emptyList()),
     /** 沙箱是否就绪。 */
@@ -632,7 +629,7 @@ class ChatViewModel(
                     if (s != TaskState.Idle) { parked.remove(id); parkedJobs.remove(id)?.cancel() }
                     return@collect
                 }
-                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label, patientFacing()), p.screenSeen, p.pipClosed) }
+                parked[id]?.let { p -> parked[id] = Parked(reduce(p.exchange, s, appLabel, toolLabels::label), p.screenSeen, p.pipClosed) }
             }
         }
     }
@@ -730,21 +727,15 @@ class ChatViewModel(
         return if (st.summarizing == on) ex else ex.copy(status = st.copy(summarizing = on))
     }
 
-    // Super-Line: Activity events arrive independently of the task state callback.
-    private fun activityLabel(name: String) = toolLabels.label(name).let {
-        if (patientFacing()) PatientProgressText.label(it) else it
-    }
-
     private fun onActivities(list: List<RunEvent.Activity>) {
         if (liveIndex < 0) return
         _ui.update { ui ->
             val exchanges = ui.exchanges.toMutableList()
             if (liveIndex in exchanges.indices) {
-                val visible = if (patientFacing()) list.map(PatientProgressText::activity) else list
-                val ex = exchanges[liveIndex].copy(activities = visible)
+                val ex = exchanges[liveIndex].copy(activities = list)
                 exchanges[liveIndex] = ex.copy(
-                    steps = rows(ex, ::activityLabel, appLabel),
-                    stepActions = actionsOf(visible, appLabel, ::activityLabel),
+                    steps = rows(ex, toolLabels::label, appLabel),
+                    stepActions = actionsOf(list, appLabel, toolLabels::label),
                 )
             }
             ui.copy(exchanges = exchanges)
@@ -1097,7 +1088,7 @@ class ChatViewModel(
     fun clearQuote() = _ui.update { it.copy(quote = null) }
 
     /** 发送输入框里的话;有引用时引用写在话的前面(见 [QuoteMessage]),发出去后清掉。返回 false 表示没发出去(条件不满足,或任务在跑)。 */
-    fun send(text: String, check: Prerequisites.Check, forceSteer: Boolean = false): Boolean {
+    fun send(text: String, check: Prerequisites.Check): Boolean {
         if (teaching()) {
             onTeachingBlocked()
             return false
@@ -1105,12 +1096,9 @@ class ChatViewModel(
         refreshParallel()
         val ui = _ui.value
         if (ui.importing) return false
-        // Super-Line: A draft typed into an active task detail must not turn into a new task when it ends.
-        if (forceSteer && ui.composer == ComposerMode.Idle) return false
         val queuedAttachments = ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Queue
-        val sendingAttachments = !forceSteer && ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
-        val sent = sendQuoted(text.trim(), if (forceSteer)
-            ui.copy(attachments = emptyList(), followUpMode = FollowUpMode.Steer) else ui, check)
+        val sendingAttachments = ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
+        val sent = sendQuoted(text.trim(), ui, check)
         if (sent && !sendingAttachments) {
             val shared = ui.sharedDraft
             if (shared != null) {
@@ -1143,7 +1131,7 @@ class ChatViewModel(
                 act({ actions.answer(goal) }) { actions.answerIn(it, goal) }
                 return true
             }
-            ComposerMode.Busy -> return if (ui.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
+            ComposerMode.Busy -> return if (_ui.value.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
             ComposerMode.Idle -> Unit
         }
         if (!check.canStartTask) {
@@ -1450,12 +1438,14 @@ class ChatViewModel(
     /** 个人助手打开其委派任务：只切换展示，不启动另一项工作。 */
     fun openPersonalTask(conversationId: String) {
         refreshParallel()
+        // Super-Line: 小茵's chat follows its running task by itself, so the words typed in the chat it leaves stay with that chat.
+        keepDraft()
         lingerJob?.cancel()
         if (conversationId != _ui.value.conversationId) parkLive()
         val past = saved(conversationId)
         liveIndex = -1
         // 没有任务的对话不带别的任务的接管进度
-        _ui.update { ChatUi(conversationId = conversationId, exchanges = past, takeoverStage = Takeover.Stage.None) }
+        _ui.update { restoreDraft(ChatUi(conversationId = conversationId, exchanges = past, takeoverStage = Takeover.Stage.None)) }
         markCurrent(CurrentChat.Open(conversationId))
         if (conversationId !in activeConversations.value) { unpark(conversationId); return }
         follow(conversationId, unpark(conversationId))
@@ -1513,7 +1503,7 @@ class ChatViewModel(
 
     /** 这个对话存下的轮次,连同各轮导出的文件和此刻的记忆与技能提示。 */
     private fun saved(conversationId: String): List<Exchange> =
-        runCatching { store.records(conversationId) }.getOrDefault(emptyList()).map { (t, files) -> withSummarizing(withNotes(fromTurn(t, patientFacing()).copy(files = files), runNotes.value)) }
+        runCatching { store.records(conversationId) }.getOrDefault(emptyList()).map { (t, files) -> withSummarizing(withNotes(fromTurn(t).copy(files = files), runNotes.value)) }
 
     /**
      * 存储里这个对话变了(别处跑完存进一轮、改了某一轮):屏上按存下的那份重排。这里跟过的那几轮按运行编号认
@@ -2092,7 +2082,7 @@ class ChatViewModel(
         }
         _ui.update { ui ->
             val old = ui.exchanges[liveIndex]
-            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label, patientFacing()).let {
+            val ex = reduce(withGoal(old, ui.conversationId), s, appLabel, toolLabels::label).let {
                 if (it.status.active() || !old.status.active()) {
                     // 跑的时候就挂上这个对话的任务的编号,「运行过程」当场可用;结束那一下仍走下面那一支
                     val live = if (it.status.active() && it.runId == null) ui.conversationId?.let(liveRunId) else null
@@ -2185,19 +2175,10 @@ class ChatViewModel(
             this is ExchangeStatus.NeedsTakeover || this is ExchangeStatus.NeedsInput || this is ExchangeStatus.Paused ||
                 this is ExchangeStatus.NeedsConfirmation
 
-        internal fun reduce(
-            ex: Exchange, s: TaskState, appLabel: (String) -> String = { it }, toolLabel: (String) -> String = { it },
-            patientFacing: Boolean = false,
-        ): Exchange {
-            // Super-Line: Ensure all live step labels use the current display mode.
-            val label: (String) -> String = { if (patientFacing) PatientProgressText.label(toolLabel(it)) else toolLabel(it) }
-            // Super-Line: A failed look at the screen is retried by the task; the patient sees no "没成功" line for it.
-            val visible = if (patientFacing) ex.copy(activities = ex.activities
-                .filterNot { it.failed && it.kind == "observe" }.map(PatientProgressText::activity)) else ex
-            return state(visible, s, appLabel, label, patientFacing).let {
-                it.copy(steps = rows(it, label, appLabel), stepActions = actionsOf(it.activities, appLabel, label))
+        internal fun reduce(ex: Exchange, s: TaskState, appLabel: (String) -> String = { it }, toolLabel: (String) -> String = { it }): Exchange =
+            state(ex, s, appLabel).let {
+                it.copy(steps = rows(it, toolLabel, appLabel), stepActions = actionsOf(it.activities, appLabel, toolLabel))
             }
-        }
 
         /** 按步号归好的动作明细:点开一步时列出来。 */
         private fun actionsOf(activities: List<RunEvent.Activity>, appLabel: (String) -> String, toolLabel: (String) -> String) =
@@ -2206,16 +2187,9 @@ class ChatViewModel(
                 list.map { a -> StepAction(toolLabel(a.label), a.target?.let { where(it, appLabel) }, a.effect, a.failed) }
             }
 
-        private fun state(
-            ex: Exchange, s: TaskState, appLabel: (String) -> String, toolLabel: (String) -> String,
-            patientFacing: Boolean,
-        ): Exchange = when (s) {
+        private fun state(ex: Exchange, s: TaskState, appLabel: (String) -> String): Exchange = when (s) {
             TaskState.Idle -> ex
-            // Super-Line: Only the terminal answer or an explicit question is shown verbatim.
-            is TaskState.Running -> if (patientFacing) {
-                ex.copy(status = ExchangeStatus.Working, waitingForModel = s.step > 0 && s.tool == null && s.progress == null,
-                    line = PatientProgressText.running(s, toolLabel), draft = null, notes = emptyMap())
-            } else {
+            is TaskState.Running -> {
                 val progress = s.progress?.let(StatusCopy::progress)
                 // 「在做什么」先用模型随调用写的话,没有再用调用里的用意
                 val said = (s.narration ?: s.reason)?.takeIf(String::isNotBlank)
@@ -2249,7 +2223,7 @@ class ChatViewModel(
             // 回答原样显示(不再有模型写的依据段);来源由运行记录里代码记下的那份给出
             is TaskState.Succeeded -> ex.copy(status = ExchangeStatus.Done(s.answer.trim(), null, s.verified, s.note, s.unconfirmed, s.reviewed),
                 waitingForModel = false, draft = null, line = "")
-            is TaskState.Failed -> ex.copy(status = ExchangeStatus.Failed(if (patientFacing) PatientProgressText.failure(s.reason) else s.reason), waitingForModel = false, draft = null, line = "")
+            is TaskState.Failed -> ex.copy(status = ExchangeStatus.Failed(s.reason), waitingForModel = false, draft = null, line = "")
             TaskState.Cancelled -> ex.copy(status = ExchangeStatus.Cancelled(), waitingForModel = false, draft = null, line = "")
         }
 
@@ -2299,12 +2273,12 @@ class ChatViewModel(
             else -> target
         }
 
-        private fun fromTurn(t: Turn, patientFacing: Boolean): Exchange {
+        private fun fromTurn(t: Turn): Exchange {
             val status = when (t.status) {
                 "succeeded" -> answerParts(t.outcome).let { (a, e) -> ExchangeStatus.Done(a, e) }
                 "unverified" -> answerParts(t.outcome).let { (a, e) -> ExchangeStatus.Done(a, e, verified = false, note = t.note, unconfirmed = t.unconfirmed) }
                 "cancelled" -> ExchangeStatus.Cancelled(Conversation.stopSummary(t))
-                else -> ExchangeStatus.Failed(if (patientFacing) PatientProgressText.failure(t.outcome) else t.outcome)
+                else -> ExchangeStatus.Failed(t.outcome)
             }
             return Exchange(t.userText, emptyList(), status, live = false, runId = t.runId,
                 memoryNotes = t.memoryNotes, usedMemory = t.usedMemory, skillNotes = t.skillNotes,
@@ -2390,17 +2364,13 @@ private val EVIDENCE = Regex("""(^|\n|[。.!！?？]\s*)[\s*#>\-]*\**(?:依据|�
 class ToolLabels(
     private val tools: ToolIndex,
     private val legacy: LegacyNames = legacyNames(),
-    private val patientFacing: Boolean = false,
-    private val patientTitles: PatientToolTitles = PatientToolTitles.managed,
+    // Super-Line: The managed medical MCP server's own tool titles; a tool with no title here shows its name.
+    private val serverTitles: PatientToolTitles = PatientToolTitles.managed,
 ) {
     fun label(tool: String): String {
-        // Super-Line: Do not expose an unresolved model name or an old hash.
-        if (tool.startsWith("mcp_")) return patientTitles.label(tool) ?: PatientProgressText.WORKING
-        if (patientFacing) patientTitles.label(tool)?.let { return PatientProgressText.label(it) }
         val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
-            ?: return if (patientFacing) PatientProgressText.WORKING else tool
-        val title = TOOL_LABELS[declared]?.let { tr(it) } ?: declared
-        return if (patientFacing) PatientProgressText.label(title) else title
+            ?: return serverTitles.label(tool) ?: tool
+        return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
     }
 
     companion object {

@@ -62,8 +62,7 @@ import com.wangzan101.mika.personal.displayText
 import com.wangzan101.mika.personal.displayDetail
 import com.wangzan101.mika.personal.displayResult
 import com.wangzan101.mika.personal.displayTitle
-import com.superline.app.personal.ManagedTaskFailureContent
-import com.superline.app.personal.managedTaskFailure
+import com.superline.app.personal.PhoneSetupPointer
 import com.wangzan101.mika.personal.personalSystemText
 import com.wangzan101.mika.personal.personalStopErrorText
 import com.wangzan101.mika.memory.MemoryRuntime
@@ -328,13 +327,14 @@ fun PersonalAgentScreen(
                             // Super-Line: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                                 if (managed) XiaoyinAvatar(32.dp)
-                                // Super-Line: A delegated failure has a neutral summary and optional detail.
-                                if (managedTasks && task?.status == "failed") {
-                                    ManagedTaskFailureContent(managedTaskFailure(message.displayText(context), task.goal), bubble)
-                                } else {
+                                Column {
                                     PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
                                         attachments = message.cardIds, messageId = message.id, playback = playback,
                                         bookingMatches = bookingMatches, olderCards = earlierCards[message.id].orEmpty())
+                                    // Super-Line: A failed task's own words stay as they are; phone setup gets one pointer line.
+                                    if (managedTasks && task?.status == "failed") {
+                                        PhoneSetupPointer(message.displayText(context), Modifier.padding(start = 4.dp, top = 4.dp))
+                                    }
                                 }
                             }
                         }
@@ -725,10 +725,7 @@ private fun PersonalTaskCard(task: PersonalTask, onClick: () -> Unit) {
     val tone = personalTaskTone(task)
     val context = LocalContext.current
     val title = task.displayTitle()
-    val result = task.displayResult(context).orEmpty()
-    // Super-Line: Apply the same display policy when browsing previous delegated tasks.
-    val summary = if (com.superline.app.bootstrap.ManagedInstallation.enabled && task.status == "failed")
-        managedTaskFailure(result, task.goal).summary else result.ifBlank { task.displayDetail(context).ifBlank { title } }
+    val summary = task.displayResult(context)?.takeIf { it.isNotBlank() } ?: task.displayDetail(context).ifBlank { title }
     val description = remember(summary) { MarkdownModel.toPlainText(summary).lineSequence().firstOrNull().orEmpty() }
     Row(
         Modifier.fillMaxWidth().testTag("personal-task-" + task.id).cardSurface(c).clip(MikaShapes.Card)
@@ -780,17 +777,15 @@ private fun PersonalTaskSheet(
                     if (!task.iconOnlyStatus) Text(personalStatus(task), style = MikaType.Label, color = tone.ink)
                 }
                 Text(task.displayTitle(), style = MikaType.LargeTitle, color = c.ink)
-                if (managed && task.status == "failed") {
-                    ManagedTaskFailureContent(managedTaskFailure(task.displayResult(context).orEmpty(), task.goal))
-                } else {
-                    if (!managed && task.goal.isNotBlank() && task.goal != task.title) {
-                        PersonalTaskSection(stringResource(R.string.personal_goal), task.goal)
-                    }
-                    if (task.detail.isNotBlank() && task.detail != task.goal && task.detail != task.result) {
-                        PersonalTaskSection(stringResource(R.string.personal_progress), task.displayDetail(context))
-                    }
-                    task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
+                if (!managed && task.goal.isNotBlank() && task.goal != task.title) {
+                    PersonalTaskSection(stringResource(R.string.personal_goal), task.goal)
                 }
+                if (task.detail.isNotBlank() && task.detail != task.goal && task.detail != task.result) {
+                    PersonalTaskSection(stringResource(R.string.personal_progress), task.displayDetail(context))
+                }
+                task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
+                // Super-Line: A failed task's own words stay as they are; phone setup gets one pointer line.
+                if (managed && task.status == "failed") PhoneSetupPointer(task.displayResult(context).orEmpty())
             }
             HorizontalDivider(color = c.hair)
             MikaButton(
