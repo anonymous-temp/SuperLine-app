@@ -2191,7 +2191,9 @@ class ChatViewModel(
         ): Exchange {
             // Super-Line: Ensure all live step labels use the current display mode.
             val label: (String) -> String = { if (patientFacing) PatientProgressText.label(toolLabel(it)) else toolLabel(it) }
-            val visible = if (patientFacing) ex.copy(activities = ex.activities.map(PatientProgressText::activity)) else ex
+            // Super-Line: A failed look at the screen is retried by the task; the patient sees no "没成功" line for it.
+            val visible = if (patientFacing) ex.copy(activities = ex.activities
+                .filterNot { it.failed && it.kind == "observe" }.map(PatientProgressText::activity)) else ex
             return state(visible, s, appLabel, label, patientFacing).let {
                 it.copy(steps = rows(it, label, appLabel), stepActions = actionsOf(it.activities, appLabel, label))
             }

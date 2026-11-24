@@ -1,11 +1,16 @@
 package com.wangzan101.mika.ui
 
+import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.personal.PersonalTask
+import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.i18n.ChineseTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 
 class PersonalTaskLiveTest {
+    @get:Rule val texts = ChineseTexts()
     private fun task(id: String, status: String) = PersonalTask(id, "c-$id", "存联系人", "把王医生的电话存进通讯录", "m-$id", 0L, status)
     private fun working() = Exchange("把王医生的电话存进通讯录", emptyList(), ExchangeStatus.Working, live = true)
 
@@ -24,5 +29,17 @@ class PersonalTaskLiveTest {
         val done = ui.copy(exchanges = listOf(working().copy(status = ExchangeStatus.Done("存好了", null))))
         assertNull(liveExchange(done, running))
         assertNull(liveExchange(ui.copy(exchanges = listOf(working().copy(live = false))), running))
+    }
+
+    @Test fun aFailedLookAtTheScreenIsNotAPatientStep() {
+        val running = TaskState.Running(step = 3, note = "", tool = "phone_tap")
+        val events = listOf(
+            RunEvent.Activity(0, 1, "observe", "phone_screenshot", effect = "save_path_required", failed = true),
+            RunEvent.Activity(0, 2, "act", "phone_tap", effect = "done"),
+            RunEvent.Activity(0, 3, "act", "phone_system_command", effect = "failed", failed = true),
+        )
+        val exchange = working().copy(activities = events)
+        assertEquals(listOf(2, 3), ChatViewModel.reduce(exchange, running, patientFacing = true).activities.map { it.step })
+        assertEquals(3, ChatViewModel.reduce(exchange, running).activities.size)
     }
 }
