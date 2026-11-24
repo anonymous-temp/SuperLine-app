@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +41,11 @@ internal class ConfirmCoordinator(
     private val recoverTrial: suspend (ConfirmOperation) -> TrialRecovery = { TrialRecovery.None },
     private val enabled: () -> Boolean = { true },
     private val session: () -> Long? = { if (enabled()) 0L else null },
+    // A submission that arrives while the app's screen is briefly not in front (a phone task opened something over it,
+    // a system dialog, the screen being rebuilt) waits this long for it to come back before it is refused.
+    private val screenWaitMs: Long = 10_000,
+    // Why a request ended without a decision: one word per outcome, never the content of a card.
+    private val log: (String) -> Unit = {},
 ) {
     private val queue = Mutex()
     private val lock = Any()
@@ -50,7 +56,7 @@ internal class ConfirmCoordinator(
     private val settled = LinkedHashMap<Pair<ConfirmRun, String>, ConfirmGrant>()
     private val submittedBookings = LinkedHashMap<String, ConfirmGrant.Submitted>()
     private val inFlight = mutableSetOf<String>()
-    private var foreground: Any? = null
+    private val screen = MutableStateFlow<Any?>(null)
     private var active: Active? = null
 
     private class Active(
@@ -81,15 +87,15 @@ internal class ConfirmCoordinator(
         }
 
     fun foreground(owner: Any, present: Boolean) = synchronized(lock) {
-        if (present) foreground = owner
-        else if (foreground === owner) foreground = null
+        if (present) screen.value = owner
+        else if (screen.value === owner) screen.value = null
     }
 
     internal fun cancelPending() = synchronized(lock) { active?.job?.cancel() }
 
     fun decide(owner: Any, challenge: String, choice: ConfirmChoice): Boolean = synchronized(lock) {
         val request = active ?: return false
-        if (!enabled() || !request.active() || foreground !== owner || request.challenge != challenge || !request.job.isActive ||
+        if (!enabled() || !request.active() || screen.value !== owner || request.challenge != challenge || !request.job.isActive ||
             request.response.isCompleted) return false
         val card = _pending.value ?: return false
         if (choice == ConfirmChoice.Approve && !card.summary.canApprove) return false
@@ -99,54 +105,62 @@ internal class ConfirmCoordinator(
     }
 
     suspend fun await(run: ConfirmRun, operation: ConfirmOperation): ConfirmGrant {
-        val openingSession = session() ?: return blocked(ConfirmFeedback.NoCard)
+        val kind = operation.kind.wireName
+        val openingSession = session() ?: return blocked(ConfirmFeedback.NoCard, kind, "layer_off")
         return try {
             // API calls have their own deadline. Keep a separate window for the patient's decision.
             withTimeoutOrNull(waitMs + 40_000) {
                 queue.withLock { request(run, operation) { session() == openingSession } }
-            } ?: blocked(ConfirmFeedback.TimedOut)
+            } ?: blocked(ConfirmFeedback.TimedOut, kind, "wait_expired")
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            blocked(ConfirmFeedback.Unverified)
+        } catch (e: Exception) {
+            blocked(ConfirmFeedback.Unverified, kind, "failed_" + e.javaClass.simpleName)
         }
     }
 
     private suspend fun request(run: ConfirmRun, operation: ConfirmOperation, active: () -> Boolean): ConfirmGrant {
-        if (!active()) return blocked(ConfirmFeedback.NoCard)
-        val key = "${operation.kind.wireName}:${operation.ref}"
+        val kind = operation.kind.wireName
+        if (!active()) return blocked(ConfirmFeedback.NoCard, kind, "session_changed")
+        val key = "${kind}:${operation.ref}"
         synchronized(lock) {
             if (operation.kind == ConfirmKind.Proposal) {
-                submittedBookings[operation.ref]?.let { return it }
+                submittedBookings[operation.ref]?.let { return it.also { note(kind, "already_submitted") } }
                 if (journal.declined(key)) {
                     setBookingState(operation.ref, BookingStatus.Cancelled)
+                    note(kind, "already_declined")
                     return ConfirmGrant.Declined
                 }
             }
-            settled[run to key]?.let { return it }
-            if (key in inFlight) return blocked(ConfirmFeedback.Unverified)
+            settled[run to key]?.let { return it.also { note(kind, "settled_in_this_turn") } }
+            if (key in inFlight) return blocked(ConfirmFeedback.Unverified, kind, "in_flight")
         }
-        if (!hasForeground()) return blocked(ConfirmFeedback.NoCard)
+        if (!awaitScreen()) return blocked(ConfirmFeedback.NoCard, kind, "no_screen")
         val summary = when (val result = loadSummary(operation)) {
             is ConfirmSummaryResult.BookingSubmitted -> {
                 journal.complete(key)
+                note(kind, "already_submitted")
                 return ConfirmGrant.Submitted(result.result)
             }
-            ConfirmSummaryResult.BookingCancelled -> return ConfirmGrant.Closed
+            ConfirmSummaryResult.BookingCancelled -> return ConfirmGrant.Closed.also { note(kind, "closed") }
             is ConfirmSummary -> result
         }
         val previous = journal.requestId(key)
         if (previous != null && operation.kind == ConfirmKind.Trial) {
             when (recoverTrial(operation)) {
-                TrialRecovery.Unknown -> return blocked(ConfirmFeedback.Unverified)
+                TrialRecovery.Unknown -> return blocked(ConfirmFeedback.Unverified, kind, "trial_unknown")
                 TrialRecovery.Submitted -> {
                     journal.complete(key)
-                    return blocked(ConfirmFeedback.TrialStarted)
+                    return blocked(ConfirmFeedback.TrialStarted, kind, "trial_started")
                 }
                 TrialRecovery.None -> Unit
             }
         }
+        // The summary took a moment to load; the screen may have been covered again meanwhile.
+        if (!awaitScreen()) return blocked(ConfirmFeedback.NoCard, kind, "no_screen")
+        note(kind, "showing_card")
         return present(summary, previousAttempt = previous != null, isActive = active) { choice ->
+            note(kind, "answer_" + (choice?.name?.lowercase() ?: "none"))
             when (choice) {
                 null -> blocked(ConfirmFeedback.TimedOut).also { settle(run, key, it) }
                 ConfirmChoice.Dismiss -> blocked(ConfirmFeedback.Dismissed).also { settle(run, key, it) }
@@ -162,13 +176,13 @@ internal class ConfirmCoordinator(
                     ConfirmGrant.Declined
                 }
                 ConfirmChoice.Approve -> {
-                    if (loadSummary(operation) != summary) return@present blocked(ConfirmFeedback.Changed)
+                    if (loadSummary(operation) != summary) return@present blocked(ConfirmFeedback.Changed, kind, "changed")
                     currentCoroutineContext().ensureActive()
-                    if (!active()) return@present blocked(ConfirmFeedback.NoCard)
+                    if (!active()) return@present blocked(ConfirmFeedback.NoCard, kind, "session_changed")
                     val requestId = previous ?: operation.suggestedRequestId
                     journal.save(key, requestId)
                     val token = decideOnServer(operation, true)?.takeIf(confirmationToken::matches)
-                        ?: return@present blocked(ConfirmFeedback.Invalid)
+                        ?: return@present blocked(ConfirmFeedback.Invalid, kind, "no_token")
                     synchronized(lock) { inFlight.add(key) }
                     ConfirmGrant.Approved(token, requestId,
                         checkSubmitted = { recoverTrial(operation) == TrialRecovery.Submitted },
@@ -196,7 +210,7 @@ internal class ConfirmCoordinator(
                     }
                 }
             }
-        } ?: blocked(ConfirmFeedback.NoCard)
+        } ?: blocked(ConfirmFeedback.NoCard, kind, "card_not_shown")
     }
 
     private suspend inline fun <T> present(
@@ -211,7 +225,7 @@ internal class ConfirmCoordinator(
         val response = CompletableDeferred<ConfirmChoice>()
         val request = Active(UUID.randomUUID().toString(), parent, response, isActive, persistDecline)
         synchronized(lock) {
-            if (!enabled() || !isActive() || foreground == null) return null
+            if (!enabled() || !isActive() || screen.value == null) return null
             ConfirmInputGuard.showing = true
             active = request
             _pending.value = PendingConfirm(request.challenge, summary, previousAttempt, canDismiss = canDismiss)
@@ -270,5 +284,10 @@ internal class ConfirmCoordinator(
     }
 
     private fun blocked(text: String) = ConfirmGrant.Blocked(text)
-    private fun hasForeground() = synchronized(lock) { foreground != null }
+    private fun blocked(text: String, kind: String, reason: String) = blocked(text).also { note(kind, "refused_$reason") }
+    private fun note(kind: String, outcome: String) = log("confirm $kind $outcome")
+
+    /** True once an activity of the app is in front, now or within [screenWaitMs]. */
+    private suspend fun awaitScreen(): Boolean =
+        screen.value != null || withTimeoutOrNull(screenWaitMs) { screen.first { it != null } } != null
 }

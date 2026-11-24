@@ -55,6 +55,38 @@ class ConfirmCoordinatorTest {
         assertNull(coordinator.pending.value)
     }
 
+    @Test fun aSubmissionWaitsForTheScreenToComeBackAndThenShowsTheCard() = runBlocking {
+        val decisions = mutableListOf<Boolean>()
+        val log = mutableListOf<String>()
+        val coordinator = coordinator(decisions, screenWait = 5_000, log = { log += it })
+        // A phone task has just opened something over the app: none of its screens is in front when the submission arrives.
+        val waiting = async { coordinator.await(run, op) }
+        delay(200)
+        assertNull(coordinator.pending.value)
+        assertFalse(waiting.isCompleted)
+        coordinator.foreground(owner, true)
+        val card = withTimeout(2_000) { coordinator.pending.filterNotNull().first() }
+        assertTrue(coordinator.decide(owner, card.challenge, ConfirmChoice.Approve))
+        assertTrue(waiting.await() is ConfirmGrant.Approved)
+        assertEquals(listOf(true), decisions)
+        assertEquals(listOf("confirm trial showing_card", "confirm trial answer_approve"), log)
+    }
+
+    @Test fun aRequestThatEndsWithoutADecisionSaysWhy() = runBlocking {
+        val log = mutableListOf<String>()
+        val absent = coordinator(mutableListOf(), screenWait = 100, log = { log += it })
+        assertEquals(ConfirmFeedback.NoCard, (absent.await(run, op) as ConfirmGrant.Blocked).feedback)
+        assertEquals(listOf("confirm trial refused_no_screen"), log)
+        // A summary the app cannot read is refused with its own reason; no card is shown for it.
+        val unreadable = ConfirmCoordinator({ error("bad summary") }, { _, _ -> null }, InMemoryConfirmJournal(), log = { log += it })
+        unreadable.foreground(owner, true)
+        assertEquals(ConfirmFeedback.Unverified, (unreadable.await(run, op) as ConfirmGrant.Blocked).feedback)
+        assertEquals("confirm trial refused_failed_IllegalStateException", log.last())
+        assertNull(unreadable.pending.value)
+        // The words logged are outcomes only: no reference, title or line of a card.
+        assertTrue(log.none { op.ref in it || summary.title in it })
+    }
+
     @Test fun dismissingTheCardSettlesTheRunWithoutReportingADecision() = runBlocking {
         val decisions = mutableListOf<Boolean>()
         val coordinator = coordinator(decisions)
@@ -504,11 +536,13 @@ class ConfirmCoordinatorTest {
         decisions: MutableList<Boolean>,
         timeout: Long = 5000,
         journal: ConfirmJournal = InMemoryConfirmJournal(),
+        screenWait: Long = 0,
+        log: (String) -> Unit = {},
         load: () -> ConfirmSummary = { summary },
     ) = ConfirmCoordinator({ load() }, { _, approved ->
         decisions += approved
         "cfm_" + "Q".repeat(32)
-    }, journal, timeout)
+    }, journal, timeout, screenWaitMs = screenWait, log = log)
 }
 
 private class InMemoryConfirmJournal : ConfirmJournal {

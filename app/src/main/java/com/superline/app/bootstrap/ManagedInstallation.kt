@@ -158,7 +158,8 @@ class ManagedInstallation(private val app: MikaApp) {
                 val result = internalCall("trial_match_result",
                     kotlinx.serialization.json.JsonObject(mapOf("trial_id" to kotlinx.serialization.json.JsonPrimitive(operation.ref))))
                 com.superline.app.confirm.ConfirmApi.trialRecovery(result)
-            }, enabled = { medicalEnabled.value }, session = ::medicalSession)
+            }, enabled = { medicalEnabled.value }, session = ::medicalSession,
+                log = { android.util.Log.i("SuperLineConfirm", it) })
         }
     }
 
