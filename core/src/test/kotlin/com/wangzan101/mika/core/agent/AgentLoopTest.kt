@@ -791,6 +791,22 @@ class AgentLoopTest {
         assertTrue(m.requests.last().flatMap { it.parts }.filterIsInstance<Part.Text>().none { "task_progress" in it.text })
     }
 
+    @Test fun progressCalledAsAToolIsAppliedWithoutAStep() = runTest {
+        val events = mutableListOf<RunEvent>()
+        val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
+        val m = FakeModel(
+            tools(call("task_progress", """{"criteria":["查到号"],"complete":false}""")),
+            tools(call("phone_observe")),
+            finish(),
+        )
+        val end = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("查号")
+        com.wangzan101.mika.core.testing.assertAnswered(DONE, end)
+        assertTrue(events.filterIsInstance<RunEvent.Activity>().none { "task_progress" in it.label || it.kind == "task_progress" })
+        assertEquals(listOf("查到号"), events.filterIsInstance<RunEvent.Criteria>().last().criteria)
+        val answered = m.requests[1].last().results().single().json()
+        assertEquals("true", answered.s("ok"))
+    }
+
     @Test fun repeatedCollectionWithoutNewDataStopsAndSummarizes() = runTest {
         val events = mutableListOf<RunEvent>()
         val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }

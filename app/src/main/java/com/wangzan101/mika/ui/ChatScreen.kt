@@ -819,7 +819,9 @@ private fun LazyListScope.exchange(
     waiting.forEach(::steer)
     // Super-Line: Run metrics are available from More details in the patient timeline.
     val receipt = if (delegatedTaskTitle == null && (ex.steps.isNotEmpty() || ex.recordedRun != null)) {
-        val usage = listOfNotNull(tokens?.let(ChatTokensCopy::amount), cost?.let(ChatTokensCopy::cost)).joinToString(" · ")
+        // Super-Line: Token counts and cost are developer detail; the managed installation keeps only steps and time.
+        val usage = if (com.superline.app.bootstrap.ManagedInstallation.enabled) ""
+            else listOfNotNull(tokens?.let(ChatTokensCopy::amount), cost?.let(ChatTokensCopy::cost)).joinToString(" · ")
         if (ex.steps.isNotEmpty()) listOf(stepsSummary(ex), usage).filter(String::isNotEmpty).joinToString(" · ") else usage
     } else ""
     item("r$index") {
@@ -984,7 +986,7 @@ private fun Modifier.answerSurface(): Modifier =
  * 在后台操作手机时最下面一行小字。
  */
 @Composable
-private fun WorkBlock(ex: Exchange, reduceMotion: Boolean, backgroundNote: Boolean, openRun: (String) -> Unit) {
+internal fun WorkBlock(ex: Exchange, reduceMotion: Boolean, backgroundNote: Boolean, openRun: (String) -> Unit) {
     val c = MikaTheme.colors
     val paused = ChatCopy.paused(ex.status)
     val elapsed = rememberElapsed(ex.startedAt)

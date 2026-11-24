@@ -670,6 +670,9 @@ private fun MikaRoot(
                 Box(Modifier.fillMaxSize()) {
                     val readyRelease = readyUpdate?.takeIf { Product.UPSTREAM_UPDATES && autoUpdate && it.apkUrl == updateState.update?.apkUrl }
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
+                    // Super-Line: 小茵's chat shows the running handed-off task's steps and small window, as a task chat does.
+                    val liveTask = if (medical && nav.current == Route.Personal) liveDelegatedTask(medicalTasks) else null
+                    FollowDelegatedTask(app.chat, liveTask?.conversationId)
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (nav.current == Route.Personal) androidx.compose.runtime.key(medical) { PersonalAgentScreen(
                             runtime = app.personal,
@@ -703,7 +706,27 @@ private fun MikaRoot(
                                     }
                                 }
                             },
-                        ) } else ChatScreen(
+                            taskProgress = if (medical) ({ task ->
+                                DelegatedTaskSteps(app.chat, task, MikaTheme.reduceMotion) { id -> runId = id; nav.push(Route.Run) }
+                            }) else null,
+                            livePipShown = chatUi.pip.visible && medicalTasks.any { it.conversationId == chatUi.conversationId },
+                        )
+                            if (medical) DelegatedTaskPip(
+                                chat = app.chat,
+                                tasks = medicalTasks,
+                                frames = app.taskState.frames,
+                                webOpen = app.tasks.webScreenOpen,
+                                pipInput = app.taskState.pipInput,
+                                pipSoundOn = app.taskState.pipSoundOn,
+                                operateEnabled = FeatureFlags.get(context).pipOperate(),
+                                reduceMotion = MikaTheme.reduceMotion,
+                                // Something needs the patient: open the task, where its card waits.
+                                onAttention = { task ->
+                                    app.chat.openPersonalTask(task.conversationId)
+                                    openRegularChat()
+                                },
+                            )
+                        } else ChatScreen(
                             vm = app.chat,
                             check = check,
                             frames = app.taskState.frames,

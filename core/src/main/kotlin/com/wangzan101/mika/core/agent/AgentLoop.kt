@@ -578,9 +578,13 @@ class AgentLoop(
             val cleanParts = cleanReplyParts(reply.parts, text)
             history += Message(Role.Assistant, cleanParts, Author.Mika).also { caller.noteReply(it, used, reply.usage) }
             val calls = reply.parts.filterIsInstance<Part.ToolCall>()
-            note = text.ifEmpty { calls.firstOrNull()?.name ?: note }
-            val tool = calls.firstOrNull()?.name
-            val reason = calls.firstOrNull()?.let { tools.callReason(it.name, parseArgs(it.argsJson)) }
+            // Super-Line: Some models call the <task_progress> block as if it were a tool. It is not one: apply it as the
+            // block and answer the call, so its raw name never shows up as a failed step.
+            val progressCall = calls.firstOrNull()?.takeIf { it.name == PROGRESS_PSEUDO_TOOL && everything.none { s -> s.name == it.name } }
+            val acting = calls.firstOrNull()?.takeIf { progressCall == null }
+            note = text.ifEmpty { acting?.name ?: note }
+            val tool = acting?.name
+            val reason = acting?.let { tools.callReason(it.name, parseArgs(it.argsJson)) }
             val retryWaitMs = caller.lastRetryWaitMs
             val repliedAtMs = now()
             val latencyMs = repliedAtMs - asked - retryWaitMs
@@ -596,6 +600,24 @@ class AgentLoop(
                 repliedAtMs = repliedAtMs,
             ))
 
+            if (progressCall != null) {
+                progressText("<task_progress>${progressCall.argsJson}</task_progress>")
+                recordReply(null)
+                val noted = Part.ToolResult(progressCall.id, buildJsonObject {
+                    put("ok", true)
+                    put("message", PROGRESS_NOT_A_TOOL)
+                }.toString(), isError = false)
+                val rest = calls.drop(1).map {
+                    Part.ToolResult(it.id, buildJsonObject {
+                        put("ok", false)
+                        put("error", "parallel_tool_call_skipped")
+                        put("message", Feedback["parallel_call_skipped"])
+                    }.toString(), isError = true)
+                }
+                history += Message(Role.Tool, listOf(noted) + rest, Author.Mika)
+                if (completion.complete) return finalTurn(task, history, specs, step + 1, labels, place, recorder, facts(), inbox, Closeout.Completed, completion)
+                continue
+            }
             if (calls.isEmpty()) {
                 track.after(null, ok = false, guard = false, changed = null, recovery = false, app = null)
                 recordReply(null)
@@ -1097,6 +1119,9 @@ class AgentLoop(
     }
 
     companion object {
+        /** Super-Line: The name of the inline progress block, which a model sometimes calls as a tool. */
+        internal const val PROGRESS_PSEUDO_TOOL = "task_progress"
+        internal const val PROGRESS_NOT_A_TOOL = "Progress noted. task_progress is not a tool: write the <task_progress> block in your reply text next to a real tool call, and call the next real tool now."
         const val STEER_MARKER = "<user_interjection>"
         const val DEFAULT_MAX_STEPS = 60
         /** 正常任务没有固定步数截止；显式步数预算只用于评测和指定上限的子任务。 */

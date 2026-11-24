@@ -136,6 +136,10 @@ fun PersonalAgentScreen(
     // Super-Line: A photo shared in from the system is read as a lab report, like one picked from 相册.
     sharedPhoto: com.superline.app.composer.SharedLabPhoto? = null,
     onSharedPhotoDone: (com.superline.app.composer.SharedLabPhoto) -> Unit = {},
+    // Super-Line: Live steps of a running handed-off task, shown under the message that handed it off.
+    taskProgress: (@Composable (PersonalTask) -> Unit)? = null,
+    // Super-Line: The floating small window already shows the background screen; the header thumbnail would repeat it.
+    livePipShown: Boolean = false,
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -214,7 +218,13 @@ fun PersonalAgentScreen(
             runtime.consumeFailedDraft(failed)
         }
     }
-    val phonePreview = remember(runtime, activeIds) { runtime.phonePreview(activeIds) }
+    val phonePreview = remember(runtime, activeIds, livePipShown) {
+        if (livePipShown) kotlinx.coroutines.flow.flowOf(null) else runtime.phonePreview(activeIds)
+    }
+    // Super-Line: Only the latest message about a running task carries its live steps.
+    val progressHost = remember(messages, state.tasks) {
+        messages.lastOrNull { m -> m.taskId != null && state.tasks.any { it.id == m.taskId && !it.terminal } }?.id
+    }
     val managed = runtime.medical
     val managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled
     val zone = remember { ZoneId.systemDefault() }
@@ -331,6 +341,9 @@ fun PersonalAgentScreen(
                             }
                         }
                         if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), fontSize = 10.sp, color = c.ink3)
+                        if (task != null && message.id == progressHost && taskProgress != null) {
+                            Box(Modifier.fillMaxWidth().padding(start = if (managed) 40.dp else 0.dp, top = 8.dp)) { taskProgress(task) }
+                        }
                         if (task != null) TextButton(onClick = { selectedTask = task.id }) { Text(stringResource(R.string.personal_view_task), fontSize = 12.sp) }
                     }
                 }
