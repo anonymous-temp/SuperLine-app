@@ -490,6 +490,14 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         )
     }
 
+    // Super-Line: A build with a newer content epoch starts without the chats and tasks of earlier builds. This is the
+    // first code of the process that has a Context: the providers and onCreate come after it, and every store above
+    // is created on first use, so none of them has read the files that are removed here.
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        com.superline.app.epoch.ContentEpochStart.run(base)
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 上次进程在复制或绑定分享草稿途中退出时留下的临时文件;目录至多保留一份有效草稿。
