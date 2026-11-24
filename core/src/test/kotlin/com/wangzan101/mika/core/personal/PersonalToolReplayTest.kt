@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * R14: what the model is shown of earlier turns. A turn is replayed with the tool calls made in it, so the history
- * reads "called, then said".
+ * reads "called, then said". A transcript written before that record existed is cut from the replay once.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PersonalToolReplayTest {
@@ -121,6 +121,54 @@ class PersonalToolReplayTest {
         assertEquals("好，我去看看。", (input[3].parts.single() as Part.Text).text)
         // Nothing was written back: the entry stays a task entry in the chat.
         assertTrue(store.state.value.messages.take(3).all { it.toolCalls.isEmpty() })
+    }
+
+    @Test fun aTranscriptWithoutTheMarkerIsCutOnceFromTheModelsHistory() = runTest {
+        val json = LoopFixtures.storeJson
+        val loaded = decodePersonalState(json, LoopFixtures.R13)
+        assertEquals(0, loaded.replayVersion)
+        assertEquals(PERSONAL_REPLAY_VERSION, PersonalState().replayVersion)
+        val store = LoopStore(loaded)
+        val model = Script { text("周四早上八点可以。") }
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions())
+        runCurrent()
+        // Everything the old build wrote is covered; it stays in the chat and the summary is left alone.
+        assertEquals(PERSONAL_REPLAY_VERSION, store.state.value.replayVersion)
+        assertEquals(2, store.state.value.covered)
+        assertEquals(loaded.messages, store.state.value.messages)
+        assertEquals(loaded.summary, store.state.value.summary)
+        assertTrue(model.requests.isEmpty())
+        agent.send("就约八点")
+        runCurrent()
+        assertEquals(listOf("就约八点"), model.requests.single().texts)
+        assertTrue(model.requests.single().calls.isEmpty())
+
+        // The second load carries the marker: nothing more is cut, and this build's own turns are replayed.
+        val again = decodePersonalState(json, json.encodeToString(PersonalState.serializer(), store.state.value))
+        assertEquals(PERSONAL_REPLAY_VERSION, again.replayVersion)
+        val reopened = LoopStore(again)
+        val next = Script { text("好。") }
+        val restarted = PersonalAgent(reopened, backgroundScope, { next }, LoopActions())
+        runCurrent()
+        assertEquals(2, reopened.state.value.covered)
+        restarted.send("谢谢")
+        runCurrent()
+        assertEquals(listOf("就约八点", "周四早上八点可以。", "谢谢"), next.requests.single().texts)
+    }
+
+    @Test fun aMessageWaitingAtTheUpgradeIsAnsweredWithoutTheOldTranscript() = runTest {
+        val waiting = """,{"id":"u2","role":"user","text":"明天几点去","at":4,"handled":false}"""
+        val store = LoopStore(decodePersonalState(LoopFixtures.storeJson, LoopFixtures.r13(waiting)))
+        val model = Script { text("明天早上八点。") }
+        PersonalAgent(store, backgroundScope, { model }, LoopActions())
+        runCurrent()
+        assertEquals(listOf("明天几点去"), model.requests.single().texts)
+        val state = store.state.value
+        assertEquals(2, state.covered)
+        assertEquals(listOf("u1", "a1", "u2"), state.messages.take(3).map { it.id })
+        assertEquals("明天早上八点。", state.messages.last().text)
+        assertTrue(state.messages.none { it.error || it.systemType != null })
+        assertTrue(state.messages.all { it.handled })
     }
 
     @Test fun everyReplayedToolCallCarriesTheReasoningFieldOfAThinkingModel() = runTest {

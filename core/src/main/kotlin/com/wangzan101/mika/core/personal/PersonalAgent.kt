@@ -129,9 +129,15 @@ data class PersonalState(
     val turnOutbox: List<com.superline.core.personal.PersonalOutboxTurn> = emptyList(),
     // Super-Line: Delivery lives in the same atomic record as the conversation.
     val inbox: InboxJournal = InboxJournal(),
+    // Super-Line: The rules the transcript was written under. A stored state without it predates the tool record and
+    // is cut once from the model's history (see PersonalAgent's start).
+    val replayVersion: Int = PERSONAL_REPLAY_VERSION,
     // Super-Line: The reasoning field of the model that last answered here, for the thinking-mode replay of tool calls.
     val reasoningReplay: Part.Thinking? = null,
 )
+
+/** 1: past turns are replayed to the model with the tool calls made in them. */
+const val PERSONAL_REPLAY_VERSION = 1
 
 /**
  * Recover placeholders only when the persisted fields prove they predate system type markers. [json] must ignore
@@ -139,7 +145,8 @@ data class PersonalState(
  */
 fun decodePersonalState(json: Json, text: String): PersonalState {
     val root = json.parseToJsonElement(text).jsonObject
-    val state = json.decodeFromJsonElement<PersonalState>(root)
+    // A record without the marker was written by a build before it: say so, whatever the field's default is.
+    val state = json.decodeFromJsonElement<PersonalState>(root).let { if ("replayVersion" in root) it else it.copy(replayVersion = 0) }
     val rawTasks = root["tasks"] as? JsonArray ?: return state
     val rawMessages = root["messages"] as? JsonArray ?: return state
     val legacyIds = state.tasks.mapIndexedNotNull { index, task ->
@@ -218,6 +225,14 @@ class PersonalAgent(
     fun consumeFailedDraft(text: String) { _failedDraft.compareAndSet(text, null) }
 
     init {
+        // Super-Line: A transcript written before turns kept their tool calls shows the model replies with no call
+        // behind them, and it copies that. Everything already in it is marked covered, once: it stays in the chat and
+        // is no longer replayed. A message still waiting for its answer stays in front of the cut and is answered.
+        val upgraded = store.state.value.replayVersion < PERSONAL_REPLAY_VERSION
+        if (upgraded) store.update { s ->
+            val pending = s.messages.indexOfFirst { it.role == "user" && !it.handled }
+            s.copy(replayVersion = PERSONAL_REPLAY_VERSION, covered = maxOf(s.covered, if (pending < 0) s.messages.size else pending))
+        }
         // Super-Line: A server greeting can use the same persistent marker when integrated.
         if (promptContext != null) store.update { s ->
             if (s.greetingShown) s
@@ -225,7 +240,7 @@ class PersonalAgent(
                 listOf(entry("assistant", promptContext.greeting)) else s.messages)
         }
         // Do not replay a possibly executed action after a process death.
-        store.update { s ->
+        if (!upgraded) store.update { s ->
             val pending = s.messages.filter { it.role == "user" && !it.handled }
             if (pending.isEmpty()) s else {
                 // Super-Line: An interrupted danger report still gets the safety advice (a typed notice would display without it).

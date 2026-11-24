@@ -43,7 +43,9 @@ internal suspend fun generateInboxReply(
     var room = (model.capabilities.contextTokens - TokenEstimate.of(system) -
         TokenEstimate.of((data.parts.single() as Part.Text).text) -
         tools.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2500).coerceAtLeast(500)
-    val history = snapshot.messages.asReversed().asSequence().filter { it.handled && it.role != "task" && it.id != speak.id }
+    // Covered messages are summarised or cut from replay; a follow-up reads only what the chat itself still replays.
+    val history = snapshot.messages.drop(snapshot.covered.coerceAtLeast(0)).asReversed().asSequence()
+        .filter { it.handled && it.role != "task" && it.id != speak.id }
         .map { it to safeConfirmationText(it.conversationText()) }.filter { it.second.isNotBlank() }.take(40)
         .takeWhile { (_, text) -> room -= TokenEstimate.of(text); room >= 0 }
         .map { (message, text) ->
