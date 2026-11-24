@@ -38,7 +38,6 @@ data class CardDto(
     val bookingProposalId: String? = null,
     val trialPlain: String? = null,
     val trialFitLabel: String? = null,
-    val trialId: String? = null,
     val bookingReceiptIds: Set<String> = emptySet(),
 ) {
     fun plainText() = buildList {
@@ -78,7 +77,7 @@ data class CardDto(
                 "confirm.trial" -> {
                     contents(section("登记号", data.text("trial_id")),
                         section(data.text("title").takeIf { it != title }, data.text("what_happens"),
-                        "大约要 ${data.number("duration_min_est").display()} 分钟")).copy(trialId = data.text("trial_id"))
+                        "大约要 ${data.number("duration_min_est").display()} 分钟"))
                 }
                 "push.news" -> {
                     data.text("item_id")
@@ -89,7 +88,7 @@ data class CardDto(
                     contents(CardSection(values = sentences), section(null, "这不是治疗建议"), source = source)
                 }
                 "push.trial" -> {
-                    val trialId = data.text("trial_id")
+                    data.text("trial_id")
                     val match = data["match"] as? JsonObject
                     val plain = data.optionalText("plain")?.replace(Regex("""\s+"""), " ")
                     val fitStatus = data.optionalText("fit_status")
@@ -108,7 +107,7 @@ data class CardDto(
                         }
                         data.optionalText("next_step")?.let { add(section("下一步", it)) }
                     }.filter { it.values.isNotEmpty() }
-                    CardDto(id, title, sections, trialId = trialId, trialPlain = plain, trialFitLabel = if (v2) trialFitLabel(fitStatus, matchLabel) else null)
+                    CardDto(id, title, sections, trialPlain = plain, trialFitLabel = if (v2) trialFitLabel(fitStatus, matchLabel) else null)
                 }
                 "receipt" -> {
                     val ids = (data["booking_ids"] as? JsonArray).orEmpty()

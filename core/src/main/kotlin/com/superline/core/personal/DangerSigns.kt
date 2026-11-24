@@ -4,9 +4,8 @@ package com.superline.core.personal
  * Danger signs a patient may report after prostatectomy (and the common acute emergencies around them).
  *
  * A reply to a message that mentions one of them always starts with the fixed safety advice below. The advice is
- * produced here, not by the model, so no publication gate, action fallback, clarification or model failure can
- * replace or truncate it. Hypothetical questions and reports about a relative get the same advice: what to do in
- * that situation is the answer they need.
+ * produced here, not by the model, so a model failure or an empty reply cannot leave it out. Hypothetical questions
+ * and reports about a relative get the same advice: what to do in that situation is the answer they need.
  */
 internal object DangerSigns {
     /** [advice] replaces the general advice when this is the only sign (first aid comes before the trip to hospital). */
@@ -60,15 +59,10 @@ internal object DangerSigns {
         return advised.containsMatchIn(first) && !conditional.containsMatchIn(first)
     }
 
-    // Replies that only say nothing was done. Next to the safety advice they add nothing and read as a refusal.
-    private val emptyFallbacks = setOf("我这边查不到记录，说不准办成没有。", "这次没办新的事。", "记录里没查到这件事。",
-        "你想让我查什么，还是办什么事？", "这次没让手机去办新的事。", "说不准这件事办成没有。", "现在查不到，等会儿再问我。",
-        "另外那件事我没办。", "暂时无法确认这项请求的办理结果。", ActionReplyPolicy.NO_LOOKUP, ActionReplyPolicy.NO_LOOKUP_ANSWER)
-
-    /** The reply that is published for [request]: the safety advice first, then whatever else the turn produced. */
+    /** The reply that is published for [request]: the safety advice first, then what the model wrote. */
     fun guard(request: String, reply: String): String {
         val advice = advice(request) ?: return reply
-        val rest = reply.lines().filterNot { it.trim() in emptyFallbacks }.joinToString("\n").trim()
+        val rest = reply.trim()
         if (opensWithAdvice(rest)) return rest
         return if (rest.isEmpty()) advice else advice + "\n" + rest
     }
@@ -77,6 +71,6 @@ internal object DangerSigns {
     fun preview(request: String, text: String): String {
         val advice = advice(request) ?: return text
         if (opensWithAdvice(text)) return text
-        return if (text.isBlank() || text == ActionReplyPolicy.busy) advice else advice + "\n" + text
+        return if (text.isBlank()) advice else advice + "\n" + text
     }
 }

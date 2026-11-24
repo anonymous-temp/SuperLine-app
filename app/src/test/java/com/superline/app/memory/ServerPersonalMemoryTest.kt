@@ -139,7 +139,7 @@ class ServerPersonalMemoryTest {
         assertTrue(memory.remember("抽血约早上第一个号", listOf(request.copy(text = "对"))).contains("哪件事"))
     }
 
-    @Test fun asksOnceAndUsesThePreviousPatientQuoteAfterConfirmation() = runBlocking {
+    @Test fun theModelRelaysTheReasonAndThePreviousPatientQuoteIsUsedAfterConfirmation() = runBlocking {
         val writes = mutableListOf<JsonObject>()
         val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
             if (name == "mem_open") McpResult("""{"ok":true,"data":{}}""")
@@ -161,19 +161,21 @@ class ServerPersonalMemoryTest {
             override fun memory() = ""
         }
         val quote = "以后抽血都约早上第一个号，记住"
-        val clarification = "这和你说的意思反了，你是要还是不要？"
+        val question = "你是要约早上第一个号，还是不要？"
         fun remember(id: String, text: String) =
             ModelReply(listOf(Part.ToolCall(id, "remember", """{"text":"$text"}""")), StopReason.ToolUse, null)
         var invocation = 0
+        val offered = mutableListOf<List<String>>()
         val model = object : ChatModel {
             override val capabilities = Capabilities(true, false, 128_000, false)
-            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-                when (invocation++) {
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                offered += tools.map { it.name }
+                return when (invocation++) {
                     0 -> remember("opposite", "抽血不约早上第一个号")
                     1 -> {
+                        // The service's reason reaches the model as the tool result; the model asks in its own words.
                         assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("反了"))
-                        assertFalse(tools.any { it.name == "remember" })
-                        remember("retry", "采血预约上午首号")
+                        ModelReply(listOf(Part.Text(question)), StopReason.EndTurn, null)
                     }
                     2 -> remember("confirmed", "抽血一律约早上第一个号")
                     3 -> {
@@ -182,19 +184,23 @@ class ServerPersonalMemoryTest {
                     }
                     else -> error("Unexpected additional model call")
                 }
+            }
         }
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         try {
             val agent = PersonalAgent(store, scope, { model }, actions, serverMemory = memory)
             agent.send(quote)
             val first = withTimeout(5000) { store.state.first { s -> s.messages.any { it.role == "assistant" } } }
-            assertEquals(clarification, first.messages.last().text)
+            assertEquals(question, first.messages.last().text)
             assertTrue(writes.isEmpty())
             agent.send("对")
             val second = withTimeout(5000) { store.state.first { s -> s.messages.count { it.role == "assistant" } == 2 } }
             assertEquals("已经记住了。", second.messages.last().text)
             assertEquals(quote, writes.single().getValue("source_text").jsonPrimitive.content)
             assertEquals(4, invocation)
+            // The same catalogue at every step, with the memory tools of a patient whose memory is on.
+            assertEquals(1, offered.distinct().size)
+            assertTrue(offered.first().containsAll(listOf("delegate_task", "remember", "recall_history", "forget_memory", "update_memory")))
         } finally {
             scope.cancel()
         }

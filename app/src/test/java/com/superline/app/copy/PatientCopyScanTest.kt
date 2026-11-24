@@ -34,9 +34,7 @@ class PatientCopyScanTest {
 
 
     private val coreFiles = listOf(
-        "com/superline/core/personal/ActionReplyPolicy.kt", "com/superline/core/personal/PersonalActionTurn.kt",
-        "com/superline/core/personal/ActionClassifier.kt", "com/superline/core/personal/ActionIntent.kt",
-        "com/superline/core/personal/PersonalToolBatch.kt", "com/superline/core/personal/DailyCheckin.kt",
+        "com/superline/core/personal/PersonalToolBatch.kt", "com/superline/core/personal/DangerSigns.kt",
         "com/superline/core/personal/LabReceiptText.kt", "com/superline/core/personal/ManagedTaskTitle.kt",
         "com/superline/core/mcp/GuardedMcpEndpoint.kt", "com/superline/core/mcp/ConfirmationPrivacy.kt")
     private val coreInternal = Regex("回执|复验|云端|Token|同步|模拟|凭证|排队|已排队|活动里|已交给手机任务")
@@ -60,7 +58,7 @@ class PatientCopyScanTest {
 
     @Test fun coreActionAndReceiptCopyIsPlainNiAndFreeOfInternalWords() {
         val root = projectRoot().resolve("core/src/main/kotlin")
-        val bad = coreFiles.map { root.resolve(it) }.filter { it.exists() }.flatMap { file ->
+        val bad = coreFiles.map { root.resolve(it) }.onEach { assertTrue(it.path, it.isFile) }.flatMap { file ->
             shownLiterals(file, onlyShown = false).filter { banned.containsMatchIn(it) || "您" in it || coreInternal.containsMatchIn(it) }
                 .map { "${file.name}: $it" }
         }
@@ -134,6 +132,5 @@ class PatientCopyScanTest {
         val root = projectRoot().resolve("app/src/main/java")
         val shown = listOf("com/superline/app/confirm/ConfirmCard.kt", "com/superline/app/cards/SuperlineCardContent.kt", "com/wangzan101/mika/ui/PersonalAgentScreen.kt")
         for (file in shown) assertTrue(file, root.resolve(file).readText().contains("PatientDates.plain"))
-        assertTrue(projectRoot().resolve("core/src/main/kotlin/com/superline/core/personal/ActionReplyPolicy.kt").readText().contains("PatientDates.plain"))
     }
 }

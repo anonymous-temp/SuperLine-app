@@ -70,15 +70,6 @@ fun interface PersonalToolRegistry {
                     ?: return@ReadToolTurn unavailableRead()
                 val properties = modelProperties(descriptor)
                 val name = descriptor.name
-                if (name == "trial_match_start" && "force" in args) {
-                    val trial = args.wireString("trial_id") ?: return@ReadToolTurn unavailableRead()
-                    val classified = kotlin.coroutines.coroutineContext[ActionDispatch]?.forcedTrial == trial
-                    val explicit = patient != null && PatientActions.parse(patient.messageId, patient.words, patient.today).any {
-                        it.tool == name && PatientActions.forceTrial(it.words)
-                    }
-                    if (patient == null || args["force"] != JsonPrimitive(true) || !(classified || explicit))
-                        return@ReadToolTurn unavailableRead()
-                }
                 if (args.keys.any { it !in properties && it != "reason" && !(name in patientRecordTools && it == "source_text") }) {
                     return@ReadToolTurn unavailableRead()
                 }
@@ -98,7 +89,7 @@ fun interface PersonalToolRegistry {
                 } else args
                 val business = canonicalJson(if (name == "ledger_correct") verified else JsonObject(verified - "reason")) as JsonObject
                 val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
-                val requestId = kotlin.coroutines.coroutineContext[ActionDispatch]?.requestId ?: ("pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8)))
+                val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
                 val noted = if (name == "ledger_correct") business
                     else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
@@ -141,7 +132,7 @@ private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
     val schema = descriptor.inputSchema
     if (!PersonalToolRegistry.writes(descriptor.name)) return schema
     return JsonObject(schema + buildMap {
-        put("properties", if (descriptor.name == "trial_match_start") JsonObject(modelProperties(descriptor) - "force") else modelProperties(descriptor))
+        put("properties", modelProperties(descriptor))
         (schema["required"] as? JsonArray)?.let { required ->
             put("required", JsonArray(required.filterNot { (it as? JsonPrimitive)?.content in ownedArguments(descriptor) }))
         }
@@ -203,8 +194,16 @@ private fun trialSummary(row: JsonObject): JsonObject = buildJsonObject {
     if ("verdict" !in row) (row["result"] as? JsonObject)?.wireString("verdict")?.let { put("verdict", it) }
 }
 
-internal fun JsonObject.completeTrialRuns() = this["runs"] is JsonArray &&
-    (this["truncated"] != JsonPrimitive(true) || this["runs_complete"] == JsonPrimitive(true))
+/** Compact candidate references survive size limits on long prescreen descriptions. */
+private fun trialChoices(data: JsonObject): Map<String, String> = buildMap {
+    val rows = (data["trials"] ?: data["candidates"]) as? JsonArray ?: return@buildMap
+    for (row in rows.filterIsInstance<JsonObject>()) {
+        val id = row.wireString("trial_id") ?: continue
+        if (ConfirmKind.Trial.refPattern.matches(id)) {
+            put(id, (row.wireString("title_zh") ?: row.wireString("title")).orEmpty().take(120))
+        }
+    }
+}
 
 private const val RESULT_LIMIT = 3500
 

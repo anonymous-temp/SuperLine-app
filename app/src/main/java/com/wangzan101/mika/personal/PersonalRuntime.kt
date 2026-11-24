@@ -81,8 +81,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         override fun start(conversationId: String, goal: String, title: String) {
             if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return start(conversationId, goal)
             app.conversations.setTitle(conversationId, title)
-            // Super-Line: Web lookups must cite the full page address and must not guess.
-            TaskService.start(app, com.superline.core.personal.managedTaskGoal(goal), conversationId)
+            TaskService.start(app, goal, conversationId)
         }
         override fun revise(conversationId: String, instruction: String): String {
             val run = app.taskState.run(conversationId) ?: error("任务还未就绪或已经结束，请先查看任务详情。")
@@ -118,21 +117,9 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     private val readTools = managed?.readTools
     val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
         promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
-        // Super-Line: The medical and native chats have separate stores when the layer is switched.
-        actionOwner = if (com.superline.app.bootstrap.ManagedInstallation.enabled) ({
-            app.managedInstallation.memoryOwner() ?: if (medical) null else "local"
-        }) else null,
-        // Super-Line: The recovery monitor combines the enabled component with service connection callbacks.
-        phoneAccessibility = { app.phone.recovery.accessibility },
-        confirmationPending = { managed?.confirmation?.pending?.value != null },
         managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
         // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
         onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
-        // Super-Line: The same patient-scoped card backs both the UI and trial selection.
-        cardTrial = { id ->
-            val card = (managed?.cards()?.get(id) as? com.superline.app.cards.CardLoad.Available)?.card
-            card?.trialId?.let { it to card.title }
-        },
         logTiming = { android.util.Log.d("SuperLineTurn", it) },
         turnOwner = {
             managed?.memoryOwner()?.takeIf {

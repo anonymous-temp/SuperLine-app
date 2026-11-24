@@ -1,14 +1,11 @@
 package com.superline.app.net
 
-import com.wangzan101.mika.core.model.ChatRequestOptions
 import com.superline.core.mcp.visibleToolText
-import com.superline.core.personal.ActionReplyPolicy
 import com.superline.app.Product
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationJson
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.withoutConfirmationSchema
-import com.wangzan101.mika.core.model.Role
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelError
 import com.wangzan101.mika.core.model.ModelReply
@@ -18,52 +15,32 @@ import com.wangzan101.mika.core.model.ToolSpec
 import kotlinx.coroutines.delay
 
 /** Protect managed model input, visible streaming output and the parts handed to task persistence. */
-class ManagedProxyModel(private val delegate: StreamingChatModel, private val taskChat: Boolean = false) : StreamingChatModel by delegate {
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-        complete(system, messages, tools, ChatRequestOptions())
-
-    // Super-Line: Keep per-request policy across all fallback paths.
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply {
-        val medicalRequest = medicalRequest(messages)
+class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingChatModel by delegate {
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
-        suspend fun generate() = delegate.complete(prompt, history, specs, options)
-        val reply = if (options.jsonObject) generate() else retryStep { generate() }
-        return reply.copy(parts = reply.parts.map { outputPart(it, medicalRequest) })
+        val reply = retryStep { delegate.complete(prompt, history, specs) }
+        return reply.copy(parts = reply.parts.map(::outputPart))
     }
 
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
-    ): ModelReply = completeStreaming(system, messages, tools, ChatRequestOptions(), onText)
-
-    override suspend fun completeStreaming(
-        system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions, onText: (String) -> Unit,
     ): ModelReply {
-        val medicalRequest = medicalRequest(messages)
         val prompt = productText(system)
         val history = messages.map(::safeMessage)
         val specs = tools.map(::productTool)
         val reply = retryStep(onRetry = { onText("") }) {
-            delegate.completeStreaming(prompt, history, specs, options) { text ->
+            delegate.completeStreaming(prompt, history, specs) { text ->
                 val clean = safeConfirmationText(text)
-                onText(visible(partialToken.replace(clean, ""), medicalRequest, streaming = true))
+                onText(visibleToolText(partialToken.replace(clean, ""), streaming = true))
             }
         }
-        return reply.copy(parts = reply.parts.map { outputPart(it, medicalRequest) })
+        return reply.copy(parts = reply.parts.map(::outputPart))
     }
 
-    private fun medicalRequest(messages: List<Message>) = taskChat &&
-        messages.lastOrNull { it.role == Role.User }?.parts.orEmpty().filterIsInstance<Part.Text>()
-            .any { ActionReplyPolicy.medicalCardRequest(it.text) }
-
-    private fun visible(text: String, medicalRequest: Boolean, streaming: Boolean = false): String {
-        val clean = visibleToolText(text, streaming)
-        return if (taskChat) ActionReplyPolicy.stockCardText(clean, medicalRequest) else clean
-    }
-
-    private fun outputPart(part: Part, medicalRequest: Boolean): Part = when (val safe = safePart(part)) {
-        is Part.Text -> safe.copy(text = visible(safe.text, medicalRequest))
+    private fun outputPart(part: Part): Part = when (val safe = safePart(part)) {
+        is Part.Text -> safe.copy(text = visibleToolText(safe.text))
         is Part.Thinking -> safe.copy(text = visibleToolText(safe.text))
         else -> safe
     }

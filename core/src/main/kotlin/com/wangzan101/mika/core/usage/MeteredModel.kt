@@ -1,6 +1,5 @@
 package com.wangzan101.mika.core.usage
 
-import com.wangzan101.mika.core.model.ChatRequestOptions
 import com.wangzan101.mika.core.model.ChatModel
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelReply
@@ -74,10 +73,6 @@ private open class MeteredModel(
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         counted { inner.complete(system, messages, tools) }
 
-    // Super-Line: Count forced generations through the same budget and retry observer.
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions): ModelReply =
-        counted { inner.complete(system, messages, tools, options) }
-
     protected suspend fun counted(call: suspend () -> ModelReply): ModelReply {
         // 在一次运行里调用的,也记到这次运行名下(见 RunUsageTally)
         val tally = currentCoroutineContext()[RunUsageTally]
@@ -113,8 +108,4 @@ private class MeteredStreamingModel(
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply = counted { inner.completeStreaming(system, messages, tools, onText) }
-
-    override suspend fun completeStreaming(
-        system: String, messages: List<Message>, tools: List<ToolSpec>, options: ChatRequestOptions, onText: (String) -> Unit,
-    ): ModelReply = counted { inner.completeStreaming(system, messages, tools, options, onText) }
 }

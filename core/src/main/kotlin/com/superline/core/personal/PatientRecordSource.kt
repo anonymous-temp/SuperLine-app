@@ -25,6 +25,15 @@ private val padWords = Regex("垫|尿裤|(?:用|换)[^吃服]{0,8}片|^\\s*[零�
 private val nightWords = Regex("起夜|起了?[^夜]{1,8}(?:回|次|趟)夜|夜尿|夜里.{0,12}(?:起|尿|厕所)|夜间.{0,12}(?:起|尿|厕所)|(?:晚上|昨晚|昨夜).{0,12}(?:起|尿|厕所)")
 private val exerciseWords = Regex("盆底|凯格尔|提肛|(?:^|今天|昨天|前天)(?:做|练)?了?[零〇一二两三四五六七八九十0-9]+组\\s*$")
 
+// A check-in sentence joins several observations and may open with the instruction or the label ("记一下：", "今天打卡，").
+private val checkinPieces = Regex("[，,。；;、：:\\n]+|并且|然后|以及|(?:还|和)(?=(?:用|换|起|练|做|夜里|夜间|起夜|盆底))")
+private val checkinInstruction = Regex("^(?:请|帮我|麻烦)?(?:记一下|记下来|记下|记住|记录|记入|记到|记上|记)(?:[，,：:\\s]*)")
+private val checkinLabel = Regex("^(?:(?:今天|今日|今早|今晨|今晚|昨天|昨日|前天)(?:的)?)?(?:日常)?打卡(?:记录)?[，,：:\\s]*")
+
+private fun checkinClauses(text: String): List<String> = checkinPieces.split(text).map { piece ->
+    checkinLabel.replaceFirst(checkinInstruction.replaceFirst(piece.trim(), ""), "").trim()
+}.filter(String::isNotBlank)
+
 internal val patientRecordTools = setOf("checkin", "ledger_add")
 
 internal fun clarificationRequired() = McpResult(buildJsonObject {
@@ -46,7 +55,7 @@ internal fun bindPatientRecord(name: String, args: JsonObject, turn: PatientWrit
 
     // Keep date numbers out of value checks. Relative words are still useful context for nocturia.
     val quantities = thousandsSeparator.replace(monthDay.replace(fullDate.replace(text, " "), " "), "")
-    val clauses = if (name == "checkin") DailyCheckin.clauses(quantities) else clauseBreak.split(quantities).filter(String::isNotBlank)
+    val clauses = if (name == "checkin") checkinClauses(quantities) else clauseBreak.split(quantities).filter(String::isNotBlank)
     val supported = if (name == "checkin") checkinMatches(args, clauses) else ledgerMatches(args, clauses)
     if (!supported) return null
     return JsonObject((args - "source_text") + buildMap {
@@ -56,12 +65,6 @@ internal fun bindPatientRecord(name: String, args: JsonObject, turn: PatientWrit
 }
 
 // JsonNull represents a message with no date. Null represents an unresolved or conflicting date.
-internal fun recordQueryDate(words: String, today: LocalDate?): LocalDate? {
-    if (Regex("上周|上个月|上月|去年|上次|之前|以前|最近|星期|礼拜|周[一二三四五六日天]").containsMatchIn(words)) return null
-    val date = observedDate(Normalizer.normalize(words, Normalizer.Form.NFKC), today) ?: return null
-    return if (date == JsonNull) today else LocalDate.parse(date.content)
-}
-
 private fun observedDate(text: String, today: LocalDate?): JsonPrimitive? {
     val dates = mutableSetOf<LocalDate>()
     fun datesFrom(pattern: Regex, input: String, year: (MatchResult) -> Int?) {
@@ -146,7 +149,7 @@ private fun quantityMatches(expected: BigDecimal, clauses: List<String>, allowZe
     return quantities.isNotEmpty() && quantities.all { it.compareTo(expected) == 0 }
 }
 
-internal fun parseQuantity(raw: String): BigDecimal? {
+private fun parseQuantity(raw: String): BigDecimal? {
     raw.toBigDecimalOrNull()?.let { return it }
     if (raw == "半") return BigDecimal("0.5")
     val digits = mapOf('零' to 0, '〇' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4,

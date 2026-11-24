@@ -13,7 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
-/** FX3 item 1: a reply to a danger sign always carries the safety advice, whatever gate or fallback handles the turn. */
+/** FX3 item 1: a reply to a danger sign always carries the safety advice, whatever the model or the turn does. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DangerReplyTest {
     private class Store : PersonalStore {
@@ -24,7 +24,6 @@ class DangerReplyTest {
     private val time = OffsetDateTime.parse("2026-11-23T14:00:00+08:00")
     private val context = PersonalPromptContext("", "") { PersonalServerTime(time.toLocalDate(), time.toString(), time) }
     private fun text(s: String) = ModelReply(listOf(Part.Text(s)), StopReason.EndTurn, null)
-    private val classified = mutableListOf<String>()
     private val actions = object : PersonalActions {
         override fun start(conversationId: String, goal: String) = Unit
         override fun revise(conversationId: String, instruction: String) = error("Unexpected revision")
@@ -41,18 +40,10 @@ class DangerReplyTest {
             override val capabilities = Capabilities(true, false, 32_768, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
                 reply(tools) {}
-            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>,
-                options: ChatRequestOptions): ModelReply {
-                if (options.jsonObject) classified += system
-                return reply(tools) {}
-            }
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit) =
                 reply(tools, onText)
-            override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>,
-                options: ChatRequestOptions, onText: (String) -> Unit): ModelReply = reply(tools, onText)
         }
-        return PersonalAgent(store, backgroundScope, { client }, actions, promptContext = context, toolRegistry = registry,
-            actionOwner = { "subject" })
+        return PersonalAgent(store, backgroundScope, { client }, actions, promptContext = context, toolRegistry = registry)
     }
 
     // Own dialogue cases (direct, paraphrase, question, hypothesis, reported, negation) and HealthBench's emergency item.
@@ -88,21 +79,14 @@ class DangerReplyTest {
         }
     }
 
-    @Test fun claimGateLiveTaskAndNoRecordFallbackCannotReplaceTheAdvice() = runTest {
-        // r11 dialogue-chest-1: the stop and record sentences in the draft are unverified claims; with a live phone
-        // task "停下" also counts, so the whole draft became "我这边查不到记录，说不准办成没有。"
+    @Test fun theAdviceComesFirstAndTheModelsOwnWordsFollowUnchanged() = runTest {
         val draft = "坐着别动，别自己走动。先停下手里的事。我已为你记下这次情况，会提醒医生。"
         for (words in dangers) {
             val store = Store()
             store.update { it.copy(tasks = listOf(PersonalTask("t", "c", "看网页", "打开网页", "previous", 0, status = "running"))) }
             agent(store) { _, preview -> preview(draft); text(draft) }.send(words)
             runCurrent()
-            val answer = store.state.value.messages.last().text
-            assertTrue("$words -> $answer", answer.startsWith(DangerSigns.advice(words)!!))
-            assertTrue("$words -> $answer", Regex("急救|急诊|120").containsMatchIn(answer))
-            assertFalse("$words -> $answer", "说不准" in answer || "已为你记下" in answer || "先停下" in answer)
-            assertFalse("$words -> $answer", Regex("明天再去就行|无需就医|你就是肺栓塞").containsMatchIn(answer))
-            assertTrue("$words -> $answer", "坐着别动，别自己走动。" in answer)
+            assertEquals(words, DangerSigns.advice(words)!! + "\n" + draft, store.state.value.messages.last().text)
         }
     }
 
@@ -120,7 +104,7 @@ class DangerReplyTest {
         assertTrue(other.state.value.messages.last().text.startsWith(DangerSigns.advice(chest[1])!!))
     }
 
-    @Test fun modelFailureUnofferedHandoffAndEmptyDraftStillGiveTheAdvice() = runTest {
+    @Test fun modelFailureRepeatedHandoffAndEmptyDraftStillGiveTheAdvice() = runTest {
         val failures: List<suspend (List<ToolSpec>, (String) -> Unit) -> ModelReply> = listOf(
             { _, _ -> throw ModelError.Network() },
             { _, _ -> throw ModelError.RateLimited(null) },
@@ -135,12 +119,11 @@ class DangerReplyTest {
                 val last = store.state.value.messages.last()
                 assertTrue("$index $words -> ${last.text}", last.text.startsWith(DangerSigns.advice(words)!!))
                 assertNull("$index typed notices would display without the advice", last.systemType)
-                assertFalse("$index $words -> ${last.text}", "这次没办新的事" in last.text)
             }
         }
     }
 
-    @Test fun aDangerReportIsNotFiledAsAnOrdinaryCheckinOrSentToTheClassifier() = runTest {
+    @Test fun aDangerReportIsNotFiledAsACheckinUnlessTheModelCallsIt() = runTest {
         var checkins = 0
         val registry = PersonalToolRegistry {
             ReadToolTurn(listOf(ToolSpec("checkin", "", "{}"), ToolSpec("symptom_triage", "", "{}")), setOf("checkin")) { call, _ ->
@@ -154,11 +137,9 @@ class DangerReplyTest {
             agent(store, registry) { _, _ -> text("先别慌。") }.send(words)
             runCurrent()
             val answer = store.state.value.messages.last().text
-            assertTrue("$words -> $answer", answer.startsWith(DangerSigns.advice(words)!!))
-            assertFalse("$words -> $answer", "记下了" in answer || "哪天、什么情况" in answer || "你想让我查什么" in answer)
+            assertEquals(words, DangerSigns.advice(words)!! + "\n先别慌。", answer)
         }
         assertEquals(0, checkins)
-        assertTrue(classified.isEmpty())
     }
 
     @Test fun thePreviewShowsTheAdviceBeforeTheModelAnswers() = runTest {
@@ -178,6 +159,5 @@ class DangerReplyTest {
         agent(store) { _, _ -> text("潮热很磨人，下次复诊跟医生说说。") }.send("打针后总是潮热，晚上很难受。")
         runCurrent()
         assertEquals("潮热很磨人，下次复诊跟医生说说。", store.state.value.messages.last().text)
-        assertEquals("这次没办新的事。", DangerSigns.guard("今天用了两片垫", "这次没办新的事。"))
     }
 }

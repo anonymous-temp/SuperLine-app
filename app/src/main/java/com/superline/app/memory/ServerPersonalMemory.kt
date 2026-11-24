@@ -3,7 +3,6 @@ package com.superline.app.memory
 import com.superline.core.mcp.parseObject
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.mcp.wireString
-import com.superline.core.personal.ActionReplyPolicy
 import com.superline.core.personal.MemoryChange
 import com.superline.core.personal.MemoryStage
 import com.superline.core.personal.MemoryWrite
@@ -20,6 +19,8 @@ internal class ServerPersonalMemory(
     private val owner: () -> String?,
     private val call: suspend (String, JsonObject) -> McpResult,
 ) : PersonalMemory {
+    override val available: Boolean get() = enabled()
+
     override suspend fun open(): String {
         if (!enabled()) return disabled
         val data = invoke("mem_open", buildJsonObject {}) ?: return unavailable
@@ -168,7 +169,18 @@ internal class ServerPersonalMemory(
             put("query", term)
             put("limit", 8)
         }) ?: return unavailable
-        return ActionReplyPolicy.memoryRecallAnswer(receipt) ?: unavailable
+        return recalled(receipt) ?: unavailable
+    }
+
+    /** What the recall found, as the lines the service returned. A truncated or malformed receipt is not an answer. */
+    private fun recalled(envelope: JsonObject): String? {
+        val data = envelope["data"] as? JsonObject ?: return null
+        if (data["truncated"] == JsonPrimitive(true)) return null
+        val rows = data["items"] as? JsonArray ?: return null
+        val items = rows.filterIsInstance<JsonObject>().mapNotNull { it.wireString("text")?.takeIf(String::isNotBlank) }
+        if (rows.isNotEmpty() && items.isEmpty()) return null
+        return safeConfirmationText(if (items.isEmpty()) "我没记过这件事。" else
+            "我记得的有：" + items.take(3).joinToString("") { "「${it.take(200).trimEnd('。')}」" } + "。")
     }
 
     private suspend fun invoke(name: String, args: JsonObject): JsonObject? =

@@ -34,6 +34,8 @@ data class MemoryChange(
 )
 
 interface PersonalMemory {
+    /** Whether memory is switched on. The tools that forget or change a line are offered only then. */
+    val available: Boolean get() = true
     suspend fun open(): String
     suspend fun remember(text: String, users: List<PersonalMessage>): String
     suspend fun write(text: String, users: List<PersonalMessage>, requestId: String? = null): MemoryWrite =
@@ -65,18 +67,18 @@ fun managedTurnBatch(messages: List<PersonalMessage>): List<PersonalMessage> {
 fun completePersonalTurn(
     state: PersonalState, users: List<PersonalMessage>, answer: PersonalMessage?, owner: String?,
     requireServerTime: Boolean = false,
+    // Super-Line: A turn that forgot or changed a memory is not material for automatic learning.
+    memoryEdit: Boolean = false,
 ): PersonalState {
     val ids = users.mapTo(mutableSetOf()) { it.id }
     val next = state.copy(messages = state.messages.map { if (it.id in ids) it.copy(handled = true) else it } + listOfNotNull(answer))
     if (owner == null || answer == null || answer.error || answer.text.isBlank()) return next
     val patientMessages = users.filter { it.role == "user" && it.taskId == null && !it.error }
-    // Super-Line: A message that only forgot or changed a memory is not material for automatic learning.
-    val memoryCommands = state.operations.filter { it.tool in MemoryCommands.tools }.mapTo(mutableSetOf()) { it.source }
     if (requireServerTime && (answer.serverTime == null || patientMessages.any { it.serverTime == null })) return next
     fun partsOf(message: PersonalMessage) =
         splitText(safeConfirmationText(message.text)).map { part ->
             val timestamp = message.serverTime ?: Instant.ofEpochMilli(message.at).atOffset(patientOffset).toString()
-            PersonalTurnPart(message.role, part, timestamp, if (message.role == "user" && message.id in memoryCommands) "memory" else null)
+            PersonalTurnPart(message.role, part, timestamp, if (message.role == "user" && memoryEdit) "memory" else null)
         }
     val userParts = patientMessages.flatMap(::partsOf)
     if (userParts.none { it.text.isNotBlank() }) return next

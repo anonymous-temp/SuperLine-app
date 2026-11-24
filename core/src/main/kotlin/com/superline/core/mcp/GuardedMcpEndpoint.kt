@@ -3,7 +3,6 @@ package com.superline.core.mcp
 import com.wangzan101.mika.core.action.Origin
 import com.wangzan101.mika.core.cap.mcp.McpEndpoint
 import com.wangzan101.mika.core.cap.mcp.McpResult
-import com.superline.core.personal.ActionDispatch
 import java.io.Closeable
 import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -100,13 +99,12 @@ class GuardedMcpEndpoint(
             ?: return failure(ConfirmFeedback.NoCard)
         val ref = arguments.wireString(kind.refField)?.takeIf(kind.refPattern::matches)
             ?: return failure("这次确认对不上，没提交。")
-        val dispatch = coroutineContext[ActionDispatch]
-        val requestId = dispatch?.requestId ?: if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
+        val requestId = if (kind == ConfirmKind.Proposal) "confirm-$ref" else "confirm-" + UUID.randomUUID()
         val force = kind == ConfirmKind.Trial && arguments["force"] == JsonPrimitive(true)
         val supportsRerun = kind == ConfirmKind.Trial &&
             (catalogue[name]?.singleOrNull()?.inputSchema?.get("properties") as? JsonObject)?.containsKey("force") == true
         if (force && !supportsRerun) return failure(ConfirmFeedback.NotAccepted)
-        if (kind == ConfirmKind.Trial && (supportsRerun || dispatch != null)) {
+        if (supportsRerun) {
             // The tokenless start may return a current result before consent is needed.
             val probe = withTimeoutOrNull(20_000) {
                 raw.call(name, buildJsonObject {
@@ -143,12 +141,10 @@ class GuardedMcpEndpoint(
             if (!allowTool(name)) return failure(ConfirmFeedback.NoCard)
             if (!confirmationToken.matches(grant.token)) return failure(ConfirmFeedback.Invalid)
             // Only the transport gets this object. The caller's arguments are untouched.
-            val actualId = grant.requestId ?: operation.suggestedRequestId
-            dispatch?.recordActualId?.invoke(actualId)
             val result = withTimeoutOrNull(20_000) {
                 raw.call(name, buildJsonObject {
                     put(kind.refField, ref)
-                    put("request_id", actualId)
+                    put("request_id", grant.requestId ?: operation.suggestedRequestId)
                     put("confirm_token", grant.token)
                     if (force) put("force", true)
                 })

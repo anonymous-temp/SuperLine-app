@@ -9,26 +9,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConfirmationPrivacyTest {
-    @Test fun taskChatHidesToolNamesAndUnsupportedCardClaimsInFinalAndStream() = runBlocking {
+    @Test fun toolNamesAreHiddenInFinalAndStreamAndTheModelsWordsAreKept() = runBlocking {
         val name = "mcp_superline__booking_propose"
-        val fake = "方案已经放在确认卡上"
+        val words = "方案已经放在确认卡上"
         val delegate = object : StreamingChatModel {
             override val capabilities = Capabilities(true, false, 4096, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) =
-                ModelReply(listOf(Part.Text("$name $fake")), StopReason.EndTurn, null)
+                ModelReply(listOf(Part.Text("$name $words")), StopReason.EndTurn, null)
             override suspend fun completeStreaming(system: String, messages: List<Message>, tools: List<ToolSpec>,
                 onText: (String) -> Unit): ModelReply {
                 for (i in 1..name.length) onText(name.take(i))
-                onText("$name $fake")
+                onText("$name $words")
                 return complete(system, messages, tools)
             }
         }
         val seen = mutableListOf<String>()
-        val model = ManagedProxyModel(delegate, taskChat = true)
+        val model = ManagedProxyModel(delegate)
         val reply = model.completeStreaming("", emptyList(), emptyList()) { seen += it }
         seen += reply.parts.filterIsInstance<Part.Text>().single().text
         seen += model.complete("", emptyList(), emptyList()).parts.filterIsInstance<Part.Text>().single().text
-        assertTrue(seen.all { "mcp_" !in it && fake !in it })
+        assertTrue(seen.all { "mcp_" !in it })
+        assertEquals(3, seen.count { it.endsWith(words) })
     }
 
     @Test fun modelAndPersistablePartsContainNeitherForgedArgumentsNorEchoedCredentials() = runBlocking {

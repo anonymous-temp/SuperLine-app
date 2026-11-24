@@ -2,7 +2,6 @@ package com.superline.core.inbox
 
 import com.superline.core.cards.CardMarkers
 import com.superline.core.mcp.parseObject
-import com.superline.core.personal.ActionReplyPolicy
 import com.superline.core.personal.dispatchPersonalTools
 import com.superline.core.mcp.safeConfirmationText
 import com.superline.core.personal.PersonalPromptContext
@@ -72,12 +71,12 @@ internal suspend fun generateInboxReply(
             require(text.isNotBlank())
             return text
         }
-        history += Message(Role.Assistant, reply.parts.filterNot { it is Part.Text }, Author.Mika)
+        history += Message(Role.Assistant, reply.parts, Author.Mika)
         dispatchPersonalTools(calls, { true }, { call ->
             receipts.getOrPut(call.name to call.argsJson) {
-                val offered = tools.any { it.name == call.name }
-                onPreview(if (offered) personalToolProgress(call.name) else ActionReplyPolicy.busy)
-                val result = if (offered) reads?.call(call) ?: unavailableRead() else unavailableRead()
+                onPreview(personalToolProgress(call.name))
+                // A follow-up only reads: a call outside the offered reads is answered as unavailable.
+                val result = if (tools.any { it.name == call.name }) reads?.call(call) ?: unavailableRead() else unavailableRead()
                 Part.ToolResult(call.id, result.text, result.isError)
             }.copy(callId = call.id)
         }) { _, result ->
