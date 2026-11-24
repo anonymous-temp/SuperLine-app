@@ -728,7 +728,7 @@ class PersonalAgent(
 
     /** Keep the call on the patient message that opened the turn, as soon as its result is known. */
     private fun recordCall(patientId: String, call: Part.ToolCall, result: Part.ToolResult) {
-        val record = ToolReplay.record(call, result)
+        val record = ToolReplay.record(if (call.name in MemoryEdit.names) MemoryEdit.replayed(call) else call, result)
         val booking = bookingReceipt(call, result)
         store.update { s ->
             s.copy(messages = s.messages.map { message ->

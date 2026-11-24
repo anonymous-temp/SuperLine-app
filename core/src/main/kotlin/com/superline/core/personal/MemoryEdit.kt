@@ -56,6 +56,10 @@ internal object MemoryEdit {
 
     fun done(change: MemoryChange) = change.stage in setOf("forgotten", "updated")
 
+    /** The call as it is kept for replay: that it was made and the new wording, never the line forgotten or replaced. */
+    fun replayed(call: Part.ToolCall): Part.ToolCall =
+        call.copy(argsJson = JsonObject(parseObject(call.argsJson).orEmpty().filterKeys { it == "new" }).toString())
+
     /** The line the patient described, as the model passed it. */
     fun topic(call: Part.ToolCall): String? =
         parseObject(call.argsJson)?.wireString(if (call.name == FORGET) "text" else "old")?.trim()?.takeIf { it.isNotEmpty() }

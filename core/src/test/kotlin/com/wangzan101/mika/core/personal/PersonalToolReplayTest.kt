@@ -267,7 +267,8 @@ class PersonalToolReplayTest {
             PersonalMessage("a1", "assistant", "记下了。", 2),
         )))
         var step = 0
-        val model = Script { if (++step == 1) call("forget_memory", """{"text":"复诊陪同人"}""") else text("好。") }
+        // The model names the line in full; the record of this very call must not carry it either.
+        val model = Script { if (++step == 1) call("forget_memory", """{"text":"复诊陪同人是我哥哥"}""") else text("好。") }
         val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions(), serverMemory = LoopMemory())
         agent.send("别再记我哥陪我复诊这件事了")
         runCurrent()
@@ -275,7 +276,8 @@ class PersonalToolReplayTest {
         agent.send("好的")
         runCurrent()
         val shown = model.requests.last()
-        assertEquals(listOf("forget_memory"), shown.calls.map { it.name })
+        assertEquals(listOf("forget_memory" to "{}"), shown.calls.map { it.name to it.argsJson })
+        assertEquals("""{"status":"forgotten"}""", shown.messages.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().single().content)
         assertFalse(shown.messages.toString().contains("是我哥哥"))
     }
 }
