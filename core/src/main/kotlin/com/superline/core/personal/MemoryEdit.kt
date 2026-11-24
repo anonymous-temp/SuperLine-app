@@ -61,8 +61,8 @@ internal object MemoryEdit {
         parseObject(call.argsJson)?.wireString(if (call.name == FORGET) "text" else "old")?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
-     * What was just forgotten or replaced must not come back from this device's own transcript, summary or a turn
-     * still waiting to be delivered. [keep] is the message that asked for the change.
+     * What was just forgotten or replaced must not come back from this device's own transcript, the tool calls
+     * replayed with it, the summary or a turn still waiting to be delivered. [keep] is the message that asked for the change.
      */
     fun redact(state: PersonalState, change: MemoryChange, topic: String?, keep: String): PersonalState {
         val gone = if (change.stage == "updated") change.previous else change.text
@@ -77,9 +77,14 @@ internal object MemoryEdit {
             }
             return out
         }
+        fun gone(text: String) = phrases.any { it in text }
         return state.copy(
             messages = state.messages.map { m ->
-                if (m.id == keep || phrases.none { it in m.text }) m else m.copy(text = redact(m.text, false))
+                if (m.id == keep) m else m.copy(
+                    text = if (gone(m.text)) redact(m.text, false) else m.text,
+                    // A recorded call that carried the line (the remember that stored it) is not replayed any more.
+                    toolCalls = m.toolCalls.filterNot { gone(it.call.argsJson) || gone(it.result.content) },
+                )
             },
             summary = redact(state.summary, true),
             turnOutbox = state.turnOutbox.mapNotNull { turn ->

@@ -302,11 +302,18 @@ class ConfirmCoordinatorTest {
                 )
                 val followupBody = modelRequests.last().body.readUtf8()
                 val followupMessages = Json.parseToJsonElement(followupBody).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
-                assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "user"), followupMessages.map { it.wireString("role") })
-                val replay = followupMessages[2].getValue("tool_calls").jsonArray.single().jsonObject
+                // The next turn replays the turn's calls in order, each paired with its result, before the reply.
+                assertEquals(listOf("system", "user", "assistant", "tool", "assistant", "tool", "assistant", "user"),
+                    followupMessages.map { it.wireString("role") })
+                val proposed = followupMessages[2].getValue("tool_calls").jsonArray.single().jsonObject
+                assertEquals("booking_propose", proposed.getValue("function").jsonObject.wireString("name"))
+                assertEquals(proposed.wireString("id"), followupMessages[3].wireString("tool_call_id"))
+                assertTrue(ref in followupMessages[3].wireString("content")!!)
+                val replay = followupMessages[4].getValue("tool_calls").jsonArray.single().jsonObject
                 assertEquals("booking_submit", replay.getValue("function").jsonObject.wireString("name"))
-                assertEquals(replay.wireString("id"), followupMessages[3].wireString("tool_call_id"))
-                assertEquals(receipt, followupMessages[3].wireString("content"))
+                assertEquals(replay.wireString("id"), followupMessages[5].wireString("tool_call_id"))
+                assertEquals(receipt, followupMessages[5].wireString("content"))
+                assertEquals(answer, followupMessages[6].wireString("content"))
                 assertFalse(token in body || "confirm_token" in body || "forged-value" in body)
                 assertFalse(token in followupBody || "confirm_token" in followupBody)
                 val post = requests.single { it.path == "/app/v1/confirm" }

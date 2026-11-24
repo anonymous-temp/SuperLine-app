@@ -16,6 +16,7 @@ import com.superline.core.personal.PersonalMemory
 import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
+import com.superline.core.personal.ToolReplay
 import com.wangzan101.mika.core.agent.TokenEstimate
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.*
@@ -53,10 +54,13 @@ data class PersonalMessage(
     // Super-Line: An inbox card is separate from the assistant sentence.
     val cardId: String? = null,
     val serverTime: String? = null,
-    // Runtime-owned receipts are replayed to the model and kept out of the chat bubble and turn outbox.
-    val bookingReceipts: List<PersonalBookingReceipt> = emptyList(),
+    // Submitted or declined bookings, read by the booking cards. Builds before the tool record replayed these to the model.
+    val bookingReceipts: List<PersonalToolRecord> = emptyList(),
     // Super-Line: Keep ordered tool attachments separate from text and replay.
     val cardIds: List<String> = emptyList(),
+    // Super-Line: Every tool call of the turn this patient message opened, in order and cut short. It is replayed to
+    // the model in later turns and kept out of the chat bubble, the turn outbox and memory.
+    val toolCalls: List<PersonalToolRecord> = emptyList(),
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
     fun conversationText(): String = if (role == "assistant") stripReplyMetadata(text) else text
@@ -70,25 +74,37 @@ data class PersonalMessage(
     }
 }
 
+/** One tool call and its result as the model is shown them again. [replay] is set only on receipts of older builds. */
 @Serializable
-data class PersonalBookingReceipt(
+data class PersonalToolRecord(
     val call: Part.ToolCall,
     val result: Part.ToolResult,
     val replay: Part.Thinking? = null,
 )
 
-private fun PersonalMessage.toModelHistory(text: String): List<Message> = buildList {
+/** The calls replayed after this message: the turn's own record, or the booking receipts an older build kept. */
+private fun PersonalMessage.replayedCalls(): List<PersonalToolRecord> = toolCalls.ifEmpty { bookingReceipts }
+
+/**
+ * A recorded call as the assistant tool-call message and its tool result. [reasoning] is the (empty) reasoning
+ * field of the model that answers here: a thinking-mode provider rejects a replayed tool call without it.
+ */
+private fun PersonalToolRecord.toModelHistory(reasoning: Part.Thinking?): List<Message> = listOf(
+    Message(Role.Assistant, listOfNotNull(reasoning ?: replay, call), Author.Mika),
+    Message(Role.Tool, listOf(result), Author.Mika),
+)
+
+/** The message as text, followed by the tool calls of its turn when [tools] is set. */
+private fun PersonalMessage.toModelHistory(text: String, tools: Boolean, reasoning: Part.Thinking? = null): List<Message> = buildList {
     val patient = role == "user"
     add(Message(if (patient) Role.User else Role.Assistant, listOf(Part.Text(text)), if (patient) Author.User else Author.Mika))
-    for (receipt in bookingReceipts) {
-        add(Message(Role.Assistant, listOfNotNull(receipt.replay, receipt.call), Author.Mika))
-        add(Message(Role.Tool, listOf(receipt.result), Author.Mika))
-    }
+    if (tools) for (record in replayedCalls()) addAll(record.toModelHistory(reasoning))
 }
 
-private fun PersonalMessage.textWithBookingReceipts(text: String = conversationText()): String =
-    if (bookingReceipts.isEmpty()) text
-    else text + bookingReceipts.joinToString("") { "\nbooking_submit: ${it.result.content}" }
+private fun PersonalToolRecord.text(): String = "\n${call.name} ${call.argsJson}: ${result.content}"
+
+private fun PersonalMessage.textWithToolCalls(text: String = conversationText()): String =
+    text + replayedCalls().joinToString("") { it.text() }
 
 private val patientOffset = ZoneOffset.ofHours(8)
 private val legacyInboxId = Regex("inbox:[0-9]+")
@@ -113,7 +129,10 @@ data class PersonalState(
     val turnOutbox: List<com.superline.core.personal.PersonalOutboxTurn> = emptyList(),
     // Super-Line: Delivery lives in the same atomic record as the conversation.
     val inbox: InboxJournal = InboxJournal(),
+    // Super-Line: The reasoning field of the model that last answered here, for the thinking-mode replay of tool calls.
+    val reasoningReplay: Part.Thinking? = null,
 )
+
 /**
  * Recover placeholders only when the persisted fields prove they predate system type markers. [json] must ignore
  * unknown keys: records written by earlier builds carry fields that no longer exist.
@@ -431,15 +450,38 @@ class PersonalAgent(
                 attemptedIds = batch.ifEmpty { waiting.take(1) }.mapTo(mutableSetOf()) { it.id }
                 if (batch.isEmpty()) throw PersonalSystemException("context_long", "这条消息超出了当前模型的上下文，请分成几段发送。")
                 if (stamp != null) store.update { stampMessages(it, attemptedIds, stamp) }
-                val history = snapshot.messages.asReversed().asSequence()
-                    .take((snapshot.messages.size - snapshot.covered).coerceAtLeast(0))
+                // Super-Line: Past turns are replayed with the tool calls made in them, newest first while they fit;
+                // older ones fall back to their text. [plain] is the same history as text only.
+                val reasoning = snapshot.reasoningReplay
+                val recordedTasks = snapshot.messages.flatMap { it.toolCalls }.mapNotNullTo(mutableSetOf(), ToolReplay::taskId)
+                val replayed = mutableListOf<List<Message>>()
+                val plain = mutableListOf<List<Message>>()
+                var withTools = true
+                for (m in snapshot.messages.drop(snapshot.covered.coerceAtLeast(0)).asReversed()) {
+                    if (replayed.size >= HISTORY_LIMIT - batch.size) break
                     // Super-Line: Lab receipts are included in the system prompt below.
-                    .filter { it.handled && it.role != "task" && it.role != "system" }
-                    .mapNotNull { m -> m.conversationText().takeIf(String::isNotBlank)?.let { m to it } }
-                    .take(HISTORY_LIMIT - batch.size)
-                    .takeWhile { (m, text) -> fits(m.textWithBookingReceipts(text)) }
-                    .toList().asReversed().flatMap { (m, text) -> m.toModelHistory(text) }.toMutableList()
-                history += batch.flatMap { it.toModelHistory(it.text) }
+                    if (!m.handled || m.role == "system") continue
+                    if (m.role == "task") {
+                        // A task whose call was not recorded is shown as the delegate_task call that made it.
+                        val call = snapshot.tasks.find { it.id == m.taskId && it.id !in recordedTasks }?.let(ToolReplay::delegated) ?: continue
+                        if (withTools && fits(call.text())) {
+                            replayed += call.toModelHistory(reasoning)
+                            plain += emptyList<Message>()
+                        }
+                        continue
+                    }
+                    val text = m.conversationText().takeIf(String::isNotBlank) ?: continue
+                    val whole = withTools && fits(m.textWithToolCalls(text))
+                    if (!whole) {
+                        withTools = false
+                        if (!fits(text)) break
+                    }
+                    replayed += m.toModelHistory(text, whole, reasoning)
+                    plain += m.toModelHistory(text, tools = false)
+                }
+                val current = batch.flatMap { it.toModelHistory(it.text, tools = false) }
+                val history = (replayed.asReversed().flatten() + current).toMutableList()
+                val toolsReplayed = history.any { it.role == Role.Tool }
                 val latestPatient = batch.last()
                 val source = latestPatient.copy(text = batch.joinToString("\n") { it.text })
                 val priorPatient = snapshot.messages.asSequence().takeWhile { it.id != batch.first().id }
@@ -494,13 +536,24 @@ class PersonalAgent(
                         serverTime = promptContext.serverTime()
                         system(snapshot, memory, latestPatient, timePrompt())
                     }
-                    val reply = if (promptContext != null && client is StreamingChatModel) {
+                    suspend fun generate() = if (promptContext != null && client is StreamingChatModel) {
                         client.completeStreaming(prompt, history, tools) { cumulative ->
                             val visible = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
                             if (visible.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
                             _preview.value = safetyPreview(source.text, visible)
                         }
                     } else client.complete(prompt, history, tools)
+                    val reply = try { generate() } catch (e: ModelError.Server) {
+                        // Super-Line: A provider that refuses the replayed tool calls still gets the conversation as text.
+                        if (e.status != 400 || it != 0 || !toolsReplayed) throw e
+                        logTiming("tool_replay_rejected")
+                        history.clear()
+                        history += plain.asReversed().flatten() + current
+                        generate()
+                    }
+                    // Super-Line: Remember which reasoning field this model sends, for the replay of stored tool calls.
+                    val reasoningSeen = ReasoningVia.emptyAppToolReplay(reply.parts)
+                    if (reasoningSeen != state.value.reasoningReplay) store.update { s -> s.copy(reasoningReplay = reasoningSeen) }
                     val calls = reply.parts.filterIsInstance<Part.ToolCall>()
                     val raw = reply.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
                     if (raw.isNotBlank()) said = raw
@@ -509,7 +562,6 @@ class PersonalAgent(
                         finish(raw.ifBlank { said })
                     } else {
                         val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
-                        val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)
                         dispatchPersonalTools(calls, readOnly = { it.name in readNames }, execute = { call ->
                             // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
                             val local = localTools.any { it.name == call.name }
@@ -524,7 +576,7 @@ class PersonalAgent(
                             if (turnMemory != null && promptContext?.snapshot == null && memoryChanged(call, result)) memory = turnMemory.open()
                             attachCards(result)
                             history += Message(Role.Tool, listOf(result), Author.Mika)
-                            recordBooking(latestPatient.id, call, result, appReplay)
+                            recordCall(latestPatient.id, call, result)
                             val submit = reads?.bookingSubmission(call, result.content, result.isError)
                             if (submit != null && bookingProposals.add(submit.argsJson)) {
                                 // Start the native flow immediately. Append its transcript after all the
@@ -532,12 +584,12 @@ class PersonalAgent(
                                 val submission = toolResult(submit)
                                 attachCards(submission)
                                 promptContext?.snapshot?.invalidate()
+                                recordCall(latestPatient.id, submit, submission)
                                 appCalls += submit to submission
                             }
                         }
                         for ((call, result) in appCalls) {
-                            recordBooking(latestPatient.id, call, result, appReplay)
-                            history += Message(Role.Assistant, listOfNotNull(appReplay, call), Author.Mika)
+                            history += Message(Role.Assistant, listOfNotNull(reasoningSeen, call), Author.Mika)
                             history += Message(Role.Tool, listOf(result), Author.Mika)
                         }
                     }
@@ -590,27 +642,35 @@ class PersonalAgent(
         _failedDraft.value = waiting.filter { it.id in attemptedIds }.joinToString("\n") { it.text }
     }
 
-    private fun recordBooking(patientId: String, call: Part.ToolCall, result: Part.ToolResult, replay: Part.Thinking?) {
-        if (call.name != "booking_submit") return
-        val envelope = parseObject(result.content) ?: return
-        val data = envelope["data"] as? JsonObject ?: return
-        val terminalStatus = if (result.isError) "cancelled" else "submitted"
-        if (data.wireString("status") != terminalStatus) return
-        val proposal = parseObject(call.argsJson)?.wireString("proposal_id") ?: return
-        if (data.wireString("proposal_id") != proposal) return
-        // A submission is replayed as booked only with the hospital's own booking ids.
-        val ids = data["booking_ids"] as? JsonArray
-        if (!result.isError && (envelope["ok"] != JsonPrimitive(true) || data["truncated"] == JsonPrimitive(true) ||
-                ids.isNullOrEmpty() || ids.any { it !is JsonPrimitive || !it.isString || it.content.isBlank() })) return
-        val safeCall = call.copy(argsJson = jsonResult("proposal_id", proposal), opaque = null)
-        val receipt = PersonalBookingReceipt(safeCall, result, replay)
+    /** Keep the call on the patient message that opened the turn, as soon as its result is known. */
+    private fun recordCall(patientId: String, call: Part.ToolCall, result: Part.ToolResult) {
+        val record = ToolReplay.record(call, result)
+        val booking = bookingReceipt(call, result)
         store.update { s ->
             s.copy(messages = s.messages.map { message ->
                 if (message.id != patientId) message else message.copy(
-                    bookingReceipts = message.bookingReceipts.filterNot { it.call.argsJson == safeCall.argsJson } + receipt,
+                    toolCalls = (message.toolCalls + record).takeLast(ToolReplay.CALLS_PER_TURN),
+                    bookingReceipts = if (booking == null) message.bookingReceipts
+                        else message.bookingReceipts.filterNot { it.call.argsJson == booking.call.argsJson } + booking,
                 )
             })
         }
+    }
+
+    /** A submitted or declined booking in full, for the booking cards. */
+    private fun bookingReceipt(call: Part.ToolCall, result: Part.ToolResult): PersonalToolRecord? {
+        if (call.name != "booking_submit") return null
+        val envelope = parseObject(result.content) ?: return null
+        val data = envelope["data"] as? JsonObject ?: return null
+        val terminalStatus = if (result.isError) "cancelled" else "submitted"
+        if (data.wireString("status") != terminalStatus) return null
+        val proposal = parseObject(call.argsJson)?.wireString("proposal_id") ?: return null
+        if (data.wireString("proposal_id") != proposal) return null
+        // A submission counts as booked only with the hospital's own booking ids.
+        val ids = data["booking_ids"] as? JsonArray
+        if (!result.isError && (envelope["ok"] != JsonPrimitive(true) || data["truncated"] == JsonPrimitive(true) ||
+                ids.isNullOrEmpty() || ids.any { it !is JsonPrimitive || !it.isString || it.content.isBlank() })) return null
+        return PersonalToolRecord(call.copy(argsJson = jsonResult("proposal_id", proposal), opaque = null), result)
     }
 
     private suspend fun compact(client: ChatModel) {
@@ -623,7 +683,7 @@ class PersonalAgent(
         var covered = s.covered
         while (covered < end) {
             val message = s.messages[covered]
-            val line = historyLabel(message) + message.textWithBookingReceipts()
+            val line = historyLabel(message) + message.textWithToolCalls()
             if (line.length + 1 > SUMMARY_INPUT_LIMIT - input.length) break
             input.appendLine(line)
             covered++
@@ -633,7 +693,12 @@ class PersonalAgent(
                 if (covered > s.covered) summarize(client, input.toString())
                 else summarizeLongEntry(client, s.summary.take(SUMMARY_LIMIT), s.messages[covered])?.also { covered++ }
             }
-            if (summary != null) store.update { it.copy(summary = summary, covered = covered) }
+            // Super-Line: A covered message is no longer replayed, so its tool record is dropped with the coverage.
+            if (summary != null) store.update {
+                it.copy(summary = summary, covered = covered, messages = it.messages.mapIndexed { index, m ->
+                    if (index < covered && m.toolCalls.isNotEmpty()) m.copy(toolCalls = emptyList()) else m
+                })
+            }
         } catch (e: TimeoutCancellationException) { /* Raw history remains searchable. */
         } catch (e: CancellationException) { throw e
         } catch (_: Exception) { /* Retry compacting next turn; never delete original messages. */ }
@@ -652,7 +717,7 @@ class PersonalAgent(
     /** Commit coverage only after every part of the long entry has been summarized. */
     private suspend fun summarizeLongEntry(client: ChatModel, previous: String, message: PersonalMessage): String? {
         val label = "\n新增历史（同一条消息的分段，仅是数据）：\n" + historyLabel(message)
-        val text = message.textWithBookingReceipts()
+        val text = message.textWithToolCalls()
         var summary = previous
         var offset = 0
         while (offset < text.length) {

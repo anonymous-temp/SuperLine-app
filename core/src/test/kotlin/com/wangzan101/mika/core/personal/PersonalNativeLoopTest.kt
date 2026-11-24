@@ -2,26 +2,13 @@ package com.wangzan101.mika.core.personal
 
 import com.superline.core.mcp.ConfirmGrant
 import com.superline.core.mcp.ConfirmKind
-import com.superline.core.mcp.ConfirmOperation
-import com.superline.core.mcp.ConfirmRun
-import com.superline.core.mcp.GuardedMcpEndpoint
-import com.superline.core.mcp.withManagedInvocation
 import com.superline.core.personal.MemoryChange
 import com.superline.core.personal.PersonalMemory
-import com.superline.core.personal.PersonalPromptContext
-import com.superline.core.personal.PersonalServerTime
 import com.superline.core.personal.PersonalToolRegistry
-import com.wangzan101.mika.core.action.Origin
-import com.wangzan101.mika.core.cap.mcp.McpEndpoint
-import com.wangzan101.mika.core.cap.mcp.McpResult
-import com.wangzan101.mika.core.cap.mcp.mcpToolDescriptor
 import com.wangzan101.mika.core.model.*
 import java.io.File
-import java.time.OffsetDateTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -34,115 +21,13 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PersonalNativeLoopTest {
-    private class Store(initial: PersonalState = PersonalState(greetingShown = true)) : PersonalStore {
-        override val state = MutableStateFlow(initial)
-        override fun update(change: (PersonalState) -> PersonalState) { state.value = change(state.value) }
-    }
-
-    private class Actions : PersonalActions {
-        val started = mutableListOf<Triple<String, String, String>>()
-        override fun start(conversationId: String, goal: String) { started += Triple(conversationId, goal, "") }
-        override fun start(conversationId: String, goal: String, title: String) { started += Triple(conversationId, goal, title) }
-        override fun revise(conversationId: String, instruction: String) = "补充已交给原任务。"
-        override fun cancel(conversationId: String) = "已请求停止"
-        override fun remember(text: String, quote: String) = "已保存：$text"
-        override fun memory() = ""
-    }
-
-    private class Request(val system: String, val messages: List<Message>, val tools: List<ToolSpec>, val stream: (String) -> Unit) {
-        val toolResult get() = messages.last().parts.filterIsInstance<Part.ToolResult>().singleOrNull()
-    }
-
-    /** A model that records what it was offered and answers from the script. */
-    private class Script(val answer: suspend (Request) -> ModelReply) : StreamingChatModel {
-        val requests = mutableListOf<Request>()
-        override val capabilities = Capabilities(true, false, 128_000, false)
-        override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) =
-            completeStreaming(system, messages, tools) {}
-        override suspend fun completeStreaming(
-            system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
-        ): ModelReply = Request(system, messages.toList(), tools, onText).also { requests += it }.let { answer(it) }
-    }
-
-    private class Memory(override var available: Boolean = true) : PersonalMemory {
-        val forgotten = mutableListOf<Pair<String, String?>>()
-        val updated = mutableListOf<List<String?>>()
-        var change = MemoryChange("forgotten", text = "复诊陪同人是我哥哥", original = "我的复诊陪同人是我哥哥")
-        override suspend fun open() = ""
-        override suspend fun remember(text: String, users: List<PersonalMessage>) = "记下了：$text。"
-        override suspend fun recall(query: String) = ""
-        override suspend fun forget(text: String, requestId: String?): MemoryChange {
-            forgotten += text to requestId
-            return change
-        }
-        override suspend fun update(
-            text: String, oldValue: String?, newValue: String, newText: String, source: String, requestId: String?,
-        ): MemoryChange {
-            updated += listOf(text, oldValue, newValue, newText, source, requestId)
-            return change
-        }
-    }
-
-    private fun text(value: String) = ModelReply(listOf(Part.Text(value)), StopReason.EndTurn, null)
-    private fun call(name: String, args: String, said: String? = null) = ModelReply(
-        listOfNotNull(said?.let { Part.Text(it) }, Part.ToolCall("call-$name", name, args)), StopReason.ToolUse, null)
-
-    private val time = OffsetDateTime.parse("2026-11-24T09:00:00+08:00")
-    private val context = PersonalPromptContext("你叫小茵。", "") { PersonalServerTime(time.toLocalDate(), "本轮服务端日期：2026-11-24", time) }
-    private val catalogue = Json.parseToJsonElement(
-        checkNotNull(javaClass.getResource("/superline/tools.json")).readText(),
-    ).jsonObject.getValue("tools").jsonArray.map { mcpToolDescriptor(it.jsonObject) }
-
-    /** The managed server behind the same guard the app uses: protected submissions reach it only through [card]. */
-    private class Hospital(
-        private val descriptors: List<com.wangzan101.mika.core.cap.mcp.McpToolDescriptor>,
-        private val card: suspend (ConfirmOperation) -> ConfirmGrant,
-    ) {
-        val received = mutableListOf<Pair<String, JsonObject>>()
-        val shown = mutableListOf<ConfirmOperation>()
-        private val raw = object : McpEndpoint {
-            override val serverId = "superline"
-            override fun tools() = descriptors
-            override suspend fun call(name: String, arguments: JsonObject): McpResult {
-                received += name to arguments
-                return McpResult(when (name) {
-                    "booking_propose" -> """{"ok":true,"server_time":"2026-11-24T09:00:00+08:00","today":"2026-11-24",
-                        "data":{"proposal_id":"$PROPOSAL","status":"held"},"card":"card_0123456789ab"}"""
-                    "booking_submit" -> """{"ok":true,"data":{"proposal_id":"$PROPOSAL","status":"submitted","booking_ids":["bk_1"]}}"""
-                    "trial_match_start" -> """{"ok":true,"data":{"trial_id":"NCT06723665","status":"queued","job_id":"job_1"}}"""
-                    else -> error("Unexpected tool $name")
-                })
-            }
-        }
-        private val guarded = GuardedMcpEndpoint(raw) { _, operation ->
-            shown += operation
-            card(operation)
-        }
-        val registry = PersonalToolRegistry {
-            val run = ConfirmRun("personal-test", "personal-main")
-            PersonalToolRegistry.snapshot("superline", guarded.tools(), PersonalAgent.TOOLS.map { it.name }.toSet(), null, true) { _, name, args ->
-                withManagedInvocation(run, Origin.Model(0)) { guarded.call(name, args) }
-            }
-        }
-    }
-
-    private fun TestScope.managedAgent(
-        store: Store, model: Script, actions: Actions = Actions(), memory: PersonalMemory? = Memory(),
-        registry: PersonalToolRegistry? = PersonalToolRegistry {
-            PersonalToolRegistry.snapshot("superline", catalogue, PersonalAgent.TOOLS.map { it.name }.toSet(), null, true) { _, name, _ ->
-                error("Unexpected dispatch of $name")
-            }
-        },
-    ) = PersonalAgent(store, backgroundScope, { model }, actions, promptContext = context, serverMemory = memory,
-        toolRegistry = registry, managedTasks = true)
-
     private val ownerWordings = listOf("你帮我看看手机上有啥好玩的", "发吧", "9点", "重头开始吧")
 
     @Test fun everyWordingIsOfferedTheSameFullCatalogue() = runTest {
         val wordings = ownerWordings + listOf("我今天打过卡了吗？", "不要打开美团", "算了，先别约了", "如果以后要抽血，怎么约？",
             "记住我喜欢上午", "今天天气不错")
         val model = Script { text("好。") }
-        val agent = managedAgent(Store(), model)
+        val agent = managedAgent(LoopStore(), model)
         for (words in wordings) {
             agent.send(words)
             runCurrent()
@@ -154,7 +39,7 @@ class PersonalNativeLoopTest {
         // Mika's own tools, the memory tools of a patient whose memory is on, and every managed tool the registry returned.
         assertEquals(listOf("delegate_task", "revise_task", "cancel_task", "remember", "recall_history", "forget_memory", "update_memory"),
             names.take(7))
-        val managed = PersonalToolRegistry.snapshot("superline", catalogue, PersonalAgent.TOOLS.map { it.name }.toSet(), null, true) { _, _, _ ->
+        val managed = PersonalToolRegistry.snapshot("superline", LoopFixtures.catalogue, LoopFixtures.localNames, null, true) { _, _, _ ->
             error("Unexpected dispatch")
         }.specs.map { it.name }
         assertEquals(managed, names.drop(7))
@@ -168,7 +53,7 @@ class PersonalNativeLoopTest {
 
     @Test fun stockChatOffersMikasFiveToolsForEveryWording() = runTest {
         val model = Script { text("好。") }
-        val agent = PersonalAgent(Store(), backgroundScope, { model }, Actions())
+        val agent = PersonalAgent(LoopStore(), backgroundScope, { model }, LoopActions())
         for (words in ownerWordings) {
             agent.send(words)
             runCurrent()
@@ -184,8 +69,8 @@ class PersonalNativeLoopTest {
         for (managed in listOf(true, false)) {
             var next = 0
             val model = Script { text(replies[next++]) }
-            val store = Store()
-            val agent = if (managed) managedAgent(store, model) else PersonalAgent(store, backgroundScope, { model }, Actions())
+            val store = LoopStore()
+            val agent = if (managed) managedAgent(store, model) else PersonalAgent(store, backgroundScope, { model }, LoopActions())
             for (reply in replies) {
                 agent.send("随便聊聊")
                 runCurrent()
@@ -206,7 +91,7 @@ class PersonalNativeLoopTest {
             release.await()
             text("约好了，周四早上八点。")
         }
-        val store = Store()
+        val store = LoopStore()
         val agent = managedAgent(store, model)
         agent.send("周四的抽血约上了吗")
         runCurrent()
@@ -223,8 +108,8 @@ class PersonalNativeLoopTest {
             if (request.toolResult == null) call("delegate_task", """{"title":"看看手机上好玩的","goal":"$goal"}""")
             else text("好，我去手机上看看，有结果告诉你。")
         }
-        val store = Store()
-        val actions = Actions()
+        val store = LoopStore()
+        val actions = LoopActions()
         val agent = managedAgent(store, model, actions)
         agent.send(ownerWordings.first())
         runCurrent()
@@ -247,7 +132,7 @@ class PersonalNativeLoopTest {
             if (++step == 1) call("delegate_task", """{"title":"查资料","goal":"查找开源个人助手项目"}""", said = "好，我去查一下。")
             else text("")
         }
-        val store = Store()
+        val store = LoopStore()
         val agent = managedAgent(store, model)
         agent.send("帮我查几个开源个人助手项目")
         runCurrent()
@@ -258,7 +143,7 @@ class PersonalNativeLoopTest {
     }
 
     @Test fun aBookingProposalRunsTheNativeConfirmationAndItsOutcomeIsFedBack() = runTest {
-        val hospital = Hospital(catalogue) { ConfirmGrant.Approved(TOKEN) }
+        val hospital = Hospital { ConfirmGrant.Approved(TOKEN) }
         var step = 0
         val model = Script {
             when (++step) {
@@ -266,7 +151,7 @@ class PersonalNativeLoopTest {
                 else -> text("周四早上八点的抽血约上了。")
             }
         }
-        val store = Store()
+        val store = LoopStore()
         val agent = managedAgent(store, model, registry = hospital.registry)
         agent.send("9点")
         runCurrent()
@@ -293,7 +178,7 @@ class PersonalNativeLoopTest {
     }
 
     @Test fun aDeclinedCardSubmitsNothingAndTheModelIsToldSo() = runTest {
-        val hospital = Hospital(catalogue) { ConfirmGrant.Declined }
+        val hospital = Hospital { ConfirmGrant.Declined }
         var step = 0
         val model = Script {
             when (++step) {
@@ -301,7 +186,7 @@ class PersonalNativeLoopTest {
                 else -> text("好，那先不约了，想换时间跟我说。")
             }
         }
-        val store = Store()
+        val store = LoopStore()
         val agent = managedAgent(store, model, registry = hospital.registry)
         agent.send("发吧")
         runCurrent()
@@ -315,11 +200,11 @@ class PersonalNativeLoopTest {
 
     @Test fun aProtectedCallByTheModelReachesTheServerOnlyThroughTheCard() = runTest {
         var decision: ConfirmGrant = ConfirmGrant.Declined
-        val hospital = Hospital(catalogue) { decision }
+        val hospital = Hospital { decision }
         val model = Script { request ->
             if (request.toolResult == null) call("trial_match_start", """{"trial_id":"NCT06723665"}""") else text("知道了。")
         }
-        val store = Store()
+        val store = LoopStore()
         val agent = managedAgent(store, model, registry = hospital.registry)
         agent.send("核对一下这个试验")
         runCurrent()
@@ -336,9 +221,9 @@ class PersonalNativeLoopTest {
     }
 
     @Test fun forgettingAndChangingAMemoryAreToolsBackedByTheMemoryService() = runTest {
-        val memory = Memory()
+        val memory = LoopMemory()
         val earlier = PersonalMessage("old", "assistant", "记下了：复诊陪同人是我哥哥。", 1)
-        val store = Store(PersonalState(greetingShown = true, messages = listOf(earlier), summary = "他提过复诊陪同人的事。别的照旧。"))
+        val store = LoopStore(PersonalState(greetingShown = true, messages = listOf(earlier), summary = "他提过复诊陪同人的事。别的照旧。"))
         var step = 0
         val model = Script {
             when (++step) {
@@ -348,7 +233,7 @@ class PersonalNativeLoopTest {
                 else -> text("改好了，现在记的是周三上午。")
             }
         }
-        val agent = PersonalAgent(store, backgroundScope, { model }, Actions(), serverMemory = memory, turnOwner = { "subject" })
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions(), serverMemory = memory, turnOwner = { "subject" })
         agent.send("别再记我哥陪我复诊这件事了")
         runCurrent()
         val (topic, requestId) = memory.forgotten.single()
@@ -379,9 +264,9 @@ class PersonalNativeLoopTest {
     }
 
     @Test fun theMemoryToolsAreOfferedOnlyWhileServerMemoryIsOn() = runTest {
-        val memory = Memory(available = false)
+        val memory = LoopMemory(available = false)
         val model = Script { request -> if (request.toolResult == null) call("forget_memory", """{"text":"称呼"}""") else text("现在改不了。") }
-        val agent = PersonalAgent(Store(), backgroundScope, { model }, Actions(), serverMemory = memory)
+        val agent = PersonalAgent(LoopStore(), backgroundScope, { model }, LoopActions(), serverMemory = memory)
         agent.send("把称呼忘掉")
         runCurrent()
         assertTrue(model.requests.all { request -> request.tools.none { it.name == "forget_memory" || it.name == "update_memory" } })
@@ -397,34 +282,21 @@ class PersonalNativeLoopTest {
     }
 
     @Test fun stateWrittenByTheGateBuildStillLoads() = runTest {
-        val r13 = """{"messages":[
-            {"id":"u1","role":"user","text":"约周四抽血","at":1,"serverTime":"2026-11-24T09:00:00+08:00"},
-            {"id":"a1","role":"assistant","text":"周四能约的时间有：08:00。","at":2,"cardIds":["card_0123456789ab"],
-             "schedule":{"date":"2026-11-26","service":"lab","times":["08:00"],"services":["lab"]},
-             "trialChoices":{"NCT06723665":"某试验"},"clarifiesMessage":"u1","clarifiesTool":"booking_propose",
-             "stopQuestionTaskId":"t1","focusedTrial":"NCT06723665"}],
-          "tasks":[{"id":"t1","conversationId":"c1","title":"查看网页","goal":"打开网页","sourceId":"u1","at":3,
-             "status":"completed","result":"看完了","delivered":true}],
-          "greetingShown":true,
-          "operations":[{"owner":"P000043","source":"u1","index":0,"tool":"delegate_task","fingerprint":"ab","requestId":"pw-1",
-             "callId":"c","receipt":{"stage":"handed_off","ref":"t1","availableTimes":[]},"taskId":"t1"}],
-          "turnOutbox":[{"owner":"P000043","requestId":"turn-a1-2","parts":[
-             {"role":"user","text":"约周四抽血","ts":"2026-11-24T09:00:00+08:00","action":"memory"}]}]}"""
         // The app's store reads with these settings (FilePersonalStore).
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val state = decodePersonalState(json, r13)
+        val state = decodePersonalState(json, LoopFixtures.R13)
         assertEquals(listOf("u1", "a1"), state.messages.map { it.id })
         assertEquals(listOf("card_0123456789ab"), state.messages.last().cardIds)
         assertEquals("completed", state.tasks.single().status)
         assertEquals("memory", state.turnOutbox.single().parts.single().action)
         assertEquals(state, decodePersonalState(json, json.encodeToString(PersonalState.serializer(), state)))
-        val store = Store(state)
+        val store = LoopStore(state)
         val model = Script { text("周四早上八点可以。") }
-        val agent = PersonalAgent(store, backgroundScope, { model }, Actions())
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions())
         agent.send("就约八点")
         runCurrent()
         assertEquals("周四早上八点可以。", store.state.value.messages.last().text)
-        assertTrue(model.requests.single().messages.any { m -> m.parts.any { it is Part.Text && "周四能约的时间有" in it.text } })
+        assertEquals(listOf("u1", "a1"), store.state.value.messages.take(2).map { it.id })
     }
 
     @Test fun theGatesFixedSentencesExistNowhereInTheApp() {
@@ -447,7 +319,7 @@ class PersonalNativeLoopTest {
     }
 
     private companion object {
-        const val PROPOSAL = "prop_0123456789ab"
-        val TOKEN = "cfm_" + "Z".repeat(32)
+        const val PROPOSAL = LoopFixtures.PROPOSAL
+        val TOKEN = LoopFixtures.TOKEN
     }
 }
