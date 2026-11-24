@@ -125,6 +125,8 @@ internal class ContentEpoch(
         // Unsent shared drafts, attachments picked from the file library, and every conversation's workspace
         // (attachments, screens the user sent, downloads, files tasks wrote).
         add(File(dirs.files, "shared-drafts"))
+        // Summaries of earlier tasks (goal, conclusion, steps) are earlier content too.
+        add(File(dirs.files, "task_memory"))
         add(File(dirs.files, "library-attachments"))
         add(File(dirs.files, "sandbox/work"))
         // Detailed traces of runs.
