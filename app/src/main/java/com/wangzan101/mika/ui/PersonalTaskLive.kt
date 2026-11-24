@@ -33,16 +33,26 @@ internal fun FollowDelegatedTask(chat: ChatViewModel, conversationId: String?) {
     LaunchedEffect(conversationId) {
         val id = conversationId ?: return@LaunchedEffect
         if (chat.ui.value.conversationId != id) chat.openPersonalTask(id)
-        // A queued task starts a moment after the handoff. Follow it as soon as it runs.
-        repeat(FOLLOW_ATTEMPTS) {
-            if (chat.ui.value.conversationId != id) return@LaunchedEffect
-            if (chat.currentRunning()) {
-                chat.refresh()
-                return@LaunchedEffect
-            }
-            delay(1_000L)
-        }
+        followWhenRunning(id, { chat.ui.value.conversationId }, chat::currentRunning, chat::refresh)
     }
+}
+
+/**
+ * A handed-off task may start a moment after the handoff, or much later when it queues behind another task or waits
+ * for the screen to unlock. Attach to it as soon as it runs, however long that takes, so its steps and small window
+ * show the way a task chat shows them. Gives up (false) only when the chat model has moved to another conversation.
+ */
+internal suspend fun followWhenRunning(
+    id: String, shown: () -> String?, running: () -> Boolean, attach: () -> Unit,
+    pause: suspend () -> Unit = { delay(1_000L) },
+): Boolean {
+    while (!running()) {
+        if (shown() != id) return false
+        pause()
+    }
+    if (shown() != id) return false
+    attach()
+    return true
 }
 
 /** The live exchange of [task] while it runs, or null once it has ended or the chat model shows another conversation. */
@@ -120,6 +130,5 @@ internal fun DelegatedTaskPip(
     )
 }
 
-private const val FOLLOW_ATTEMPTS = 30
 private val HEADER_HEIGHT = 128.dp
 private val COMPOSER_HEIGHT = 92.dp
