@@ -1088,7 +1088,7 @@ class ChatViewModel(
     fun clearQuote() = _ui.update { it.copy(quote = null) }
 
     /** 发送输入框里的话;有引用时引用写在话的前面(见 [QuoteMessage]),发出去后清掉。返回 false 表示没发出去(条件不满足,或任务在跑)。 */
-    fun send(text: String, check: Prerequisites.Check, forceSteer: Boolean = false): Boolean {
+    fun send(text: String, check: Prerequisites.Check): Boolean {
         if (teaching()) {
             onTeachingBlocked()
             return false
@@ -1096,12 +1096,9 @@ class ChatViewModel(
         refreshParallel()
         val ui = _ui.value
         if (ui.importing) return false
-        // Super-Line: A draft typed into an active task detail must not turn into a new task when it ends.
-        if (forceSteer && ui.composer == ComposerMode.Idle) return false
         val queuedAttachments = ui.composer != ComposerMode.Idle && ui.followUpMode == FollowUpMode.Queue
-        val sendingAttachments = !forceSteer && ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
-        val sent = sendQuoted(text.trim(), if (forceSteer)
-            ui.copy(attachments = emptyList(), followUpMode = FollowUpMode.Steer) else ui, check)
+        val sendingAttachments = ui.attachments.isNotEmpty() && (ui.composer == ComposerMode.Idle || queuedAttachments)
+        val sent = sendQuoted(text.trim(), ui, check)
         if (sent && !sendingAttachments) {
             val shared = ui.sharedDraft
             if (shared != null) {
@@ -1134,7 +1131,7 @@ class ChatViewModel(
                 act({ actions.answer(goal) }) { actions.answerIn(it, goal) }
                 return true
             }
-            ComposerMode.Busy -> return if (ui.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
+            ComposerMode.Busy -> return if (_ui.value.followUpMode == FollowUpMode.Queue) enqueue(goal, check) else steer(goal, check)
             ComposerMode.Idle -> Unit
         }
         if (!check.canStartTask) {
@@ -1441,12 +1438,14 @@ class ChatViewModel(
     /** 个人助手打开其委派任务：只切换展示，不启动另一项工作。 */
     fun openPersonalTask(conversationId: String) {
         refreshParallel()
+        // Super-Line: 小茵's chat follows its running task by itself, so the words typed in the chat it leaves stay with that chat.
+        keepDraft()
         lingerJob?.cancel()
         if (conversationId != _ui.value.conversationId) parkLive()
         val past = saved(conversationId)
         liveIndex = -1
         // 没有任务的对话不带别的任务的接管进度
-        _ui.update { ChatUi(conversationId = conversationId, exchanges = past, takeoverStage = Takeover.Stage.None) }
+        _ui.update { restoreDraft(ChatUi(conversationId = conversationId, exchanges = past, takeoverStage = Takeover.Stage.None)) }
         markCurrent(CurrentChat.Open(conversationId))
         if (conversationId !in activeConversations.value) { unpark(conversationId); return }
         follow(conversationId, unpark(conversationId))

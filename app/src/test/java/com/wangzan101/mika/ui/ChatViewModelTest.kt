@@ -127,21 +127,6 @@ class ChatViewModelTest {
         runCurrent()
     }
 
-    @Test fun taskDetailSteersAndAnswersExistingTasks() = runTest {
-        val vm = vm()
-        assertFalse(vm.send("新任务", ok, forceSteer = true))
-        assertTrue(calls.isEmpty())
-        assertTrue(vm.send("已有任务", ok))
-        emit(TaskState.Running(1, "", "phone_launch_app"))
-        vm.setFollowUpMode(FollowUpMode.Queue)
-        assertTrue(vm.send("补充要求", ok, forceSteer = true))
-        assertTrue(calls.any { it == "steer:补充要求" })
-        emit(TaskState.WaitingInput("上午还是下午？", null))
-        assertTrue(vm.send("上午", ok, forceSteer = true))
-        assertEquals(listOf("start:已有任务"), calls.filter { it.startsWith("start:") })
-        assertTrue(calls.any { it.startsWith("answer") && it.endsWith(":上午") })
-    }
-
     // Super-Line: Personal picks use the ordinary draft and never start a task on selection.
     @Test fun personalAttachmentOpensAnUnsentNativeDraft() = runTest {
         val vm = ChatViewModel(backgroundScope, state, stage, actions, ConversationStore(tmp.newFolder()),
@@ -3794,6 +3779,27 @@ class ChatViewModelTest {
         assertEquals("personal-work", vm.ui.value.conversationId)
         assertEquals("整理资料", vm.ui.value.exchanges.first().goal)
         assertEquals(1, calls.count { it.startsWith("start:") })
+    }
+
+    // Super-Line: 小茵's chat opens its running task by itself; an unsent draft in another chat must survive that.
+    @Test fun openingAPersonalTaskKeepsTheDraftOfTheChatItLeaves() = runTest {
+        val store = ConversationStore(tmp.newFolder())
+        store.append("personal-work", Turn("整理资料", "整理完成", "succeeded"))
+        store.append("saved", Turn("旧问题", "旧回答", "succeeded"))
+        val vm = vm(store)
+        vm.openConversation("saved")
+        vm.input("写到一半的话")
+        vm.openPersonalTask("personal-work")
+        assertEquals("personal-work", vm.ui.value.conversationId)
+        assertEquals("", vm.ui.value.input)
+        vm.openConversation("saved")
+        assertEquals("写到一半的话", vm.ui.value.input)
+        // A handed-off task's chat is an ordinary chat: words typed there after it ended start the next turn in it.
+        vm.openPersonalTask("personal-work")
+        assertTrue(vm.send("再整理一遍", ok))
+        runCurrent()
+        assertEquals("personal-work", vm.ui.value.conversationId)
+        assertTrue(calls.toString(), calls.any { it.startsWith("start:") && it.endsWith("再整理一遍") })
     }
 
 }

@@ -470,7 +470,7 @@ fun ChatDrawer(
             if (selecting) HeaderAction(stringResource(R.string.cancel), "drawer-select-cancel", c.ink2, onExitSelect)
         }
         // 搜索框和新对话并成一行:搜索框占满,右边一个中性圆加号(没在搜时才有);没有可搜的对话时也留那个加号
-        val newConversation = onNew?.takeIf { !medical && !searchActive && !selecting && !archivedView }
+        val newConversation = onNew?.takeIf { !searchActive && !selecting && !archivedView }
         if (canSearch && !selecting && !archivedView) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -585,8 +585,7 @@ fun ChatDrawer(
                         )
                     }
                 }
-                // Super-Line: The patient layer has one conversation with the assistant; reminder-made entries are not listed.
-                if (sections.recent.isNotEmpty() && !medical) {
+                if (sections.recent.isNotEmpty()) {
                     item("h-recent") { SectionLabel(stringResource(R.string.drawer_recent)) }
                     if (sections.pinned.isEmpty()) busyNote()
                     items(sections.recent, key = { "c-${it.id}" }) {
@@ -1093,7 +1092,6 @@ fun ChatWithDrawer(
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
     medical: Boolean = false,
-    delegatedTaskIds: Set<String> = emptySet(),
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1288,9 +1286,7 @@ fun ChatWithDrawer(
                     // 草稿元数据也在后台合并;输入草稿时只合并快照,不为每个字重新遍历会话目录。
                     value = withContext(Dispatchers.IO) { vm.withDrafts(history) }
                 }
-                // Super-Line: Personal tasks remain reachable from chat and task history.
-                val all = if (open) cached.filterNot { it.id in delegatedTaskIds } else emptyList()
-                val drawerOthers = others.filterNot { it in delegatedTaskIds }
+                val all = remember(open, cached) { if (open) cached else emptyList() }
                 val readTitle by rememberUpdatedState(conversationTitle)
                 val stored by produceState<String?>(null, open, revision, ui.conversationId) {
                     val id = ui.conversationId
@@ -1299,7 +1295,7 @@ fun ChatWithDrawer(
                 val last = ui.exchanges.lastOrNull()
                 val running = vm.busy()
                 val current = CurrentConversation(
-                    ui.conversationId?.takeUnless { it in delegatedTaskIds }, running && ui.conversationId !in delegatedTaskIds,
+                    ui.conversationId, running,
                     stored ?: ChatCopy.title(ui.exchanges),
                     if (running) ChatCopy.subtitle(last, last?.let(vm::livePlace))?.first.orEmpty() else "",
                 )
@@ -1337,10 +1333,9 @@ fun ChatWithDrawer(
                     DrawerSearch(
                         outcome.hits.mapNotNull { hit ->
                             val s = byId[hit.id] ?: return@mapNotNull null
-                            // Super-Line: Old search entries may still index the internal opening turn or its failure.
+                            // Super-Line: Old search entries may still index the internal opening turn.
                             val delegated = (context.applicationContext as? com.wangzan101.mika.MikaApp)?.managedPersonalTask(hit.id)
-                            val privateSnippet = delegated != null && (hit.target == ChatTarget.Message(0, null) ||
-                                hit.target == ChatTarget.Status(0) && delegated.status == "failed")
+                            val privateSnippet = delegated != null && hit.target == ChatTarget.Message(0, null)
                             drawerEntry(
                                 s, ui.conversationId, canSwitch, running = hit.id in runningIds,
                                 time = timeOf(s), subtitle = hit.snippet.takeUnless { privateSnippet }.orEmpty(), target = hit.target,
@@ -1351,10 +1346,8 @@ fun ChatWithDrawer(
                     )
                 }
                 // 删掉的对话当场不列,不等后台删完
-                val sections = remember(all, current, drawerOthers, canSwitch, deleted) {
-                    drawerSections(all.filter { it.id !in deleted }, current,
-                        drawerOthers.filter { it !in deleted },
-                        vm::runningGoal, canSwitch, now)
+                val sections = remember(all, current, others, canSwitch, deleted) {
+                    drawerSections(all.filter { it.id !in deleted }, current, others.filter { it !in deleted }, vm::runningGoal, canSwitch, now)
                 }
                 // 归档视图里的行:按归档时间倒序,最近收起来的在前;副标题写清归档了多久
                 val archivedRows = remember(all, current, canSwitch, deleted, runningIds) {

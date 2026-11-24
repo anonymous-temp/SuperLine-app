@@ -18,8 +18,15 @@ class PatientChromeScanTest {
         assertFalse("an activity context must not be held by the long-lived flow", flow.contains("recogniseAttachment(context"))
     }
 
-    @Test fun patientModeHidesNewChatAndTheRecentList() {
+    /**
+     * R14: the drawer offers a new conversation and lists the recent ones in every mode, as Mika does. The floating
+     * card of the patient layer hands its words to 小茵's chat, so it still has no "new chat" of its own.
+     */
+    @Test fun patientDrawerKeepsNewChatAndTheRecentListTheFloatingCardHasNoNewChat() {
         assertTrue(src("com/wangzan101/mika/capsule/CapsuleCardContent.kt").contains("card.conversationId != null && !medicalLayer"))
-        assertTrue(src("com/wangzan101/mika/ui/ChatDrawer.kt").contains("sections.recent.isNotEmpty() && !medical"))
+        val drawer = src("com/wangzan101/mika/ui/ChatDrawer.kt")
+        assertTrue(drawer.contains("if (sections.recent.isNotEmpty()) {"))
+        assertTrue(drawer.contains("onNew?.takeIf { !searchActive && !selecting && !archivedView }"))
+        assertFalse(drawer.contains("sections.recent.isNotEmpty() && !medical"))
     }
 }
