@@ -241,6 +241,22 @@ class PersonalNativeLoopTest {
         assertEquals("好，我去手机上看看，有结果告诉你。", store.state.value.messages.last().text)
     }
 
+    @Test fun aSilentFinalStepEndsTheTurnWithWhatTheModelLastSaid() = runTest {
+        var step = 0
+        val model = Script {
+            if (++step == 1) call("delegate_task", """{"title":"查资料","goal":"查找开源个人助手项目"}""", said = "好，我去查一下。")
+            else text("")
+        }
+        val store = Store()
+        val agent = managedAgent(store, model)
+        agent.send("帮我查几个开源个人助手项目")
+        runCurrent()
+        assertEquals(1, store.state.value.tasks.size)
+        val last = store.state.value.messages.last()
+        assertEquals("好，我去查一下。", last.text)
+        assertFalse(last.error)
+    }
+
     @Test fun aBookingProposalRunsTheNativeConfirmationAndItsOutcomeIsFedBack() = runTest {
         val hospital = Hospital(catalogue) { ConfirmGrant.Approved(TOKEN) }
         var step = 0
