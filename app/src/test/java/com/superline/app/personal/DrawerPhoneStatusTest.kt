@@ -1,9 +1,5 @@
 package com.superline.app.personal
 
-import com.superline.core.personal.ActionReceipt
-import com.superline.core.personal.PersonalOperation
-import com.wangzan101.mika.core.personal.PersonalState
-import com.wangzan101.mika.core.personal.PersonalTask
 import com.wangzan101.mika.core.shell.BuiltinShellStatus
 import com.wangzan101.mika.settings.AccessibilityState
 import com.wangzan101.mika.settings.Prerequisites
@@ -13,36 +9,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DrawerPhoneStatusTest {
-    @Test fun t11DevServiceBindingAndAcceptedPhoneTaskReachDrawerDespiteSkippedSetup() {
-        val component = "com.superline.app.dev/com.wangzan101.mika.a11y.MikaAccessibilityService"
-        val other = "com.wangzan101.mika/.a11y.MikaAccessibilityService"
+    private val component = "com.superline.app.dev/com.wangzan101.mika.a11y.MikaAccessibilityService"
+    private val other = "com.wangzan101.mika/.a11y.MikaAccessibilityService"
+
+    private fun drawer(shell: BuiltinShellStatus, local: Boolean, bound: List<String>, setting: String?): DrawerPhoneStatus {
+        val accessibility = accessibilityServiceState(component, local, bound, setting)
+        val status = SystemStatus(34, shell, accessibility, notificationsAllowed = true)
+        return drawerPhoneStatus(Prerequisites.check(status, true))
+    }
+
+    @Test fun theDrawerFollowsTheAccessibilityServiceAndThePhoneHelper() {
         val enabled = "$other:$component"
-        val task = PersonalTask("task", "c", "查看附近药店", "打开美团看看附近药店", "u", 1)
-        val receipt = PersonalOperation("patient", "u", 0, "delegate_task", "fp", "req", "call",
-            ActionReceipt("handed_off", task.id), task.id)
-        val state = PersonalState(tasks = listOf(task), operations = listOf(receipt))
-        fun drawer(local: Boolean, bound: List<String>, setting: String?): DrawerPhoneStatus {
-            val accessibility = accessibilityServiceState(component, local, bound, setting)
-            val status = SystemStatus(34, BuiltinShellStatus.NotPaired, accessibility, notificationsAllowed = true)
-            return drawerPhoneStatus(Prerequisites.check(status, true), state)
-        }
-        assertEquals(DrawerPhoneStatus.Available, drawer(false, listOf(component), enabled))
-        assertEquals(DrawerPhoneStatus.Available, drawer(true, emptyList(), null))
-        assertEquals(DrawerPhoneStatus.ReconnectAccessibility, drawer(false, listOf(other), enabled))
-        assertEquals(DrawerPhoneStatus.EnableAccessibility, drawer(false, listOf(other), other))
+        // Bound by the system or connected in this process, with the helper running: the phone can be operated.
+        assertEquals(DrawerPhoneStatus.Available, drawer(BuiltinShellStatus.Running, false, listOf(component), enabled))
+        assertEquals(DrawerPhoneStatus.Available, drawer(BuiltinShellStatus.Running, true, emptyList(), null))
+        // The service is on but the helper is not running: phone operation still needs setting up.
+        assertEquals(DrawerPhoneStatus.AccessibilityReady, drawer(BuiltinShellStatus.NotPaired, true, emptyList(), null))
+        assertEquals(DrawerPhoneStatus.ReconnectAccessibility, drawer(BuiltinShellStatus.Running, false, listOf(other), enabled))
+        assertEquals(DrawerPhoneStatus.EnableAccessibility, drawer(BuiltinShellStatus.Running, false, listOf(other), other))
         val upstream = "com.wangzan101.mika/com.wangzan101.mika.a11y.MikaAccessibilityService"
         assertEquals(AccessibilityState.On, accessibilityServiceState(upstream, false, listOf(other), other))
     }
 
-    @Test fun t10AccessibilityAndLastPhoneAcceptanceDriveDrawer() {
-        val task = PersonalTask("task", "c", "查看附近药店", "打开美团看看附近药店", "u", 1)
-        val op = PersonalOperation("patient", "u", 0, "delegate_task", "fp", "req", "call",
-            ActionReceipt("handed_off", task.id), task.id)
-        val state = PersonalState(tasks = listOf(task), operations = listOf(op))
+    @Test fun anEarlierPhoneTaskDoesNotStandInForThePhoneState() {
         val helper = Prerequisites.Check(listOf(Problem.PhoneHelper(BuiltinShellStatus.NotPaired)))
-        assertEquals(DrawerPhoneStatus.Available, drawerPhoneStatus(helper, state))
-        assertEquals(DrawerPhoneStatus.AccessibilityReady, drawerPhoneStatus(helper, state.copy(operations = emptyList())))
+        assertEquals(DrawerPhoneStatus.AccessibilityReady, drawerPhoneStatus(helper))
         val off = Prerequisites.Check(helper.problems + Problem.Accessibility(AccessibilityState.Off))
-        assertEquals(DrawerPhoneStatus.EnableAccessibility, drawerPhoneStatus(off, state))
+        assertEquals(DrawerPhoneStatus.EnableAccessibility, drawerPhoneStatus(off))
+        assertEquals(DrawerPhoneStatus.Setup, drawerPhoneStatus(Prerequisites.Check(listOf(Problem.SystemTooOld))))
+        assertEquals(DrawerPhoneStatus.Available, drawerPhoneStatus(Prerequisites.Check(emptyList())))
     }
 }

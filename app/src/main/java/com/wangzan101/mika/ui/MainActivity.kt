@@ -652,7 +652,7 @@ private fun MikaRoot(
                     { page -> PatientPageActivity.open(context, page) }
                 } else null,
                 patientPageTitle = installation::patientPageTitle,
-                phoneStatus = personalState?.let { com.superline.app.personal.drawerPhoneStatus(check, it) },
+                phoneStatus = if (personalState != null) com.superline.app.personal.drawerPhoneStatus(check) else null,
                 onPhoneSetup = if (managed) ({
                     onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup)
                 }) else null,

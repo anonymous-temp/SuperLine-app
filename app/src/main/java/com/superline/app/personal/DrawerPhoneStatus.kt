@@ -1,7 +1,5 @@
 package com.superline.app.personal
 
-import com.superline.core.personal.requiresPhoneAccess
-import com.wangzan101.mika.core.personal.PersonalState
 import com.wangzan101.mika.core.shell.AccessibilityList
 import com.wangzan101.mika.settings.AccessibilityState
 import com.wangzan101.mika.settings.Prerequisites
@@ -18,15 +16,11 @@ internal fun accessibilityServiceState(
     else -> AccessibilityState.Off
 }
 
-internal fun drawerPhoneStatus(check: Prerequisites.Check, state: PersonalState): DrawerPhoneStatus {
+/** The drawer line follows the phone's own state: the system version, the accessibility service and the phone helper. */
+internal fun drawerPhoneStatus(check: Prerequisites.Check): DrawerPhoneStatus {
     if (check.problems.any { it is Problem.SystemTooOld }) return DrawerPhoneStatus.Setup
     val accessibility = check.problems.filterIsInstance<Problem.Accessibility>().firstOrNull()?.state
     if (accessibility == AccessibilityState.EnabledNotRunning) return DrawerPhoneStatus.ReconnectAccessibility
     if (accessibility == AccessibilityState.Off) return DrawerPhoneStatus.EnableAccessibility
-    if (check.phoneReady) return DrawerPhoneStatus.Available
-    val latest = state.tasks.lastOrNull {
-        requiresPhoneAccess(it.goal)
-    }
-    val receipt = latest?.let { task -> state.operations.lastOrNull { it.tool == "delegate_task" && it.taskId == task.id } }
-    return if (receipt?.receipt?.stage == "handed_off") DrawerPhoneStatus.Available else DrawerPhoneStatus.AccessibilityReady
+    return if (check.phoneReady) DrawerPhoneStatus.Available else DrawerPhoneStatus.AccessibilityReady
 }
