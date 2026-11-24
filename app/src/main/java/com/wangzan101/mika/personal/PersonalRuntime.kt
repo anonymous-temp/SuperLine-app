@@ -304,7 +304,9 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 val run = app.taskState.run(task.conversationId)
                 val current = run?.state?.value
                 val pair = when (current) {
-                    is TaskState.Running -> "running" to (current.narration ?: current.reason ?: current.note)
+                    // Super-Line: Without the model's own words the status line names the step as the step list does.
+                    is TaskState.Running -> "running" to (current.narration ?: current.reason
+                        ?: current.tool?.let(stepLabels::label) ?: current.note)
                     is TaskState.WaitingInput -> "needs_you" to current.prompt
                     is TaskState.WaitingConfirmation -> "needs_you" to "需要你确认，点开任务处理"
                     is TaskState.WaitingTakeover -> "needs_you" to current.message
