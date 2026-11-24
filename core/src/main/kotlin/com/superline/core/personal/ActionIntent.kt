@@ -133,7 +133,7 @@ internal object PatientActions {
             // Search terms may themselves be a question. Only the imperative authorizes a handoff.
             // Super-Line: A question about what a page says is itself the lookup request.
             val request = if (browserTask(words) && Regex("查|看看|搜索").containsMatchIn(body))
-                body.replace(Regex("哪些|有没有|[？?]$"), "")
+                body.replace(Regex("哪些|有没有|[？?]|[吗呢么](?=[，,。！!？?\\s]|$)"), "")
             else if (webLookup(words)) body.replace(Regex("哪些|有没有|是什么|多少|哪一年|[？?]"), "") else body
             return isQuestion(request) || negative.containsMatchIn(request) || withdrawal(body)
         }
@@ -158,6 +158,9 @@ internal object PatientActions {
     private val webTarget = "(?:这个|一下|网址|网站|网页|链接|页面|[：:\\s])*网页"
     private val browse = Regex("^(?:打开|访问|浏览|查看|看看|进入|点开|查询|查查|查|搜索)\\s*$webTarget" +
         "|^(?:去|到|在)\\s*$webTarget.*(?:查|看|浏览|搜索)" +
+        // Super-Line: "上临江医院网站看看…" names the site and asks to look there.
+        // A past visit ("上次在医院网站看到的…") is not a request to look again.
+        "|^(?:去|到|在|上(?![次回周个月午]))\\s*[^，,。！!？?]{1,16}?(?:网站|官网|网页)\\s*(?:上|里)?\\s*(?:查(?![过了])|看(?![到过了])|浏览|搜索)" +
         "|^(?:用浏览器|在浏览器|上网|到网上|在网上|去网上).*(?:查|看|搜索|访问|打开|浏览)")
     private val device = Regex("^(?:(?:打开|启动|进入).{0,32}(?:应用|软件|手机|时钟|App)|(?:在|用|到)?手机(?:上|里|时钟|的).{0,32}(?:设|定|打开|启动|查|看|建))", RegexOption.IGNORE_CASE)
     fun browserTask(raw: String, words: String = Recognition.fold(raw)) = browse.containsMatchIn(webAddress.replace(command(words), "网页"))
