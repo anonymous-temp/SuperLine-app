@@ -73,6 +73,10 @@ private open class MeteredModel(
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         counted { inner.complete(system, messages, tools) }
 
+    // Super-Line: A required-tool step is counted like any other call.
+    override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        counted { inner.completeWithRequiredTool(system, messages, tools) }
+
     protected suspend fun counted(call: suspend () -> ModelReply): ModelReply {
         // 在一次运行里调用的,也记到这次运行名下(见 RunUsageTally)
         val tally = currentCoroutineContext()[RunUsageTally]

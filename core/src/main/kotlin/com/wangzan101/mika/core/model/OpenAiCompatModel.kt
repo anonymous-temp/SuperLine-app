@@ -64,8 +64,11 @@ class OpenAiCompatModel(
         return completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
     }
 
-    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>): ModelReply {
-        val response = HttpSupport.execute(http, request(wire, tools, stream = false))
+    override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools, requireTool = true)
+
+    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>, requireTool: Boolean = false): ModelReply {
+        val response = HttpSupport.execute(http, request(wire, tools, stream = false, requireTool = requireTool))
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
         // 有的兼容端点不守 OpenAI 的默认值:没让流式也照样回 SSE(本地、局域网上的自建服务常见)。按流读完再拼,别把 `data:` 当成坏 JSON。
@@ -108,13 +111,17 @@ class OpenAiCompatModel(
         return if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(repaired) else repaired
     }
 
-    private suspend fun request(wire: List<JsonObject>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true): Request {
+    private suspend fun request(
+        wire: List<JsonObject>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true, requireTool: Boolean = false,
+    ): Request {
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
             thinkingEnabled?.let { putJsonObject("thinking") { put("type", if (it) "enabled" else "disabled") } }
             put("messages", JsonArray(wire))
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
+            // Super-Line: The caller asked for a step that ends in a tool call.
+            if (requireTool && tools.isNotEmpty()) put("tool_choice", "required")
             if (stream) {
                 put("stream", true)
                 if (includeUsage) putJsonObject("stream_options") { put("include_usage", true) }

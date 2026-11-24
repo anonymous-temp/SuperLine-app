@@ -58,8 +58,9 @@ data class PersonalMessage(
     val bookingReceipts: List<PersonalToolRecord> = emptyList(),
     // Super-Line: Keep ordered tool attachments separate from text and replay.
     val cardIds: List<String> = emptyList(),
-    // Super-Line: Every tool call of the turn this patient message opened, in order and cut short. It is replayed to
-    // the model in later turns and kept out of the chat bubble, the turn outbox and memory.
+    // Super-Line: The tool calls that followed this message in its turn, in order and cut short: the calls of the turn
+    // on the patient message that opened it, the calls of an act-check on the reply it acted on. They are replayed to the
+    // model in later turns and kept out of the chat bubble, the turn outbox and memory.
     val toolCalls: List<PersonalToolRecord> = emptyList(),
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
@@ -94,11 +95,15 @@ private fun PersonalToolRecord.toModelHistory(reasoning: Part.Thinking?): List<M
     Message(Role.Tool, listOf(result), Author.Mika),
 )
 
-/** The message as text, followed by the tool calls of its turn when [tools] is set. */
+/** The message as text, followed by the tool calls that followed it when [tools] is set. */
 private fun PersonalMessage.toModelHistory(text: String, tools: Boolean, reasoning: Part.Thinking? = null): List<Message> = buildList {
-    val patient = role == "user"
-    add(Message(if (patient) Role.User else Role.Assistant, listOf(Part.Text(text)), if (patient) Author.User else Author.Mika))
-    if (tools) for (record in replayedCalls()) addAll(record.toModelHistory(reasoning))
+    val calls = if (tools) replayedCalls() else emptyList()
+    if (role == "user") add(Message(Role.User, listOf(Part.Text(text)), Author.User))
+    // A reply that was followed by calls reads as one assistant message: its words and the first call.
+    else add(Message(Role.Assistant, listOfNotNull(calls.firstOrNull()?.let { reasoning ?: it.replay }, Part.Text(text), calls.firstOrNull()?.call), Author.Mika))
+    for ((index, record) in calls.withIndex()) {
+        if (index > 0 || role == "user") addAll(record.toModelHistory(reasoning)) else add(Message(Role.Tool, listOf(record.result), Author.Mika))
+    }
 }
 
 private fun PersonalToolRecord.text(): String = "\n${call.name} ${call.argsJson}: ${result.content}"
@@ -195,6 +200,8 @@ class PersonalAgent(
     private val logTiming: (String) -> Unit = {},
     private val onCard: (String) -> Unit = {},
     private val managedTasks: Boolean = false,
+    // Super-Line: After a reply that called no tool, one hidden step lets the model make the call its words announced.
+    private val actCheck: Boolean = false,
 ) {
     // Super-Line: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
@@ -419,6 +426,8 @@ class PersonalAgent(
         var attemptedIds = waiting.mapTo(mutableSetOf()) { it.id }
         var actionAttempted = false
         var completed = false
+        var actChecked = false
+        var acted = false
         var serverTime: PersonalServerTime? = null
         val ownerAtStart = turnOwner()
         // Super-Line: A danger report shows the safety advice before the model answers.
@@ -508,11 +517,13 @@ class PersonalAgent(
                 val cards = linkedSetOf<String>()
                 val bookingProposals = mutableSetOf<String>()
                 var memoryEdit = false
+                // The safety advice leads the preview until the reply that carries it is out.
+                fun previewOf(text: String) = if (completed) text else safetyPreview(source.text, text)
                 suspend fun toolResult(call: Part.ToolCall, local: Boolean = false): Part.ToolResult {
                     val key = call.name to call.argsJson
                     return receipts.getOrPut(key) {
                         toolCount.incrementAndGet()
-                        if (promptContext != null) _preview.value = safetyPreview(source.text, personalToolProgress(call.name))
+                        if (promptContext != null) _preview.value = previewOf(personalToolProgress(call.name))
                         try {
                             if (local) Part.ToolResult(call.id, execute(call, source, memorySources, turnMemory), false)
                             else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
@@ -531,9 +542,9 @@ class PersonalAgent(
                     }
                 }
                 // The model's text is published as written. Only machine formats are removed.
-                fun finish(raw: String) {
-                    val clean = if (promptContext != null || toolRegistry != null) CardMarkers.strip(raw) else raw
-                    val text = safetyFirst(source.text, stripReplyMetadata(clean).trim())
+                fun visible(raw: String) = stripReplyMetadata(if (promptContext != null || toolRegistry != null) CardMarkers.strip(raw) else raw).trim()
+                fun finish(raw: String): PersonalMessage {
+                    val text = safetyFirst(source.text, visible(raw))
                     if (text.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList())
@@ -541,11 +552,76 @@ class PersonalAgent(
                     val owner = turnOwner().takeIf { it == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null, memoryEdit = memoryEdit) }
                     completed = true
+                    return answer
+                }
+                // Super-Line: A turn's calls are recorded on the message they followed: the patient's, or the reply
+                // an act-check acted on.
+                var holder = latestPatient.id
+                suspend fun dispatch(reply: ModelReply, calls: List<Part.ToolCall>) {
+                    val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
+                    dispatchPersonalTools(calls, readOnly = { it.name in readNames }, execute = { call ->
+                        // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
+                        val local = localTools.any { it.name == call.name }
+                        if (local && call.name != "recall_history" || reads?.writes?.contains(call.name) == true) actionAttempted = true
+                        toolResult(call, local)
+                    }) { call, result ->
+                        if (call.name in reads?.writes.orEmpty() || localTools.any { it.name == call.name && it.name != "recall_history" }) {
+                            promptContext?.snapshot?.invalidate()
+                            receipts.keys.removeAll { it.first in readNames }
+                        }
+                        if (call.name in MemoryEdit.names) memoryEdit = true
+                        if (turnMemory != null && promptContext?.snapshot == null && memoryChanged(call, result)) memory = turnMemory.open()
+                        attachCards(result)
+                        history += Message(Role.Tool, listOf(result), Author.Mika)
+                        recordCall(holder, call, result)
+                        val submit = reads?.bookingSubmission(call, result.content, result.isError)
+                        if (submit != null && bookingProposals.add(submit.argsJson)) {
+                            // Start the native flow immediately. Append its transcript after all the
+                            // model's own results to keep each assistant/tool message group complete.
+                            val submission = toolResult(submit)
+                            attachCards(submission)
+                            promptContext?.snapshot?.invalidate()
+                            recordCall(holder, submit, submission)
+                            appCalls += submit to submission
+                        }
+                    }
+                    val appReplay = ReasoningVia.emptyAppToolReplay(reply.parts)
+                    for ((call, result) in appCalls) {
+                        history += Message(Role.Assistant, listOfNotNull(appReplay, call), Author.Mika)
+                        history += Message(Role.Tool, listOf(result), Author.Mika)
+                    }
+                }
+                // Super-Line: The reply is out and no tool was called. One more step, never shown, puts the choice to
+                // the model under a required tool call: make the call its own words announced, or no_action. Code
+                // reads no words here, and whatever happens in this step the reply stays as it was said.
+                suspend fun checkAction(prompt: String): ModelReply? {
+                    actChecked = true
+                    val asked = history + Message(Role.User, listOf(Part.Text(ACT_CHECK)), Author.Mika)
+                    val offered = tools + NO_ACTION
+                    val reply = try {
+                        withTimeoutOrNull(ACT_CHECK_MS) {
+                            try {
+                                client.completeWithRequiredTool(prompt, asked, offered)
+                            } catch (_: ModelError) {
+                                // An endpoint that refuses the required choice is asked once more with the model's own.
+                                client.complete(prompt, asked, offered)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val calls = reply?.parts.orEmpty().filterIsInstance<Part.ToolCall>()
+                    if (reply == null || calls.isEmpty() || calls.any { it.name == NO_ACTION.name }) return null
+                    history += asked.last()
+                    return reply
                 }
                 // A final step may add nothing after its tools; the turn then ends with what the model last said.
                 var said = ""
+                var ended = false
                 repeat(8) {
-                    if (completed) return@repeat
+                    if (ended) return@repeat
                     // Super-Line: Tool continuations are also generation boundaries.
                     val prompt = if (it == 0 || promptContext == null) system else {
                         serverTime = promptContext.serverTime()
@@ -553,9 +629,9 @@ class PersonalAgent(
                     }
                     suspend fun generate() = if (promptContext != null && client is StreamingChatModel) {
                         client.completeStreaming(prompt, history, tools) { cumulative ->
-                            val visible = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
-                            if (visible.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
-                            _preview.value = safetyPreview(source.text, visible)
+                            val shown = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
+                            if (shown.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
+                            _preview.value = previewOf(shown)
                         }
                     } else client.complete(prompt, history, tools)
                     val reply = try { generate() } catch (e: ModelError.Server) {
@@ -573,46 +649,37 @@ class PersonalAgent(
                     val raw = reply.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
                     if (raw.isNotBlank()) said = raw
                     history += Message(Role.Assistant, reply.parts, Author.Mika)
-                    if (calls.isEmpty()) {
-                        finish(raw.ifBlank { said })
-                    } else {
-                        val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
-                        dispatchPersonalTools(calls, readOnly = { it.name in readNames }, execute = { call ->
-                            // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
-                            val local = localTools.any { it.name == call.name }
-                            if (local && call.name != "recall_history" || reads?.writes?.contains(call.name) == true) actionAttempted = true
-                            toolResult(call, local)
-                        }) { call, result ->
-                            if (call.name in reads?.writes.orEmpty() || localTools.any { it.name == call.name && it.name != "recall_history" }) {
-                                promptContext?.snapshot?.invalidate()
-                                receipts.keys.removeAll { it.first in readNames }
+                    when {
+                        calls.isNotEmpty() -> dispatch(reply, calls)
+                        completed -> {
+                            // Super-Line: After an act-check acted, the closing words are a second message. The first is never edited.
+                            val text = visible(raw)
+                            if (text.isNotBlank() || cards.isNotEmpty()) store.update { s ->
+                                s.copy(messages = s.messages + entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList()))
                             }
-                            if (call.name in MemoryEdit.names) memoryEdit = true
-                            if (turnMemory != null && promptContext?.snapshot == null && memoryChanged(call, result)) memory = turnMemory.open()
-                            attachCards(result)
-                            history += Message(Role.Tool, listOf(result), Author.Mika)
-                            recordCall(latestPatient.id, call, result)
-                            val submit = reads?.bookingSubmission(call, result.content, result.isError)
-                            if (submit != null && bookingProposals.add(submit.argsJson)) {
-                                // Start the native flow immediately. Append its transcript after all the
-                                // model's own results to keep each assistant/tool message group complete.
-                                val submission = toolResult(submit)
-                                attachCards(submission)
-                                promptContext?.snapshot?.invalidate()
-                                recordCall(latestPatient.id, submit, submission)
-                                appCalls += submit to submission
-                            }
+                            ended = true
                         }
-                        for ((call, result) in appCalls) {
-                            history += Message(Role.Assistant, listOfNotNull(reasoningSeen, call), Author.Mika)
-                            history += Message(Role.Tool, listOf(result), Author.Mika)
+                        else -> {
+                            val answer = finish(raw.ifBlank { said })
+                            val action = if (actCheck && toolCount.get() == 0) {
+                                _preview.value = ""
+                                checkAction(prompt)
+                            } else null
+                            if (action == null) ended = true else {
+                                acted = true
+                                holder = answer.id
+                                history += Message(Role.Assistant, action.parts, Author.Mika)
+                                dispatch(action, action.parts.filterIsInstance<Part.ToolCall>())
+                            }
                         }
                     }
                 }
-                if (!completed) throw PersonalSystemException("too_many_actions", "这次要办的事太多，我先停一下。已经开始的事还在办。")
+                if (!ended) throw PersonalSystemException("too_many_actions", "这次要办的事太多，我先停一下。已经开始的事还在办。")
             }
         } catch (e: TimeoutCancellationException) {
-            if (promptContext != null && !actionAttempted) restoreDraft(waiting, attemptedIds)
+            // Super-Line: The reply is already out and nothing was started after it: a slow act-check adds nothing.
+            if (completed && !acted) return
+            if (promptContext != null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
             val notice = "这次回得太慢，断了。接着说就行，刚才的事不会重做。"
             val shown = safetyFirst(waiting.filter { m -> m.id in attemptedIds }.joinToString("\n") { m -> m.text }, notice)
             store.update { it.copy(messages = it.messages + entry("assistant", shown,
@@ -620,9 +687,10 @@ class PersonalAgent(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (completed && !acted) return
             val managedFailure = promptContext != null && (e is ModelError || e is PersonalSystemException && e.systemType == "no_model")
             val message = if (managedFailure) {
-                if (!actionAttempted) restoreDraft(waiting, attemptedIds)
+                if (!actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
                 when (e) {
                     is ModelError.Auth -> "这台手机的登录失效了，请找工作人员。"
                     is ModelError.RateLimited -> "现在找小茵的人多，等一会儿再试。"
@@ -635,7 +703,8 @@ class PersonalAgent(
         } finally {
             _pendingCards.value = emptyList()
             _preview.value = ""
-            if (promptContext != null) logTiming("first_text_ms=$firstTextMs full_reply_ms=${elapsed()} tool_calls=${toolCount.get()} completed=$completed")
+            if (promptContext != null || actCheck) logTiming("first_text_ms=$firstTextMs full_reply_ms=${elapsed()} tool_calls=${toolCount.get()} completed=$completed" +
+                if (actCheck) " act_check=${if (actChecked) 1 else 0} acted=${if (acted) 1 else 0}" else "")
             if (!completed) store.update { s ->
                 s.copy(messages = s.messages.map { if (it.id in attemptedIds) it.copy(handled = true) else it })
             }
@@ -835,6 +904,12 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
     companion object {
         private const val HISTORY_LIMIT = 40
+        private const val ACT_CHECK_MS = 30_000L
+        /** The closing user-role turn of an act-check; it is the app speaking, never the person, and never stored. */
+        internal const val ACT_CHECK = "（应用提示，不是用户说的话。）刚才那条回复如果说了要去办、正在办或已经办了一件要用工具才能办的事" +
+            "（预约、记录、记住、提醒、在手机或网上查、核对试验等），而这一轮还没有调用过工具，现在就调用那个工具；否则调用 no_action。" +
+            "不要为了补充回答而调用工具。"
+        internal val NO_ACTION = ToolSpec("no_action", "刚才的回复不需要再调用工具。", """{"type":"object","properties":{},"additionalProperties":false}""")
         private const val DELEGATE = "把要动手的事交给后台任务去办：看手机上有什么、打开或操作手机和 App、上网查资料或看网页、读写文件、计算。"
 
         fun jsonResult(key: String, value: String) = buildJsonObject { put(key, value) }.toString()

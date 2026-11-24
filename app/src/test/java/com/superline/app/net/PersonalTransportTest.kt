@@ -30,6 +30,25 @@ class PersonalTransportTest {
         }
     }
 
+    @Test fun requiredToolStepReachesTheProxyWithThinkingOffAndTheSameProtection() = runBlocking {
+        localServer().use { server ->
+            val model = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).model("deepseek-flash", personal = true)
+            val tools = listOf(ToolSpec("no_action", "Mika 不需要再调用工具", """{"type":"object","properties":{}}"""))
+            val called = """{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"no_action","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"""
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(called))
+            val reply = model.completeWithRequiredTool("你是 Mika", emptyList(), tools)
+            assertTrue(reply.parts.contains(Part.ToolCall("c1", "no_action", "{}")))
+            val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals(JsonPrimitive("required"), body["tool_choice"])
+            assertEquals(JsonPrimitive("disabled"), body["thinking"]?.jsonObject?.get("type"))
+            // The product name replaces the upstream one here as on every other call.
+            assertFalse("Mika" in body.toString())
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(called))
+            model.complete("你是 Mika", emptyList(), tools)
+            assertFalse("tool_choice" in Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject)
+        }
+    }
+
     @Test fun interruptedPersonalStreamResetsPreviewAndDiscardsPartialTools() = runBlocking {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })

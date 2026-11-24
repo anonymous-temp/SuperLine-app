@@ -57,6 +57,8 @@ internal open class Script(contextTokens: Int = 128_000, val answer: suspend (Lo
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply = LoopRequest(system, messages.toList(), tools, onText).also { requests += it }.let { answer(it) }
+    override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        LoopRequest(system, messages.toList(), tools, {}, toolChoice = "required").also { requests += it }.let { answer(it) }
 }
 
 internal class LoopMemory(override var available: Boolean = true) : PersonalMemory {
@@ -157,5 +159,6 @@ internal class Hospital(
 internal fun TestScope.managedAgent(
     store: LoopStore, model: ChatModel, actions: LoopActions = LoopActions(), memory: PersonalMemory? = LoopMemory(),
     registry: PersonalToolRegistry? = LoopFixtures.offeredOnly, turnOwner: () -> String? = { null }, log: (String) -> Unit = {},
+    actCheck: Boolean = false,
 ) = PersonalAgent(store, backgroundScope, { model }, actions, promptContext = LoopFixtures.context, serverMemory = memory,
-    toolRegistry = registry, managedTasks = true, turnOwner = turnOwner, logTiming = log)
+    toolRegistry = registry, managedTasks = true, turnOwner = turnOwner, logTiming = log, actCheck = actCheck)

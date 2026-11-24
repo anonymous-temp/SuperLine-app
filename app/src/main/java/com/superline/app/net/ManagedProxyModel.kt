@@ -24,6 +24,15 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
         return reply.copy(parts = reply.parts.map(::outputPart))
     }
 
+    // Super-Line: The delegate must not receive this call directly: the same protection applies to a required-tool step.
+    override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+        val prompt = productText(system)
+        val history = messages.map(::safeMessage)
+        val specs = tools.map(::productTool)
+        val reply = retryStep { delegate.completeWithRequiredTool(prompt, history, specs) }
+        return reply.copy(parts = reply.parts.map(::outputPart))
+    }
+
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply {

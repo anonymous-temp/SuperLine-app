@@ -62,6 +62,26 @@ class OpenAiCompatModelTest {
         assertEquals("function", j["tools"]!!.jsonArray[0].jsonObject["type"]!!.jsonPrimitive.content)
     }
 
+    // Super-Line: A required-tool step says so on the wire, and only that step.
+    @Test fun requiredToolStepSendsToolChoiceRequired() = runTest {
+        val tools = listOf(ToolSpec("no_action", "d", """{"type":"object"}"""))
+        val called = """{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"no_action","arguments":"{}"}}]}}]}"""
+        server.enqueue(ok(called))
+        val reply = model().completeWithRequiredTool("sys", user, tools)
+        assertTrue(reply.parts.contains(Part.ToolCall("c1", "no_action", "{}")))
+        val required = body()
+        assertEquals("required", required["tool_choice"]!!.jsonPrimitive.content)
+        assertEquals("no_action", required["tools"]!!.jsonArray[0].jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertFalse(required["stream"]?.jsonPrimitive?.content == "true")
+        server.enqueue(ok(called))
+        model().complete("sys", user, tools)
+        assertFalse("tool_choice" in body())
+        // Nothing to choose from: the option is not sent.
+        server.enqueue(ok("""{"choices":[{"finish_reason":"stop","message":{"content":"x"}}]}"""))
+        model().completeWithRequiredTool("sys", user, emptyList())
+        assertFalse("tool_choice" in body())
+    }
+
     @Test fun omitsToolsAndAuthWhenEmpty() = runTest {
         server.enqueue(ok("""{"choices":[{"finish_reason":"length","message":{"content":"x"}}]}"""))
         val r = model(key = null).complete("s", user, emptyList())
