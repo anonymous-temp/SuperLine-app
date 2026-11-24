@@ -1,6 +1,7 @@
 package com.wangzan101.mika.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -63,12 +64,25 @@ internal fun liveExchange(ui: ChatUi, task: PersonalTask): Exchange? {
     }
 }
 
-/** The running steps under 小茵's handoff message: the same block as in a task chat. */
+/** What a running exchange shows: [steps] is the block of steps, [draft] the answer the model is writing. */
+internal data class LiveTaskParts(val steps: Boolean, val draft: String?)
+
+/** As in a task chat: the steps while the task works; once the model starts answering, the answer as it grows instead. */
+internal fun liveTaskParts(ex: Exchange): LiveTaskParts {
+    val draft = ex.draft?.takeIf(String::isNotBlank)
+    return LiveTaskParts(steps = !(ex.status == ExchangeStatus.Working && draft != null), draft = draft)
+}
+
+/** The running task under 小茵's handoff message: the same steps block and live answer as in a task chat. */
 @Composable
 internal fun DelegatedTaskSteps(chat: ChatViewModel, task: PersonalTask, reduceMotion: Boolean, openRun: (String) -> Unit) {
     val ui by chat.ui.collectAsState()
     val ex = liveExchange(ui, task) ?: return
-    WorkBlock(ex, reduceMotion, backgroundNote = ui.pip.visible, openRun = openRun)
+    val parts = liveTaskParts(ex)
+    Column {
+        if (parts.steps) WorkBlock(ex, reduceMotion, backgroundNote = ui.pip.visible, openRun = openRun)
+        parts.draft?.let { DraftText(it, ex.waitingForModel) }
+    }
 }
 
 /**

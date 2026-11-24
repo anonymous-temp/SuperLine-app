@@ -34,6 +34,16 @@ class PersonalTaskLiveTest {
         assertNull(liveExchange(ui.copy(exchanges = listOf(working().copy(live = false))), running))
     }
 
+    /** As in a task chat: steps while the task works; once the model writes its answer, the answer as it grows. */
+    @Test fun theLiveAnswerTakesTheStepsPlaceWhileTheModelWritesIt() {
+        val stepping = ChatViewModel.reduce(working(), TaskState.Running(2, "", "phone_tap", narration = "点保存"))
+        assertEquals(LiveTaskParts(steps = true, draft = null), liveTaskParts(stepping))
+        val answering = ChatViewModel.reduce(stepping, TaskState.Running(3, "", preview = "王医生的电话已经存"))
+        assertEquals(LiveTaskParts(steps = false, draft = "王医生的电话已经存"), liveTaskParts(answering))
+        val asking = ChatViewModel.reduce(answering, TaskState.WaitingInput("存到哪个账户？", listOf("手机", "SIM 卡")))
+        assertEquals(LiveTaskParts(steps = true, draft = null), liveTaskParts(asking))
+    }
+
     /** R14: a task that starts late (queued, screen locked) is still attached to; R13 stopped looking after 30 seconds. */
     @Test fun aTaskThatStartsLateIsStillFollowed() = runBlocking {
         var polls = 0
