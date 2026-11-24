@@ -40,17 +40,11 @@ class TaskReportViewModel(private val store: RunStore, val runId: String,
     fun load(): TaskReport? {
         // Super-Line: Keep the execution goal out of the user-facing report on a delegated task.
         val task = managedTask()
-        val timeline = RunTimelineViewModel(store, runId, managedTask = { task }, patientFacing = task != null).load() as? TimelineUi.Ready ?: return null
+        val timeline = RunTimelineViewModel(store, runId, managedTask = { task }).load() as? TimelineUi.Ready ?: return null
         val events = store.events(runId)
-        val summary = store.summary(runId)
-        val ended = events.filterIsInstance<RunEvent.TaskEnded>().lastOrNull()
-        val raw = summary?.answerOrReason ?: ended?.answerOrReason.orEmpty()
-        val answer = if (task != null && (summary?.outcome ?: ended?.outcome) == "failed") {
-            val failure = com.superline.app.personal.managedTaskFailure(raw, task.goal)
-            // Super-Line: The summary already says why and what next; add the detail only when it says more.
-            if (failure.hasMoreDetail) "${failure.summary}\n\n${failure.detail}" else failure.summary
-        } else raw
-        val steps = playbackSteps(events, patientFacing = task != null)
+        val answer = store.summary(runId)?.answerOrReason
+            ?: events.filterIsInstance<RunEvent.TaskEnded>().lastOrNull()?.answerOrReason.orEmpty()
+        val steps = playbackSteps(events)
         val all = steps.flatMapIndexed { index, step -> step.frames.map {
             ReplayFrame(index, it, step.mark.takeIf { _ -> it.after == false })
         } }
@@ -66,7 +60,7 @@ class TaskReportViewModel(private val store: RunStore, val runId: String,
         const val FRAME_DURATION_MS = 2_400L
         const val TRANSITION_MS = 360
 
-        internal fun playbackSteps(events: List<RunEvent>, patientFacing: Boolean = false): List<PlaybackStep> {
+        internal fun playbackSteps(events: List<RunEvent>): List<PlaybackStep> {
             val recorded = events.filterIsInstance<RunEvent.TaskPlayback>()
             val results = events.filterIsInstance<RunEvent.ToolResult>()
             val targets = events.filterIsInstance<RunEvent.ActionTarget>()
@@ -77,7 +71,7 @@ class TaskReportViewModel(private val store: RunStore, val runId: String,
                 val failure = if (e.succeeded) null else result?.let { RunTimelineViewModel.failureLabel(it.resultJson) }
                     ?: tr(R.string.playback_error_unknown)
                 PlaybackStep(e.step, e.tool, e.beforeId, e.afterId,
-                    e.mark?.takeIf { e.succeeded && it.valid() && e.beforeId != null }?.let { if (elementClick) it.copy(approximate = true) else it }, e.succeeded, callId = e.callId, failure = if (patientFacing) failure?.let(com.superline.app.progress.PatientProgressText::failure) else failure, elementClick = elementClick)
+                    e.mark?.takeIf { e.succeeded && it.valid() && e.beforeId != null }?.let { if (elementClick) it.copy(approximate = true) else it }, e.succeeded, callId = e.callId, failure = failure, elementClick = elementClick)
             }
             // 旧记录没有实际动作坐标，不从模型计划推测。
             return events.filterIsInstance<RunEvent.Media>().distinctBy { it.mediaId }

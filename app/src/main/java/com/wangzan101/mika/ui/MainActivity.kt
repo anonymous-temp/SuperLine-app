@@ -888,10 +888,9 @@ private fun MikaRoot(
         }
         Route.Run -> {
             val id = runId
-            val vm = remember(id, medical) { id?.let { RunTimelineViewModel(
+            val vm = remember(id) { id?.let { RunTimelineViewModel(
                     RunStore(context), it, resolveMemory = app.chat::usedMemoryTexts,
                     alive = { run -> app.taskState.runs.value.any { r -> r.runId.value == run } },
-                    patientFacing = medical,
                     managedTask = { app.managedRunTask(it) },
                 ) } }
             if (vm != null) RunTimelineScreen(vm, back) else LaunchedEffect(Unit) { nav.back() }

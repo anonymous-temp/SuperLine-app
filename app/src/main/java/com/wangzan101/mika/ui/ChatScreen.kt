@@ -817,8 +817,7 @@ private fun LazyListScope.exchange(
     joined.forEach(::steer)
     ex.draft?.takeIf(String::isNotBlank)?.let { draft -> item("d$index") { DraftText(draft, ex.waitingForModel) } }
     waiting.forEach(::steer)
-    // Super-Line: Run metrics are available from More details in the patient timeline.
-    val receipt = if (delegatedTaskTitle == null && (ex.steps.isNotEmpty() || ex.recordedRun != null)) {
+    val receipt = if (ex.steps.isNotEmpty() || ex.recordedRun != null) {
         // Super-Line: Token counts and cost are developer detail; the managed installation keeps only steps and time.
         val usage = if (com.superline.app.bootstrap.ManagedInstallation.enabled) ""
             else listOfNotNull(tokens?.let(ChatTokensCopy::amount), cost?.let(ChatTokensCopy::cost)).joinToString(" · ")
@@ -826,12 +825,9 @@ private fun LazyListScope.exchange(
     } else ""
     item("r$index") {
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
-            // Super-Line: A managed failure stays readable in its delegated conversation, including from the drawer.
-            val failure = if (delegatedTaskTitle != null && ex.status is ExchangeStatus.Failed)
-                com.superline.app.personal.managedTaskFailure(ex.status.reason, ex.goal) else null
             StatusCard(ex.status, stage, vm, ex.recordedRun, loadSource, openSource, openRun, "r$index",
                 recover = recover, goal = delegatedTaskTitle ?: ex.goal, receipt = receipt, openReport = openReport,
-                openPlayback = openPlayback, managedFailure = failure)
+                openPlayback = openPlayback, delegated = delegatedTaskTitle != null)
         }
     }
     // 这一轮结束后留在后台运行的那一页:还开着是绿色一行(能关),关了是一句原因
@@ -1199,7 +1195,8 @@ private fun StatusCard(
     key: String,
     recover: ((Boolean) -> Unit)? = null,
     goal: String, receipt: String, openReport: (String) -> Unit, openPlayback: (String) -> Unit,
-    managedFailure: com.superline.app.personal.ManagedTaskFailure? = null,
+    // Super-Line: A task handed off by the personal assistant; its failure may add the pointer to phone setup.
+    delegated: Boolean = false,
 ) {
     when (status) {
         ExchangeStatus.Working -> Unit
@@ -1266,15 +1263,12 @@ private fun StatusCard(
             }
         }
         is ExchangeStatus.Failed -> Column(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 12.dp)) {
-            if (managedFailure != null) {
-                com.superline.app.personal.ManagedTaskFailureContent(managedFailure)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
-                    Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
-                }
-                Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
+                Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
             }
+            Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
+            if (delegated) com.superline.app.personal.PhoneSetupPointer(status.reason, Modifier.padding(top = 4.dp))
             if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }

@@ -31,15 +31,19 @@ class PersonalTaskLiveTest {
         assertNull(liveExchange(ui.copy(exchanges = listOf(working().copy(live = false))), running))
     }
 
-    @Test fun aFailedLookAtTheScreenIsNotAPatientStep() {
-        val running = TaskState.Running(step = 3, note = "", tool = "phone_tap")
+    /** The steps shown in 小茵's chat are the followed exchange's own: every step, a failed look at the screen included. */
+    @Test fun theLiveStepsAreTheTaskChatsOwnSteps() {
+        val running = TaskState.Running(step = 3, note = "", tool = "phone_tap", narration = "再点一次保存")
         val events = listOf(
             RunEvent.Activity(0, 1, "observe", "phone_screenshot", effect = "save_path_required", failed = true),
             RunEvent.Activity(0, 2, "act", "phone_tap", effect = "done"),
             RunEvent.Activity(0, 3, "act", "phone_system_command", effect = "failed", failed = true),
         )
-        val exchange = working().copy(activities = events)
-        assertEquals(listOf(2, 3), ChatViewModel.reduce(exchange, running, patientFacing = true).activities.map { it.step })
-        assertEquals(3, ChatViewModel.reduce(exchange, running).activities.size)
+        val followed = ChatViewModel.reduce(working().copy(activities = events), running)
+        val shown = liveExchange(ChatUi(conversationId = "c-a", exchanges = listOf(followed)), task("a", "running"))
+        assertEquals(followed, shown)
+        assertEquals(listOf(1, 2, 3), shown?.steps?.map { it.step })
+        assertEquals("再点一次保存", shown?.line)
+        assertEquals("再点一次保存", shown?.steps?.last()?.text)
     }
 }

@@ -35,6 +35,8 @@
 - 新增 ServerClockRepository，在每次即将生成的主回合 GET /app/v1/today（包括 A3 续说），要求 {today,server_time} 互相一致并带 +08:00（`S/docs/contracts/00-names.md:45`）。任务首次模型步骤、恢复及后续生成边界刷新，可合并同一时刻并发请求；给 `C/agent/AgentLoop.kt:834` → `C/agent/ContextBuilder.kt:158` 单独的提示时间字段/格式器，以 Asia/Shanghai 渲染。不能把模拟时钟注入任务超时或 AtomicFile 的排序时钟。主提示 `C/personal/PersonalAgent.kt:331` 明确本轮“今天”，历史时间与摘要只作带日期的过去信息。超时可说“现在取不到服务端日期”；缓存若显示须注明上次同步时间，不把设备日期或旧读数填成今天。
 - 新增 PatientProgressText 与受管工具标题索引。在 `C/cap/mcp/McpProtocol.kt:11` 和 McpToolDescriptor（`C/cap/mcp/McpClient.kt:52`）保存服务端 title / annotations.title；装配时以实际分配的模型名建立原名和中文 title 映射（`:115`、`:124`，契约 `S/contracts/tools.json:311`）。让 `A/ui/ChatViewModel.kt:2351` 优先解析动态显示名；未知、哈希、离线旧事件显示“正在办理”，不反解/截短哈希。步骤、时间线和悬浮胶囊共用显示适配。把 `A/personal/PersonalRuntime.kt:181`、`A/ui/ChatViewModel.kt:2182`、`A/capsule/CapsuleModel.kt:403` 的运行进度按状态映射为短中文；对无 systemType 的历史 running.detail 同样在显示边界处理（`A/ui/PersonalAgentScreen.kt:519`、`:611`）。保留完整患者问句、合法选项、最终结果和原有任务技术记录；不把自由文本字段整体正则抹去。凭证连技术记录也不可写入，详见 A2。
 
+> **R14（2026-11-24）已撤销上一条的“患者进度显示”。** 任务运行与结束后的显示，医疗层开或关都走 Mika 原本的那一套：模型的叙述、实时草稿、每步备注、工具对象与调用细节、失败原因原样显示；`PatientProgressText`、`PatientStepText` 以及失败原因的改写表已删除。保留两件：受管 MCP 工具用服务端自己的标题（`PatientToolTitles`，没有标题的工具显示工具名）；失败原因是“手机操作还没设好”时，气泡下多一行指向「设置手机操作」（`app/src/main/java/com/superline/app/personal/ManagedTaskFailure.kt`）。测试见 `NativeTaskDisplayTest`、`ManagedTaskPresentationTest`。
+
 ### A1 提交与验收
 
 | 建议提交（均先写对应用例） | 估算与上游风险 | JVM / 静态断言 | 实验机安卓容器操作及通过条件 |
