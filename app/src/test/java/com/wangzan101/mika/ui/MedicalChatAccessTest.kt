@@ -11,8 +11,9 @@ import org.junit.Test
 import java.time.ZoneId
 
 /**
- * R14: with the medical layer on, Mika's regular chat stays reachable as in Mika with the personal assistant enabled.
- * The drawer lists every conversation, a task 小茵 handed off included, and offers a new conversation.
+ * R14: the drawer lists every conversation, a task 小茵 handed off included.
+ * R16: with the medical layer on there is one assistant: no entry leads to Mika's own chat; the pencil starts a
+ * conversation with 小茵, and the conversation list is headed by hers.
  */
 class MedicalChatAccessTest {
     @get:Rule val texts = ChineseTexts()
@@ -52,9 +53,44 @@ class MedicalChatAccessTest {
         assertFalse("delegatedTaskIds" in drawer)
         val screen = ui.resolve("ChatScreen.kt").readText()
         for (word in listOf("taskOnly", "taskDetail", "answerOnly", "forceSteer")) assertFalse(word, word in screen)
-        assertTrue("return-to-personal" in screen)
+        // R16: no pill leads back to or out of an ordinary chat any more.
+        assertFalse("return-to-personal" in screen)
+        assertFalse("回到小茵" in screen)
         assertFalse("forceSteer" in ui.resolve("ChatViewModel.kt").readText())
         val main = ui.resolve("MainActivity.kt").readText()
         for (word in listOf("taskDetail", "delegatedTaskIds")) assertFalse(word, word in main)
+    }
+
+    /** R16: nothing with the layer on opens the ordinary assistant: not the drawer's pencil, not the entry, not the page's own pencil. */
+    @Test fun withTheLayerOnEveryEntryOpensXiaoyinNotMikasChat() {
+        val ui = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/ui")
+        val main = ui.resolve("MainActivity.kt").readText()
+        assertFalse("onReturnToPersonal" in main)
+        // The pencil of the drawer and of a task view start a conversation with 小茵.
+        assertTrue("onNewConversation = if (medical && personalRuntime != null)" in main)
+        assertEquals(2, Regex("personalRuntime\\.startConversation\\(\\)").findAll(main).count())
+        // 「和小茵聊天」 is the layer-off entry; with the layer on the list replaces it.
+        assertTrue("onPersonalChat = if (!medical &&" in main)
+        // A task view is headed 小茵, never the product's name as an assistant.
+        val screen = ui.resolve("ChatScreen.kt").readText()
+        assertTrue("if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE" in screen)
+        // Settings › 记忆 opens the one memory page; what Mika keeps beside it is the skills page.
+        assertTrue("PatientPageActivity.open(context, PatientPage.Memory)" in main)
+        assertTrue("onOpenSkills = if (medical)" in main)
+    }
+
+    @Test fun drawerRowsOfTheConversationsWithXiaoyinCarryTheirOwnIdsAndFollowTheSearch() {
+        val rows = listOf(
+            com.superline.core.personal.PersonalConversationRow("a", "血压的事", 5_000L, false),
+            com.superline.core.personal.PersonalConversationRow("b", "挂号", 4_000L, false),
+        )
+        val drawer = XiaoyinDrawer(rows, current = "b", onOpen = {}, onRename = { _, _ -> }, onDelete = {}, matching = { if (it == "头晕") setOf("a") else emptySet() })
+        val all = drawer.drawerRows("", now = 6_000L)
+        assertEquals(listOf("xy:a", "xy:b"), all.map { it.id })
+        assertEquals(listOf(false, true), all.map { it.current })
+        assertEquals("a", xiaoyinConversationId("xy:a"))
+        assertEquals(null, xiaoyinConversationId("some-task-conversation"))
+        assertEquals(listOf("xy:a"), drawer.drawerRows("头晕", now = 6_000L).map { it.id })
+        assertEquals(listOf("xy:b"), drawer.drawerRows("挂", now = 6_000L).map { it.id })
     }
 }

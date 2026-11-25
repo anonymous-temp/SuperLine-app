@@ -89,4 +89,20 @@ class NavStackTest {
         nav.back()
         assertFalse(nav.reopenDrawer)
     }
+
+    @Test fun switchingTheLayerOnMakesTheAssistantsChatTheBottomPageAndBackNeverReachesMikasChat() {
+        val nav = NavStack(listOf(Route.Personal))
+        assertEquals(listOf(Route.Chat, Route.Personal), nav.stack)
+        nav.rootIs(Route.Personal)
+        assertEquals(listOf(Route.Personal), nav.stack)
+        assertFalse(nav.canGoBack)
+        // A task view opened from the list, then back: 小茵's chat, never an ordinary chat.
+        nav.show(Route.Chat)
+        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
+        assertTrue(nav.back())
+        assertEquals(Route.Personal, nav.current)
+        nav.push(Route.Settings)
+        nav.rootIs(Route.Chat)
+        assertEquals(listOf(Route.Chat, Route.Settings), nav.stack)
+    }
 }
