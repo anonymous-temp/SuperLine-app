@@ -915,7 +915,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
     companion object {
         /** How a build without a managed installation introduces itself: upstream's sentence, unchanged. */
-        private const val UPSTREAM_IDENTITY = "你是 Mika，是用户长期交流的个人助手。"
+        private const val UPSTREAM_IDENTITY = "你是小茵，是用户长期交流的个人助手。"
         /** Opens the base prompt in place of an identity when the managed persona follows it. */
         internal const val PERSONA_OPENING = "先说明你的身份，再说明怎样和这位长期交流的用户接话。"
         private const val HISTORY_LIMIT = 40

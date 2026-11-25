@@ -18,7 +18,7 @@ import org.junit.Test
 class PersonalIdentityTest {
     // The persona as the server provisions it (see the app's bootstrap fixtures): it opens with the assistant's identity.
     private val persona = "你是小茵，Super-Line 里的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒。\n称呼患者周叔，用「你」。"
-    private val upstream = "你是 Mika，是用户长期交流的个人助手。自然、简洁地接话，中文交流时用中文。"
+    private val upstream = "你是小茵，是用户长期交流的个人助手。自然、简洁地接话，中文交流时用中文。"
     private val rules = "自然、简洁地接话，中文交流时用中文。\n用户可以连续发消息、换话题。"
     private val time = OffsetDateTime.parse("2026-11-24T09:00:00+08:00")
 
@@ -76,12 +76,11 @@ class PersonalIdentityTest {
         assertTrue(prompt, prompt.trimStart().startsWith("你是小茵，是用户长期交流的个人助手。$rules"))
     }
 
-    @Test fun aStockChatKeepsUpstreamsSentence() = runTest {
+    @Test fun aStockChatNamesTheAssistantWithUpstreamsSentence() = runTest {
         val prompt = promptOf { model -> PersonalAgent(LoopStore(), backgroundScope, { model }, LoopActions()) }
 
         assertEquals(prompt, 1, identities(prompt))
         assertTrue(prompt, prompt.trimStart().startsWith(upstream + "\n用户可以连续发消息、换话题。"))
-        assertFalse(prompt, "小茵" in prompt)
     }
 
     @Test fun theManagedPromptAndToolsDoNotNameTheLedger() = runTest {

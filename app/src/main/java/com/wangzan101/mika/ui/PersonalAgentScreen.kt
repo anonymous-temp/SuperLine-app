@@ -464,7 +464,7 @@ internal fun PersonalProfileDialog(
 ) {
     val c = MikaTheme.colors
     // Super-Line: The medical switch also controls the assistant identity in the profile.
-    val assistantName = if (medical) Product.ASSISTANT else "Mika"
+    val assistantName = Product.ASSISTANT
     var tab by rememberSaveable { mutableStateOf(PersonalProfileTab.Tasks) }
     val dismiss by rememberUpdatedState(onDismiss)
     var panelBounds by remember { mutableStateOf(Rect.Zero) }
@@ -656,7 +656,7 @@ internal fun PersonalHeader(
                     }
                     // Super-Line: Restore the upstream title when the medical layer is disabled.
                     if (medical) XiaoyinHeader(assistantStatus)
-                    else Text("Mika", Modifier.padding(top = 7.dp), style = MikaType.Title, color = c.ink)
+                    else Text(Product.ASSISTANT, Modifier.padding(top = 7.dp), style = MikaType.Title, color = c.ink)
                 }
                 if (frame != null) {
                     Image(

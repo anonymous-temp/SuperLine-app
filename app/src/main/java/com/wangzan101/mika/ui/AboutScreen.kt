@@ -176,7 +176,6 @@ fun AboutScreen(
                     .testTag("about-license"),
                 style = MikaType.Hint, color = c.ink3, textAlign = TextAlign.Center,
             )
-            Text("基于 Mika 开源项目", Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
         }
     }
 
