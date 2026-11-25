@@ -9,7 +9,7 @@ internal fun xiaoyinConversationId(rowId: String): String? =
     rowId.takeIf { it.startsWith(XIAOYIN_ROW_PREFIX) }?.removePrefix(XIAOYIN_ROW_PREFIX)
 
 /** What the drawer needs to list, open, rename and delete the patient's conversations with 小茵. */
-internal class XiaoyinDrawer(
+class XiaoyinDrawer(
     val rows: List<PersonalConversationRow>,
     /** The conversation on screen; null while a task view is shown. */
     val current: String?,
