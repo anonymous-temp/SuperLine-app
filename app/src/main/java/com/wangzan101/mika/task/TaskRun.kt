@@ -320,6 +320,14 @@ class TaskRun(
     // Super-Line: The run could not reach the phone because phone control is not set up (the helper or accessibility is off).
     @Volatile var phoneNotReady = false
         internal set
+    /** Super-Line: times this run found the phone not set up; the second time the run stops instead of retrying (each try waits for the helper). */
+    @Volatile private var phoneMisses = 0
+
+    private fun stopAfterRepeatedPhoneMiss() {
+        if (++phoneMisses < 2) return
+        val running = loop
+        if (running != null) running.cancel() else job?.cancel()
+    }
     /** 已接上的手机侧;浮层恢复声音据此找到当前目标 App,收尾时清空。 */
     @Volatile private var phone: PhoneSide? = null
     /** 发布与收尾互斥;[ended] 之后不再写状态,迟到的发布不能盖掉终态或重新拿锁。 */
@@ -736,6 +744,7 @@ class TaskRun(
                     ?: run {
                         phoneServices.setupPrompt.request()
                         phoneNotReady = true
+                        stopAfterRepeatedPhoneMiss()
                         // 只用 USB 命令起过的助手停了:照实说要再运行命令,不让人去找无线调试
                         throw PhoneUnavailable(
                             if (phoneServices.shellControl.restart == HelperRestart.UsbCommand) NO_PHONE_HELPER_USB else NO_PHONE_HELPER,
@@ -745,6 +754,7 @@ class TaskRun(
                 val a11y = AccessibilityRepair.awaitService(ScreenAccessibility.instance, phoneServices.recovery.accessibilityRepair.phase, A11Y_WAIT_MS)
                     ?: run {
                         phoneNotReady = true
+                        stopAfterRepeatedPhoneMiss()
                         throw PhoneUnavailable(StatusCopy.accessibilityUnavailable(phoneServices.recovery.accessibility.value.enabled))
                     }
                 recovery.beginRun(shell, key)

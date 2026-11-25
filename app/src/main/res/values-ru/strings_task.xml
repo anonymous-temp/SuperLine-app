@@ -90,4 +90,5 @@
     <string name="task_trigger_time_limit">Задача по расписанию работала дольше %1$d мин., поэтому остановлена.</string>
     <string name="trigger_failed_streak">Задача по расписанию: неудачных запусков подряд — %1$d</string>
     <string name="trigger_failed_streak_hint">Можно приостановить или изменить этот план на странице задач по расписанию.</string>
+    <string name="task_phone_not_set_up">Phone control isn’t set up yet, so this couldn’t be done.</string>
 </resources>

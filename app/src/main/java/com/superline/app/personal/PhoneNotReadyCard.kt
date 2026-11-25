@@ -22,7 +22,8 @@ internal enum class PhoneCardAction { Setup, Retry }
 internal fun phoneCardAction(phoneReady: Boolean): PhoneCardAction = if (phoneReady) PhoneCardAction.Retry else PhoneCardAction.Setup
 
 /** The text of the request sent again: the goal the task was started with. */
-internal fun phoneRetryRequest(goal: String): String = "手机操作开好了，请再试一次：$goal"
+/** His own short words; the failed task and its goal are already in the conversation the model reads. */
+internal fun phoneRetryRequest(): String = "手机操作开好了，再试一次"
 
 /** A small card in ${Product.ASSISTANT}'s chat: one button, never a dead end. */
 @Composable

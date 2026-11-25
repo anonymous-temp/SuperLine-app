@@ -496,7 +496,12 @@ class TaskService : Service() {
                 TaskState.Failed(tr(R.string.task_error, e.message ?: e::class.simpleName), FailKind.Environment)
             }
             // shell 进程没了,虚拟屏和上面的 App 一起没了;任务没法接着做
-            val end = if (run.shellDied && result !is TaskState.Succeeded) TaskState.Failed(SHELL_DIED, FailKind.Environment) else result
+            val end = when {
+                run.shellDied && result !is TaskState.Succeeded -> TaskState.Failed(SHELL_DIED, FailKind.Environment)
+                // Super-Line: the phone is not set up; one short line, and the chat offers the setup button
+                run.phoneNotReady && result !is TaskState.Succeeded -> TaskState.Failed(tr(R.string.task_phone_not_set_up), FailKind.Environment)
+                else -> result
+            }
             // 停下了:界面当场显示已停止,交代随后补上(先登记「正在整理」,界面收到终态时就知道还有话要来)
             val draft = if (end == TaskState.Cancelled) run.draftText() else null
             val stopRunId = run.runId.value?.takeIf { end == TaskState.Cancelled && !run.conditionCheck && run.hasStopMaterial(draft) }
@@ -505,7 +510,7 @@ class TaskService : Service() {
             run.end(end)
             if (!run.conditionCheck) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished())
             stopRunId?.let { summarizeStop(run, it, draft, store) }
-            if (end is TaskState.Failed && !run.conditionCheck) run.runId.value?.let { summarizeFailure(run, it, end.reason, store) }
+            if (end is TaskState.Failed && !run.conditionCheck && !run.phoneNotReady) run.runId.value?.let { summarizeFailure(run, it, end.reason, store) }
             if (run.conditionCheck) {
                 val outcome = if (end is TaskState.Succeeded) ConditionOutcome.parse(end.answer)
                     else ConditionOutcome.Error((end as? TaskState.Failed)?.reason ?: tr(R.string.task_condition_interrupted))

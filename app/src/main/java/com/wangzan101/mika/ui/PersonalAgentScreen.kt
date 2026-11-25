@@ -339,7 +339,7 @@ fun PersonalAgentScreen(
                                         if (message.systemType == com.superline.app.personal.TASK_PHONE_NOT_READY) {
                                             com.superline.app.personal.PhoneNotReadyCard(
                                                 phoneReady, onSetupPhone,
-                                                onRetry = { send(com.superline.app.personal.phoneRetryRequest(task.goal), consumeDraft = false) },
+                                                onRetry = { send(com.superline.app.personal.phoneRetryRequest(), consumeDraft = false) },
                                                 modifier = Modifier.padding(start = 4.dp),
                                             )
                                         } else PhoneSetupPointer(message.displayText(context), Modifier.padding(start = 4.dp, top = 4.dp))

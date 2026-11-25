@@ -81,4 +81,5 @@
     <string name="task_trigger_time_limit">定時任務執行超過 %1$d 分鐘，已停下。</string>
     <string name="trigger_failed_streak">定時任務已連續失敗 %1$d 次</string>
     <string name="trigger_failed_streak_hint">可以在定時任務頁暫停或修改這個計畫。</string>
+    <string name="task_phone_not_set_up">手機操作還沒開通，這件事辦不了。</string>
 </resources>

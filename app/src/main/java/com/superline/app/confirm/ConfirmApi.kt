@@ -47,12 +47,23 @@ internal class ConfirmApi(private val client: SuperlineClient) {
         }
     }
 
-    suspend fun decide(operation: ConfirmOperation, approved: Boolean): String? =
-        client.post("/app/v1/confirm", buildJsonObject {
+    /** Minting a token has no side effect (the write consumes it later), so a dropped connection is retried twice. */
+    suspend fun decide(operation: ConfirmOperation, approved: Boolean): String? {
+        val body = buildJsonObject {
             put("kind", operation.kind.wireName)
             put("ref", operation.ref)
             put("decision", if (approved) "confirm" else "decline")
-        }).wireString("confirm_token")
+        }
+        var attempt = 0
+        while (true) {
+            try {
+                return client.post("/app/v1/confirm", body).wireString("confirm_token")
+            } catch (e: java.io.IOException) {
+                if (++attempt > 2) throw e
+                kotlinx.coroutines.delay(400L * attempt)
+            }
+        }
+    }
 
     companion object {
         fun trialRecovery(result: com.wangzan101.mika.core.cap.mcp.McpResult): TrialRecovery {
