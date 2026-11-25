@@ -14,11 +14,36 @@ class CardMappingTest {
         val news = CardDto.decode("card_9f0e1d2c3b4a", fixture.first().jsonObject)
         assertEquals(3, news.sections.first().values.size)
         assertEquals("https://example.org/a", news.source?.url)
-        assertTrue(news.plainText().contains("这不是治疗建议"))
+        assertFalse(news.plainText().contains("这不是治疗建议"))
         val chart = CardDto.decode(id, fixture.last().jsonObject)
         assertEquals(listOf(2.0, 1.8), chart.recovery?.current?.median)
         assertNull(chart.recovery?.scenario)
         assertTrue(chart.plainText().contains("估计"))
+    }
+
+    @Test fun newsWithoutDisclaimerCarriesCheckedFiguresAndSkipsBrokenOnes() {
+        val json = Json.parseToJsonElement("""{"card_id":"$id","type":"push.news","title":"电刺激","created_at":"2026-11-20T08:30:00+08:00",
+            "data":{"item_id":"n1","sentences":["一","二","三"],"source":{"name":"期刊","date":"2026-11-18","url":"https://example.org/a"},
+            "kind":"新发表","design":"回顾性","n":110,
+            "figures":[{"label":"尿垫试验减少","unit":"%","values":[{"name":"加电刺激","value":78.4,"text":"78.4"},{"name":"不加","value":75.6,"text":"75.6"}]},
+                       {"label":"坏的","values":[{"name":"x","value":"abc"}]}]}}""").jsonObject
+        val card = CardDto.decode(id, json)
+        assertEquals("新发表", card.news?.kind)
+        assertEquals(listOf("回顾性", "110 人"), card.news?.chips)
+        assertEquals(1, card.news?.figures?.size)
+        assertTrue(card.plainText().contains("尿垫试验减少：加电刺激 78.4%，不加 75.6%"))
+        assertFalse(card.plainText().contains("这不是治疗建议"))
+    }
+
+    @Test fun trialVisualCountsPlaceAndMissing() {
+        val card = trial("""{"trial_id":"NCT1","plain":"研究。","fit_status":"unknown","match":{"label":"还说不准"},
+            "visual":{"chips":["3期","随机对照"],"lead_city":"上海","site_count":23,"checked":true,
+              "counts":{"pass":5,"unknown":2,"blocks":0},"missing":["最近一次 PSA","病理报告"]}}""")
+        val v = checkNotNull(card.trialVisual)
+        assertEquals("上海等 23 个中心", v.place)
+        assertEquals(7, v.total)
+        assertTrue(card.plainText().contains("符合 5 条 · 待确认 2 条 · 不符合 0 条"))
+        assertTrue(card.plainText().contains("还缺：最近一次 PSA、病理报告"))
     }
 
     @Test fun validatesBothBandsAndNeverFillsInvalidPoints() {

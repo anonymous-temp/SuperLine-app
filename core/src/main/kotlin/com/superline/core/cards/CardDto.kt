@@ -10,6 +10,20 @@ data class CardSource(val name: String, val date: String, val url: String?)
 data class RecoveryPoint(val week: Double, val pads: Double)
 data class RecoveryBand(val label: String, val median: List<Double>, val low: List<Double>, val high: List<Double>)
 
+/** One drawn comparison of a news item: every value was checked by the server to appear in the source text. */
+data class NewsFigure(val label: String, val unit: String, val values: List<Pair<String, Double>>, val texts: List<String>)
+data class NewsFacts(val kind: String?, val design: String?, val n: Int?, val figures: List<NewsFigure>) {
+    val chips get() = listOfNotNull(design, n?.let { "$it 人" })
+}
+
+/** What a trial card draws: chips, the criteria counts as a bar, and what is still missing. */
+data class TrialVisual(
+    val chips: List<String>, val place: String?, val pass: Int, val unknown: Int, val blocks: Int,
+    val checked: Boolean, val missing: List<String>,
+) {
+    val total get() = pass + unknown + blocks
+}
+
 data class RecoveryCard(
     val weeks: List<Double>,
     val current: RecoveryBand,
@@ -39,12 +53,27 @@ data class CardDto(
     val trialPlain: String? = null,
     val trialFitLabel: String? = null,
     val bookingReceiptIds: Set<String> = emptySet(),
+    val news: NewsFacts? = null,
+    val trialVisual: TrialVisual? = null,
 ) {
     fun plainText() = buildList {
         add(title)
         recovery?.let { add("估计"); addAll(it.summary()) }
         trialPlain?.let(::add)
         trialFitLabel?.let(::add)
+        news?.let { facts ->
+            listOfNotNull(facts.kind, *facts.chips.toTypedArray()).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
+            facts.figures.forEach { fig ->
+                add(fig.label + "：" + fig.values.indices.joinToString("，") { i ->
+                    listOf(fig.values[i].first, fig.texts[i] + fig.unit).filter(String::isNotBlank).joinToString(" ")
+                })
+            }
+        }
+        trialVisual?.let { v ->
+            (v.chips + listOfNotNull(v.place)).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
+            if (v.checked) add("符合 ${v.pass} 条 · 待确认 ${v.unknown} 条 · 不符合 ${v.blocks} 条")
+            if (v.missing.isNotEmpty()) add("还缺：" + v.missing.joinToString("、"))
+        }
         sections.forEach { section ->
             section.label?.let(::add)
             addAll(section.values)
@@ -84,8 +113,7 @@ data class CardDto(
                     val sentences = data.strings("sentences").also { require(it.size == 3) }
                     val origin = data.obj("source")
                     val source = CardSource(origin.text("name"), origin.text("date"), safeLink(origin.text("url")))
-                    require(data.text("disclaimer") == "这不是治疗建议")
-                    contents(CardSection(values = sentences), section(null, "这不是治疗建议"), source = source)
+                    CardDto(id, title, listOf(CardSection(values = sentences)), source = source, news = newsFacts(data))
                 }
                 "push.trial" -> {
                     data.text("trial_id")
@@ -107,7 +135,8 @@ data class CardDto(
                         }
                         data.optionalText("next_step")?.let { add(section("下一步", it)) }
                     }.filter { it.values.isNotEmpty() }
-                    CardDto(id, title, sections, trialPlain = plain, trialFitLabel = if (v2) trialFitLabel(fitStatus, matchLabel) else null)
+                    CardDto(id, title, sections, trialPlain = plain, trialFitLabel = if (v2) trialFitLabel(fitStatus, matchLabel) else null,
+                        trialVisual = (data["visual"] as? JsonObject)?.let { runCatching { trialVisual(it) }.getOrNull() })
                 }
                 "receipt" -> {
                     val ids = (data["booking_ids"] as? JsonArray).orEmpty()
@@ -145,6 +174,42 @@ data class CardDto(
                 }
                 else -> contents(section(null, "这张卡片打不开。"))
             }
+        }
+
+        /** Optional drawing facts; a malformed part is left out, never the whole card. */
+        private fun newsFacts(data: JsonObject): NewsFacts? {
+            val figures = (data["figures"] as? JsonArray).orEmpty().take(3).mapNotNull { row ->
+                runCatching {
+                    val fig = row as JsonObject
+                    val values = fig.objects("values").take(2)
+                    NewsFigure(fig.text("label"), fig.optionalText("unit").orEmpty(),
+                        values.map { it.optionalText("name").orEmpty() to it.number("value") },
+                        values.map { it.optionalText("text") ?: it.number("value").display() })
+                }.getOrNull()?.takeIf { it.values.isNotEmpty() }
+            }
+            val n = (data["n"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+                ?.takeIf { it > 0 && it == Math.floor(it) && it < 10_000_000 }?.toInt()
+            val facts = NewsFacts(data.optionalText("kind"), data.optionalText("design"), n, figures)
+            return facts.takeIf { it.kind != null || it.design != null || it.n != null || it.figures.isNotEmpty() }
+        }
+
+        private fun trialVisual(visual: JsonObject): TrialVisual {
+            val counts = visual["counts"] as? JsonObject
+            fun count(key: String) = (counts?.get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.toInt()?.coerceIn(0, 999) ?: 0
+            val chips = (visual["chips"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim() }
+                .filter(String::isNotBlank).take(4)
+            val city = visual.optionalText("lead_city")
+            val sites = (visual["site_count"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.toInt() ?: 0
+            val place = city?.let { if (sites > 1) "${it}等 $sites 个中心" else it }
+            val missing = (visual["missing"] as? JsonArray).orEmpty().mapNotNull { row ->
+                when (row) {
+                    is JsonPrimitive -> row.takeIf { it.isString }?.content
+                    is JsonObject -> row.optionalText("question") ?: row.optionalText("label") ?: row.optionalText("text") ?: row.optionalText("needs")
+                    else -> null
+                }?.trim()?.takeIf(String::isNotBlank)
+            }.distinct().take(4)
+            val checked = (visual["checked"] as? JsonPrimitive)?.booleanOrNull == true
+            return TrialVisual(chips, place, count("pass"), count("unknown"), count("blocks"), checked, missing)
         }
 
         private fun trialFitLabel(status: String?, label: String?): String = when (status) {

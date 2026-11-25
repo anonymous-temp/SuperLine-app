@@ -22,7 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.superline.app.confirm.BookingStatus
 import com.superline.core.cards.CardDto
+import com.superline.core.cards.NewsFacts
 import com.superline.core.cards.RecoveryCard
+import com.superline.core.cards.TrialVisual
 import com.superline.app.bootstrap.PatientLoadingDots
 import com.wangzan101.mika.ui.components.ListRow
 import com.wangzan101.mika.ui.components.MikaCard
@@ -57,7 +59,9 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
     Text(bookingCardTitle(card, bookingStatus), Modifier.semantics { heading() },
         style = MikaType.BodyStrong, color = colors.ink)
     card.recovery?.let { RecoveryPlot(it) }
-    card.trialFitLabel?.let { label ->
+    card.news?.let { NewsFactsView(it) }
+    card.trialVisual?.let { TrialVisualView(it) }
+    if (card.trialVisual?.checked != true) card.trialFitLabel?.let { label ->
         StatusPill(label, when (label) {
             "可能符合" -> PillTone.Ok
             "还说不准" -> PillTone.Warn
@@ -68,13 +72,17 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     val sections = card.sections.filter { it.values.isNotEmpty() }
     val trialDetails = card.trialFitLabel != null
+    val folded = trialDetails || card.news != null
     var more by remember(card.id) { mutableStateOf(false) }
     sections.forEach { section ->
         Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
             section.label?.let { Text(it, style = MikaType.Label, color = colors.ink3) }
-            val visible = if (trialDetails && !more) section.values.take(1) else section.values
+            val visible = if (folded && !more) section.values.take(1) else section.values
             visible.forEach { Body(it) }
         }
+    }
+    if (card.news != null && sections.any { it.values.size > 1 }) {
+        ListRow(null, if (more) "收起" else "看摘要", onClick = { more = !more }) { RowChevron() }
     }
     if (trialDetails && (sections.any { it.values.size > 1 } || card.trialPlain != null)) {
         ListRow(null, if (more) "收起专业信息" else "专业信息", onClick = { more = !more }) { RowChevron() }
@@ -86,6 +94,67 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
             val handler = LocalUriHandler.current
             HorizontalDivider(color = colors.hair)
             ListRow(null, "看原文", onClick = { runCatching { handler.openUri(url) } }) { RowChevron() }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(first: String?, rest: List<String>, firstTone: PillTone = PillTone.Accent) {
+    if (first == null && rest.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MikaSpace.S4), verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+        first?.let { StatusPill(it, firstTone) }
+        rest.forEach { StatusPill(it, PillTone.Neutral) }
+    }
+}
+
+/** A news item's checked numbers as bars: one row per group, the bar's length is the value against the larger of the pair. */
+@Composable
+private fun NewsFactsView(facts: NewsFacts) {
+    val colors = MikaTheme.colors
+    Chips(facts.kind, facts.chips)
+    facts.figures.forEach { fig ->
+        Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+            Text(fig.label, style = MikaType.Caption, color = colors.ink2)
+            val top = fig.values.maxOf { it.second }.coerceAtLeast(if (fig.unit == "%") 100.0 else 0.0).takeIf { it > 0 } ?: 1.0
+            fig.values.forEachIndexed { i, (name, value) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+                    if (name.isNotBlank()) Text(name, Modifier.width(64.dp), style = MikaType.Caption, color = colors.ink2, maxLines = 1)
+                    Box(Modifier.weight(1f).height(8.dp).background(colors.fill, MikaShapes.Pill)) {
+                        Box(Modifier.fillMaxWidth((value / top).toFloat().coerceIn(0.02f, 1f)).fillMaxHeight()
+                            .background(colors.series[i % colors.series.size], MikaShapes.Pill))
+                    }
+                    Text(fig.texts[i] + fig.unit, style = MikaType.BodyStrong, color = colors.ink)
+                }
+            }
+        }
+    }
+}
+
+/** A trial at a glance: design chips and place, the criteria as one segmented bar, and what is still missing. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrialVisualView(v: TrialVisual) {
+    val colors = MikaTheme.colors
+    Chips(null, v.chips + listOfNotNull(v.place))
+    if (v.checked && v.total > 0) {
+        Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            listOf(v.pass to colors.ok, v.unknown to colors.warn, v.blocks to colors.bad).filter { it.first > 0 }.forEach { (n, color) ->
+                Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(color, MikaShapes.Pill))
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(MikaSpace.S12)) {
+            Text("符合 ${v.pass}", style = MikaType.Caption, color = colors.ok)
+            Text("待确认 ${v.unknown}", style = MikaType.Caption, color = colors.warn)
+            Text("不符合 ${v.blocks}", style = MikaType.Caption, color = colors.bad)
+        }
+    } else if (v.total > 0) {
+        Text("登记了 ${v.total} 条入选和排除条件，还没逐条核对", style = MikaType.Caption, color = colors.ink2)
+    }
+    if (v.missing.isNotEmpty()) {
+        Text("还缺", style = MikaType.Label, color = colors.ink3)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(MikaSpace.S4), verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+            v.missing.forEach { StatusPill(it, PillTone.Warn) }
         }
     }
 }
