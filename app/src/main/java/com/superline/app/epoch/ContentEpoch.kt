@@ -150,7 +150,7 @@ internal class ContentEpoch(
 
     companion object {
         /** Raise by one in the build that should start without earlier content. */
-        const val CURRENT = 15
+        const val CURRENT = 16
 
         /** Under the files directory, so a rename from the other roots of internal storage stays on one volume. */
         const val TRASH = "content-epoch-trash"
