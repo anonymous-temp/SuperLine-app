@@ -707,7 +707,7 @@ class CallRuntime(private val app: MikaApp) {
         // There is no indefinite standby wake lock and no attempt to wake or unlock the display.
         pending.wakeLock = runCatching {
             val power = checkNotNull(app.getSystemService(PowerManager::class.java))
-            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Mika:LockedDial").apply {
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Super-Line:LockedDial").apply {
                 setReferenceCounted(false)
                 acquire((ticket.expiresAtMs - SystemClock.elapsedRealtime() + 1_000L).coerceIn(1L, 46_000L))
             }
@@ -1231,7 +1231,7 @@ class CallRuntime(private val app: MikaApp) {
         releaseCallWakeLock(w)
         runCatching {
             val power = app.getSystemService(PowerManager::class.java) ?: return
-            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Mika:ActiveCall")
+            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Super-Line:ActiveCall")
             lock.setReferenceCounted(false)
             w.wakeLock = lock
             lock.acquire(timeoutMs)

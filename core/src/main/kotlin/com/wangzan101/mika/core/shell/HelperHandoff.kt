@@ -88,23 +88,23 @@ object HelperHandoff {
         val again = usbCommand(scriptPath)
         return """
             |#!/system/bin/sh
-            |# Written by Mika. Starts Mika's phone helper from a computer: $again
+            |# Written by Super-Line. Starts Super-Line's phone helper from a computer: $again
             |if [ "${'$'}(id -u)" != "$SHELL_UID" ]; then
             |  echo "Run this from a computer over USB: $again"
             |  exit 1
             |fi
             |if [ ! -f ${quote(apkPath)} ]; then
-            |  echo "Mika was updated or reinstalled. Open Mika once, then run this command again."
+            |  echo "Super-Line was updated or reinstalled. Open Super-Line once, then run this command again."
             |  exit 1
             |fi
             |n=${quote(nonce)}
             |(echo "${'$'}n" | CLASSPATH=${quote(apkPath)} nohup setsid app_process /system/bin --nice-name=$name $HELPER_CLASS ${quote(packageName)} $appUid ${quote(certPin)} >/dev/null 2>&1 &)
             |sleep 2
             |if pidof $name >/dev/null 2>&1; then
-            |  echo "Mika helper starting... Open Mika to confirm phone control is ready."
+            |  echo "Super-Line helper starting... Open Super-Line to confirm phone control is ready."
             |  echo "On most phones it keeps running after you unplug the cable. After a phone restart, or if phone control stopped after unplugging, plug in and run this command again."
             |else
-            |  echo "Mika helper did not start. Open Mika once, then run this command again."
+            |  echo "Super-Line helper did not start. Open Super-Line once, then run this command again."
             |  exit 1
             |fi
             |""".trimMargin()
@@ -131,11 +131,11 @@ object HelperHandoff {
         val name = quote(processName(packageName))
         return """
             |#!/system/bin/sh
-            |# Written by Mika. The phone helper is connected, so this file holds no start code.
+            |# Written by Super-Line. The phone helper is connected, so this file holds no start code.
             |if pidof $name >/dev/null 2>&1; then
-            |  echo "Mika helper is already running. Nothing to do."
+            |  echo "Super-Line helper is already running. Nothing to do."
             |else
-            |  echo "Mika helper is not running. Open Mika once, then run this command again: ${usbCommand(scriptPath)}"
+            |  echo "Super-Line helper is not running. Open Super-Line once, then run this command again: ${usbCommand(scriptPath)}"
             |  exit 1
             |fi
             |""".trimMargin()
