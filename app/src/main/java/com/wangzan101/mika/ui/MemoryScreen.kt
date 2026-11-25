@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,7 +64,6 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 
-private val SEGMENT_TAGS = Segment.entries.map { "segment-${it.name}" }
 
 /** 记忆按类别分组的顺序和小标题。 */
 private val KIND_GROUPS get() = listOf(MemoryKind.fact to tr(R.string.memory_about_you), MemoryKind.preference to tr(R.string.memory_preferences), MemoryKind.procedure to tr(R.string.memory_procedures))
@@ -99,6 +99,7 @@ fun MemoryDataScreen(
     routes: Int?,
     onClearRoutes: () -> Unit,
     onBack: () -> Unit,
+    medical: Boolean = false,
 ) {
     var page by rememberSaveable { mutableStateOf(MemoryDataPage.Home) }
     val toHome = { page = MemoryDataPage.Home }
@@ -108,6 +109,7 @@ fun MemoryDataScreen(
             vm, onBack,
             webSitesCount = webSites.sites.size, onOpenWebSites = { page = MemoryDataPage.WebSites },
             routes = routes, onOpenRoutes = { page = MemoryDataPage.Routes },
+            medical = medical,
         )
         MemoryDataPage.WebSites -> WebSitesScreen(webSites, onBack = toHome)
         MemoryDataPage.Routes -> RoutesScreen(routes, onClear = onClearRoutes, onBack = toHome)
@@ -123,6 +125,8 @@ fun MemoryScreen(
     onOpenWebSites: () -> Unit = {},
     routes: Int? = null,
     onOpenRoutes: () -> Unit = {},
+    // Super-Line: With the medical layer on, what is remembered lives on the server and is read on 我的记忆; this page keeps the skills.
+    medical: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
     val ui by vm.ui.collectAsState()
@@ -140,9 +144,12 @@ fun MemoryScreen(
         }
 
         val pendingLabel = if (ui.pendingCount > 0) stringResource(R.string.memory_pending_n, ui.pendingCount) else stringResource(R.string.memory_pending)
+        val segments = if (medical) Segment.entries.filter { it != Segment.Memories } else Segment.entries
+        LaunchedEffect(medical, ui.segment) { if (medical && ui.segment == Segment.Memories) vm.select(Segment.Skills) }
+        val labels = mapOf(Segment.Memories to stringResource(R.string.memory_memory), Segment.Skills to stringResource(R.string.memory_skills), Segment.Pending to pendingLabel)
         SegmentedControl(
-            listOf(stringResource(R.string.memory_memory), stringResource(R.string.memory_skills), pendingLabel), Segment.entries.indexOf(ui.segment), { vm.select(Segment.entries[it]) },
-            tags = SEGMENT_TAGS,
+            segments.map { labels.getValue(it) }, segments.indexOf(ui.segment).coerceAtLeast(0), { vm.select(segments[it]) },
+            tags = segments.map { "segment-${it.name}" },
         )
         if (searchable && (searching || ui.query.isNotEmpty())) {
             SearchField(ui.query, vm::search, stringResource(R.string.search), Modifier.testTag("memory-search"))
@@ -182,7 +189,7 @@ fun MemoryScreen(
             SwitchRow(stringResource(R.string.memory_learn), stringResource(R.string.memory_learn_sub), ui.switches.learnSkills) { on -> vm.setSwitches { it.copy(learnSkills = on) } }
             SwitchRow(stringResource(R.string.memory_tasks), stringResource(R.string.memory_tasks_sub), ui.switches.rememberTasks) { on -> vm.setSwitches { it.copy(rememberTasks = on) } }
         }
-        TaskMemoriesSection(vm)
+        if (!medical) TaskMemoriesSection(vm)
         if (webSitesCount != null || routes != null) {
             GroupLabel(stringResource(R.string.settings_saved_data))
             GroupCard {

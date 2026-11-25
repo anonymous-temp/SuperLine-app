@@ -12,6 +12,7 @@ import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.memory.*
 import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.core.model.ModelSession
+import com.superline.core.personal.PersonalConversationRow
 import com.wangzan101.mika.core.personal.*
 import com.wangzan101.mika.core.run.RunPhase
 import com.wangzan101.mika.takeover.Takeover
@@ -21,6 +22,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -69,7 +73,8 @@ internal data class PersonalPhonePreview(val conversationId: String, val frame: 
 /** Process-owned chat coordinator; execution/approvals/recovery remain with TaskService. */
 class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = false) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val store = app.personalStore(medical)
+    // Super-Line: With the layer on the patient has a list of conversations with 小茵; otherwise there is one chat.
+    internal val conversations = app.personalConversations(medical)
     override fun close() { scope.cancel() }
     private val replays by lazy { PersonalReplayStore(File(app.filesDir, "personal/replays")) }
     private val actions = object : PersonalActions {
@@ -115,55 +120,150 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
 
     // Super-Line: Bind personal prompting to the provisioned persona and server clock.
     private val readTools = managed?.readTools
-    val agent = PersonalAgent(store, scope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
-        promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
-        managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
-        actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
-        // Super-Line: With no persona in force the managed chat still answers to the product's assistant name.
-        assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },
-        // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
-        onCard = { id -> managed?.cards()?.let { repository -> scope.launch { repository.get(id) } } },
-        logTiming = { android.util.Log.d("SuperLineTurn", it) },
-        turnOwner = {
-            managed?.memoryOwner()?.takeIf {
-                memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
+
+    /** One conversation with its own transcript store and agent; the agent's loop ends with [scope]. */
+    private class Slot(val store: PersonalStore, val agent: PersonalAgent, val scope: CoroutineScope)
+
+    private val slots = HashMap<String, Slot>()
+    // Drafting or a pending confirmation holds back the optional follow-up in every conversation.
+    private val deferred = MutableStateFlow(false)
+
+    private fun slot(id: String): Slot = synchronized(slots) { slots.getOrPut(id) { newSlot(id) } }
+
+    private fun newSlot(id: String): Slot {
+        val store = conversations.store(id)
+        val slotScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+        val agent = PersonalAgent(store, slotScope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
+            promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
+            managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
+            actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
+            // Super-Line: With no persona in force the managed chat still answers to the product's assistant name.
+            assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },
+            // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
+            onCard = { card -> managed?.cards()?.let { repository -> slotScope.launch { repository.get(card) } } },
+            logTiming = { android.util.Log.d("SuperLineTurn", it) },
+            turnOwner = {
+                managed?.memoryOwner()?.takeIf {
+                    memorySettings.value.let { switches -> switches.useMemory && switches.autoRemember }
+                }
+            })
+        agent.deferInbox(deferred.value)
+        if (managed != null) slotScope.launch { agent.dateGreeting() }
+        // Super-Line: Resume durable turns after process death and pause on memory opt-out.
+        managed?.let { installation ->
+            installation.coordinator?.let { bootstrap ->
+                slotScope.launch {
+                    val activeOwner = combine(bootstrap.state, memorySettings) { state, switches ->
+                        if (installation.medicalEnabled.value && switches.useMemory && switches.autoRemember)
+                            installation.memoryOwner((state as? BootstrapState.Ready)?.config) else null
+                    }
+                    drainPersonalTurns(store, activeOwner, installation::submitTurn)
+                }
             }
-        })
+        }
+        return Slot(store, agent, slotScope)
+    }
+
+    private val _currentId = MutableStateFlow(conversations.latestId() ?: conversations.startNew(null))
+    /** The conversation the screen shows. */
+    val currentId = _currentId.asStateFlow()
+    private fun current() = slot(_currentId.value)
+    val agent: PersonalAgent get() = current().agent
 
     // Super-Line: Inbox delivery uses the personal store and pauses optional replies while the patient is occupied.
     private val inboxInteraction = if (readTools == null) null else
         com.superline.app.inbox.InboxInteraction(
             scope, app.taskState.runs,
             managed?.confirmation?.pending?.map { it != null } ?: flowOf(false),
-            agent::deferInbox,
-        )
+        ) { defer ->
+            deferred.value = defer
+            synchronized(slots) { slots.values.toList() }.forEach { it.agent.deferInbox(defer) }
+        }
 
     internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
-    // Super-Line: The cursor and reminder row share the same durable update.
+    // Super-Line: The cursor and reminder row share the same durable update; a push lands in the most recent conversation.
     internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
         checkCurrent: () -> Unit, nativeAlert: Boolean, shouldNotify: () -> Boolean,
     ) = submit.withLock {
         withContext(Dispatchers.IO) {
             checkCurrent()
-            agent.receiveInbox(patient, message, nativeAlert, shouldNotify)
+            val target = conversations.inboxTarget() ?: return@withContext
+            slot(target).agent.receiveInbox(patient, message, nativeAlert, shouldNotify)
         }
     }
 
     internal suspend fun notificationCompleted(id: Long) = submit.withLock {
-        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.notificationCompleted(id)) } }
+        withContext(Dispatchers.IO) { conversations.notificationCompleted(id) }
     }
 
     internal suspend fun ackInbox(id: Long) = submit.withLock {
-        withContext(Dispatchers.IO) { store.update { it.copy(inbox = it.inbox.acknowledge(id)) } }
+        withContext(Dispatchers.IO) { conversations.acknowledge(id) }
     }
+
+    /** The inbox journal as one: the cursor is the highest of the conversations' and what is pending is all of it. */
+    internal fun inboxJournal() = conversations.journal()
 
     private val _error = MutableStateFlow<Throwable?>(null)
     val error = _error.asStateFlow()
     fun clearError() { _error.value = null }
-    val state get() = agent.state
-    val busy get() = agent.busy
-    val failedDraft get() = agent.failedDraft
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val state: StateFlow<PersonalState> = _currentId.flatMapLatest { slot(it).store.state }
+        .stateIn(scope, SharingStarted.Eagerly, slot(_currentId.value).store.state.value)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val busy: StateFlow<Boolean> = _currentId.flatMapLatest { slot(it).agent.busy }
+        .stateIn(scope, SharingStarted.Eagerly, slot(_currentId.value).agent.busy.value)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val failedDraft: StateFlow<String?> = _currentId.flatMapLatest { slot(it).agent.failedDraft }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val preview: StateFlow<String> = _currentId.flatMapLatest { slot(it).agent.preview }
+        .stateIn(scope, SharingStarted.Eagerly, "")
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pendingCards: StateFlow<List<String>> = _currentId.flatMapLatest { slot(it).agent.pendingCards }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
     fun consumeFailedDraft(text: String) = agent.consumeFailedDraft(text)
+
+    /** The tasks of every conversation: the small window and the live steps follow a task whichever chat started it. */
+    val tasks: StateFlow<List<PersonalTask>> = conversations.tasks.stateIn(scope, SharingStarted.Eagerly,
+        conversations.records.value.flatMap { conversations.store(it.id).state.value.tasks })
+    /** The conversation list, most recent first. */
+    val conversationRows: StateFlow<List<PersonalConversationRow>> =
+        conversations.rows.stateIn(scope, SharingStarted.Eagerly, conversations.rowsNow())
+
+    fun openConversation(id: String) {
+        if (id !in conversations.ids) return
+        slot(id)
+        _currentId.value = id
+    }
+
+    /** The pencil: a new conversation, or the current one when nobody has spoken in it. */
+    fun startConversation(): String {
+        val id = conversations.startNew(_currentId.value)
+        slot(id)
+        _currentId.value = id
+        return id
+    }
+
+    /** Opens the conversation an inbox push or a notification points at: the most recent. */
+    fun openLatest() { conversations.latestId()?.let(::openConversation) }
+
+    /** Ids of the conversations in which [query] was said. */
+    fun searchConversations(query: String): Set<String> = conversations.matching(query)
+
+    fun renameConversation(id: String, title: String) = conversations.rename(id, title)
+
+    fun deleteConversation(id: String) {
+        // What the conversation handed off stops with it; the finished tasks stay in the list of what was done.
+        conversations.store(id).state.value.tasks.filterNot { it.terminal }.forEach { task ->
+            runCatching { actions.cancel(task.conversationId) }
+        }
+        synchronized(slots) { slots.remove(id) }?.scope?.cancel()
+        val next = conversations.delete(id)
+        if (_currentId.value == id) {
+            slot(next)
+            _currentId.value = next
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     internal fun phonePreview(conversationIds: List<String>) = app.taskState.runs.flatMapLatest { runs ->
@@ -180,32 +280,21 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     }
 
     init {
-        if (managed != null) scope.launch { agent.dateGreeting() }
-        // Super-Line: Resume durable turns after process death and pause on memory opt-out.
-        managed?.let { installation ->
-            installation.coordinator?.let { bootstrap ->
-                scope.launch {
-                    val activeOwner = combine(bootstrap.state, memorySettings) { state, switches ->
-                        if (installation.medicalEnabled.value && switches.useMemory && switches.autoRemember)
-                            installation.memoryOwner((state as? BootstrapState.Ready)?.config) else null
-                    }
-                    drainPersonalTurns(store, activeOwner, installation::submitTurn)
-                }
-            }
-        }
+        // The other conversations are opened in the background: their queued turns, follow-ups and tasks go on.
+        if (medical) scope.launch { conversations.ids.forEach { slot(it) } }
         // Super-Line: Warm the managed catalogue independently of the first question.
         scope.launch { if (managed != null && com.superline.app.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
         scope.launch { if (managed?.config != null && com.superline.app.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }
-                delay(if (state.value.tasks.any { !it.terminal }) 900L else 5000L)
+                delay(if (tasks.value.any { !it.terminal }) 900L else 5000L)
             }
         }
         scope.launch {
             val recordingJobs = mutableMapOf<String, Job>()
-            val activeIds = state.map { snapshot ->
-                snapshot.tasks.filterNot { it.terminal }.mapTo(mutableSetOf()) { it.conversationId }
+            val activeIds = tasks.map { all ->
+                all.filterNot { it.terminal }.mapTo(mutableSetOf()) { it.conversationId }
             }.distinctUntilChanged()
             combine(app.taskState.runs, activeIds) { runs, ids ->
                 runs.filter { it.conversationId in ids }
@@ -254,7 +343,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     fun stop(id: String) {
         scope.launch {
             runCatching {
-                val task = state.value.tasks.firstOrNull { it.id == id }
+                val task = tasks.value.firstOrNull { it.id == id }
                     ?: throw PersonalSystemException("stop_not_ready", "任务还未就绪或已经结束，请查看任务详情。")
                 actions.cancel(task.conversationId)
             }.onFailure { _error.value = it }
@@ -264,8 +353,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     // Super-Line: The names of the steps a task took, for the report of an interrupted task.
     private val stepLabels by lazy { com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools()) }
 
+    // Super-Line: A task reports back to the conversation that started it.
     private suspend fun refresh() {
-        state.value.tasks.filter { it.needsRefresh }.forEach { task ->
+        for (slot in synchronized(slots) { slots.values.toList() }) refresh(slot.agent, slot.store.state.value.tasks)
+    }
+
+    private suspend fun refresh(agent: PersonalAgent, tasks: List<PersonalTask>) {
+        tasks.filter { it.needsRefresh }.forEach { task ->
             val turns = app.conversations.turns(task.conversationId)
             val turn = turns.lastOrNull()
             // Super-Line: A task whose process died is reported from its own run log, so what it had already done

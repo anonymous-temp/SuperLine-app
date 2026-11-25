@@ -424,6 +424,9 @@ fun ChatDrawer(
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
     medical: Boolean = false,
+    // Super-Line: The patient's conversations with 小茵 head the list; what she ran is listed below under its own label.
+    xiaoyin: List<DrawerConversation> = emptyList(),
+    recentLabel: String? = null,
 ) {
     val c = MikaTheme.colors
     // 能勾的就是此刻列在侧栏里、已经存过的对话(还没存过的当前草稿没有编号,删不了);归档视图里是归档的那些
@@ -490,7 +493,8 @@ fun ChatDrawer(
         // Super-Line: Display permanent entries before the scrollable conversation history.
         if (!searchActive && !selecting && !archivedView) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                onPersonalChat?.let { open -> NavEntry(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = open) }
+                // Super-Line: With the layer on the conversations with 小茵 are the list itself, so this entry is for the layer-off chat only.
+                onPersonalChat?.takeIf { !medical }?.let { open -> NavEntry(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = open) }
                 if (onPatientPage != null) {
                     patientPageTitle(PatientPage.Trajectory)?.let { title ->
                         NavEntry(MikaIcons.Chart, title) { onPatientPage(PatientPage.Trajectory) }
@@ -509,6 +513,7 @@ fun ChatDrawer(
         val first = when {
             archivedView -> "h-archive"
             searchActive -> "h-search"
+            xiaoyin.isNotEmpty() -> "h-xiaoyin"
             sections.running.isNotEmpty() -> "h-running"
             sections.pinned.isNotEmpty() -> "h-pinned"
             sections.recent.isNotEmpty() -> "h-recent"
@@ -524,6 +529,7 @@ fun ChatDrawer(
         LazyColumn(Modifier.fillMaxWidth().weight(1f).lazyListScrollbar(list), state = list) {
             if (searchActive) {
                 item("h-search") { SectionLabel(stringResource(R.string.drawer_search_results)) }
+                items(xiaoyin, key = { "sx-${it.id}" }) { ConversationEntry(it, onOpen, onActions, terms) }
                 if (!canSwitch) {
                     item("search-busy") {
                         Text(
@@ -557,6 +563,12 @@ fun ChatDrawer(
                     }
                 }
             } else {
+                if (xiaoyin.isNotEmpty()) {
+                    item("h-xiaoyin") { SectionLabel("和${Product.ASSISTANT}的对话") }
+                    items(xiaoyin, key = { "x-${it.id}" }) {
+                        ConversationEntry(it, onOpen, onActions)
+                    }
+                }
                 if (sections.running.isNotEmpty()) {
                     // 「进行中」这一段的右边进「后台屏」页:看每个在跑的任务正在用哪个 App、实时画面
                     item("h-running") { RunningLabel(onScreens) }
@@ -586,7 +598,7 @@ fun ChatDrawer(
                     }
                 }
                 if (sections.recent.isNotEmpty()) {
-                    item("h-recent") { SectionLabel(stringResource(R.string.drawer_recent)) }
+                    item("h-recent") { SectionLabel(recentLabel ?: stringResource(R.string.drawer_recent)) }
                     if (sections.pinned.isEmpty()) busyNote()
                     items(sections.recent, key = { "c-${it.id}" }) {
                         ConversationEntry(
@@ -1092,6 +1104,9 @@ fun ChatWithDrawer(
     onPhoneSetup: (() -> Unit)? = null,
     onPersonalChat: (() -> Unit)? = null,
     medical: Boolean = false,
+    // Super-Line: With the layer on: the patient's conversations with 小茵, and the pencil that starts a new one.
+    xiaoyin: XiaoyinDrawer? = null,
+    onNewConversation: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     // 从侧栏页面返回时直接以展开状态创建,保留上游修复的首帧行为。
@@ -1371,6 +1386,9 @@ fun ChatWithDrawer(
                     selecting = false
                     selected = emptySet()
                 }
+                val xiaoyinRows = remember(xiaoyin?.rows, xiaoyin?.current, query, open, now) {
+                    if (xiaoyin == null || !open) emptyList() else xiaoyin.drawerRows(query.trim(), now)
+                }
                 ChatDrawer(
                     check, sections, canSwitch,
                     modifier = Modifier.width(drawerWidth).onSizeChanged { drawerWidthPx = it.width }.offset {
@@ -1386,13 +1404,15 @@ fun ChatWithDrawer(
                     canSearch = searchable,
                     searchFilter = searchFilter,
                     onSearchFilterChange = { searchFilter = it },
-                    onNew = { close { vm.newConversation(); onRegularChat() } },
+                    onNew = { close(onNewConversation ?: { vm.newConversation(); onRegularChat() }) },
                     onSettings = { leave(onSettings) },
                     // Super-Line: Open the patient page while retaining the chat composition.
                     onPatientPage = onPatientPage?.let { openPage -> { page -> leave { openPage(page) } } },
                     patientPageTitle = patientPageTitle,
                     phoneStatus = phoneStatus,
                     medical = medical,
+                    xiaoyin = xiaoyinRows,
+                    recentLabel = if (xiaoyin != null) "办过的事" else null,
                     onPhoneSetup = onPhoneSetup?.let { open -> { leave(open) } },
                     onPersonalChat = onPersonalChat?.let { open -> { close(open) } },
                     onScreens = { leave(onScreens) },
@@ -1400,6 +1420,8 @@ fun ChatWithDrawer(
                     aboutDot = updateAvailable,
                     onActions = { item, bounds -> if (item.id != null) acting = item to bounds },
                     onOpen = { item ->
+                        val xiaoyinId = item.id?.let(::xiaoyinConversationId)
+                        if (xiaoyinId != null) close { xiaoyin?.onOpen?.invoke(xiaoyinId) } else
                         close {
                             onRegularChat()
                             val id = item.id
@@ -1520,6 +1542,15 @@ fun ChatWithDrawer(
         }
         acting?.let { (item, bounds) ->
             val id = item.id ?: return@let
+            if (xiaoyinConversationId(id) != null) {
+                XiaoyinConversationMenu(
+                    item, bounds, progress = { lift.value },
+                    onRename = { closeMenu { renaming = item } },
+                    onDelete = { closeMenu { confirming = item to DeleteImpact(runningTask = false, schedules = 0) } },
+                    onDismiss = { closeMenu() },
+                )
+                return@let
+            }
             ConversationMenu(
                 item, bounds, progress = { lift.value },
                 onPin = { closeMenu { vm.setPinned(id, !item.pinned) } },
@@ -1539,7 +1570,7 @@ fun ChatWithDrawer(
             item.title,
             onSave = { t ->
                 renaming = null
-                item.id?.let { vm.renameConversation(it, t) }
+                item.id?.let { id -> xiaoyinConversationId(id)?.let { xiaoyin?.onRename?.invoke(it, t) } ?: vm.renameConversation(id, t) }
             },
             onDismiss = { renaming = null },
         )
@@ -1549,7 +1580,7 @@ fun ChatWithDrawer(
             item.title, impact,
             onConfirm = {
                 confirming = null
-                item.id?.let(vm::deleteConversation)
+                item.id?.let { id -> xiaoyinConversationId(id)?.let { xiaoyin?.onDelete?.invoke(it) } ?: vm.deleteConversation(id) }
             },
             onDismiss = { confirming = null },
         )

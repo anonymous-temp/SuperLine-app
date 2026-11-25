@@ -89,6 +89,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenMemory: (() -> Unit)? = null,
+    onOpenSkills: (() -> Unit)? = null,
     onOpenBrowser: () -> Unit = {},
     onOpenFiles: () -> Unit = {},
     onOpenPersonal: () -> Unit = {},
@@ -229,6 +230,7 @@ fun SettingsScreen(
             autoArchiveDays = autoArchiveDays,
             onOpenAutoArchive = { editingAutoArchive = true },
             onOpenMemory = onOpenMemory,
+            onOpenSkills = onOpenSkills,
             onOpenRecommendations = { page = SettingsPage.Recommendations },
             onOpenAdvanced = { page = SettingsPage.Advanced },
             onOpenBrowser = onOpenBrowser,
@@ -461,6 +463,7 @@ fun SettingsContent(
     language: AppLanguage = AppLanguage.System,
     onOpenLanguage: () -> Unit = {},
     onOpenMemory: (() -> Unit)? = null,
+    onOpenSkills: (() -> Unit)? = null,
     onOpenRecommendations: () -> Unit = {},
     onOpenAdvanced: () -> Unit = {},
     onOpenBrowser: () -> Unit = {},
@@ -503,7 +506,8 @@ fun SettingsContent(
             onOpenPhoneSetup?.let { open ->
                 ListRow(MikaIcons.Link, stringResource(R.string.superline_phone_setup), onClick = open) { RowChevron() }
             }
-            if (!patientHome) {
+            // Super-Line: Everything Mika's settings offer stays reachable with the layer on; only the model and phone-pairing details are the installation's.
+            run {
             ListRow(MikaIcons.Clock, stringResource(R.string.drawer_plans), onClick = onOpenPlans) { RowChevron() }
             ListRow(MikaIcons.Globe, stringResource(R.string.drawer_browser), onClick = onOpenBrowser) { RowChevron() }
             ListRow(MikaIcons.Paperclip, stringResource(R.string.file_library_title), onClick = onOpenFiles) { RowChevron() }
@@ -513,7 +517,7 @@ fun SettingsContent(
                 RowChevron()
             }
             ListRow(MikaIcons.Ripple, stringResource(R.string.proactive_title), stringResource(R.string.proactive_entry_sub), onClick = onOpenProactive) { RowChevron() }
-            if (personalStart) {
+            if (personalStart && !patientHome) {
                 ListRow(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = onOpenPersonal) { RowChevron() }
             }
             }
@@ -521,7 +525,7 @@ fun SettingsContent(
 
         GroupLabel(stringResource(R.string.settings_preferences))
         GroupCard {
-            if (!patientHome) ListRow(MikaIcons.Moon, stringResource(R.string.settings_during_work), stringResource(R.string.settings_during_work_sub), first = true, onClick = onOpenDuringWork) { RowChevron() }
+            ListRow(MikaIcons.Moon, stringResource(R.string.settings_during_work), stringResource(R.string.settings_during_work_sub), first = true, onClick = onOpenDuringWork) { RowChevron() }
             ListRow(MikaIcons.Message, CapsuleSettingsCopy.TITLE, CapsuleSettingsCopy.SUBTITLE, onClick = onOpenCapsule) {
                 RowValue(CapsuleSettingsCopy.label(capsuleMode))
                 RowChevron()
@@ -543,19 +547,22 @@ fun SettingsContent(
             }
         }
 
-        if (!patientHome || onOpenMemory != null) {
+        run {
         GroupLabel(stringResource(R.string.settings_data))
         GroupCard {
             onOpenMemory?.let {
                 ListRow(MikaIcons.Heart, if (patientHome) "我的记忆" else stringResource(R.string.memory_and_skills),
                     if (patientHome) null else stringResource(R.string.settings_memory_sub), first = true, onClick = it) { RowChevron() }
             }
-            if (!patientHome) {
+            onOpenSkills?.takeIf { patientHome }?.let {
+                ListRow(MikaIcons.Spark, "技能", null, first = onOpenMemory == null, onClick = it) { RowChevron() }
+            }
+            run {
             ListRow(
                 MikaIcons.Archive,
                 stringResource(R.string.settings_auto_archive),
                 stringResource(R.string.settings_auto_archive_sub),
-                first = onOpenMemory == null,
+                first = onOpenMemory == null && onOpenSkills == null,
                 onClick = onOpenAutoArchive,
             ) {
                 RowValue(

@@ -317,6 +317,8 @@ class TaskRun(
     @Volatile internal var wakeHandoff: WakeLockPort? = null
     /** shell 进程没了,虚拟屏和上面的 App 一起没了;任务没法接着做。 */
     @Volatile var shellDied = false
+    // Super-Line: The run could not reach the phone because phone control is not set up (the helper or accessibility is off).
+    @Volatile var phoneNotReady = false
         internal set
     /** 已接上的手机侧;浮层恢复声音据此找到当前目标 App,收尾时清空。 */
     @Volatile private var phone: PhoneSide? = null
@@ -733,6 +735,7 @@ class TaskRun(
                 val shell = withTimeoutOrNull(SHELL_WAIT_MS) { conn.shell.filterNotNull().first() }
                     ?: run {
                         phoneServices.setupPrompt.request()
+                        phoneNotReady = true
                         // 只用 USB 命令起过的助手停了:照实说要再运行命令,不让人去找无线调试
                         throw PhoneUnavailable(
                             if (phoneServices.shellControl.restart == HelperRestart.UsbCommand) NO_PHONE_HELPER_USB else NO_PHONE_HELPER,
@@ -740,7 +743,10 @@ class TaskRun(
                     }
                 // 服务卡在「开着却没运行」、正在自动重启时多等一会儿,修好了接着做,放弃了照常报错
                 val a11y = AccessibilityRepair.awaitService(ScreenAccessibility.instance, phoneServices.recovery.accessibilityRepair.phase, A11Y_WAIT_MS)
-                    ?: throw PhoneUnavailable(StatusCopy.accessibilityUnavailable(phoneServices.recovery.accessibility.value.enabled))
+                    ?: run {
+                        phoneNotReady = true
+                        throw PhoneUnavailable(StatusCopy.accessibilityUnavailable(phoneServices.recovery.accessibility.value.enabled))
+                    }
                 recovery.beginRun(shell, key)
                 // 只有用过手机的任务才跟着 shell 的死活:shell 没了,虚拟屏和上面的 App 一起没了
                 shellDeath = IBinder.DeathRecipient {

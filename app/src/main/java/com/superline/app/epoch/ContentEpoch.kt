@@ -113,6 +113,8 @@ internal class ContentEpoch(
         val personal = File(dirs.files, "personal")
         addAll(family(personal, "main-v1.json"))
         addAll(family(personal, "native-v1.json"))
+        // The patient's other conversations with 小茵 and the list that names them.
+        addAll(personal.listFiles { f -> f.name.startsWith("xiaoyin-") }.orEmpty().sortedBy { it.name })
         add(File(personal, "replays"))
         // Every conversation of the drawer with its title, pin, archive and branch marks, and the open-chat pointer.
         add(File(dirs.files, "conversations"))

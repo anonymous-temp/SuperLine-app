@@ -209,8 +209,10 @@ fun ChatScreen(
     recommendations: RecommendedTaskStore? = null,
     openReport: (String) -> Unit = {},
     openPlayback: (String) -> Unit = {},
-    // Super-Line: With the medical layer on, the way back from a Mika chat to 小茵's chat.
-    onReturnToPersonal: (() -> Unit)? = null,
+    // Super-Line: With the medical layer on this page is where 小茵's tasks are watched: 小茵 heads it and there is no
+    // Mika welcome; the pencil starts a conversation with 小茵.
+    medical: Boolean = false,
+    onNewConversation: (() -> Unit)? = null,
     // Super-Line: The opening turn of a delegated conversation has a public label.
     delegatedTaskTitle: String? = null,
 ) {
@@ -398,7 +400,13 @@ fun ChatScreen(
                     )
                 },
             ) {
-                if (ui.exchanges.isEmpty() && ui.blocked == null) {
+                if (ui.exchanges.isEmpty() && ui.blocked == null && medical) {
+                    item("empty") {
+                        Box(Modifier.fillParentMaxHeight().fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("把要办的事交给${com.superline.app.Product.ASSISTANT}", style = MikaType.Body, color = c.ink3)
+                        }
+                    }
+                } else if (ui.exchanges.isEmpty() && ui.blocked == null) {
                     item("empty") {
                         EmptyState(ui.conversationId, recommendedTasks, Modifier.fillParentMaxHeight()) { prompt ->
                             if (input.isEmpty()) vm.input(prompt) else pendingExample = prompt
@@ -461,30 +469,17 @@ fun ChatScreen(
                         }
                     }
                     GlassSurface(backdrop = backdrop) {
-                        Text(delegatedTaskTitle ?: ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
+                        Text(delegatedTaskTitle ?: if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MikaType.Title, color = c.ink, maxLines = 1)
                     }
                     GlassSurface(modifier = Modifier.size(MikaSize.IconButton), backdrop = backdrop, shape = CircleShape) {
                         Box(
                             Modifier.fillMaxSize().clip(CircleShape)
-                                .clickable(enabled = vm.canSwitch(), onClickLabel = stringResource(R.string.chat_new), onClick = { vm.newConversation() })
-                                .alpha(if (vm.canSwitch()) 1f else 0.35f),
+                                .clickable(enabled = onNewConversation != null || vm.canSwitch(), onClickLabel = stringResource(R.string.chat_new), onClick = { onNewConversation?.invoke() ?: vm.newConversation() })
+                                .alpha(if (onNewConversation != null || vm.canSwitch()) 1f else 0.35f),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(MikaIcons.New, stringResource(R.string.chat_new), Modifier.size(MikaSize.Icon), tint = c.ink)
                         }
-                    }
-                }
-            }
-            // Super-Line: The bar above stays Mika's own; the way back to 小茵 sits in a row of its own under it.
-            if (onReturnToPersonal != null) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.CenterEnd) {
-                    GlassSurface(backdrop = backdrop) {
-                        Text(
-                            "回到小茵",
-                            Modifier.clickable(onClickLabel = "回到小茵", onClick = onReturnToPersonal)
-                                .padding(horizontal = 14.dp, vertical = 6.dp).testTag("return-to-personal"),
-                            style = MikaType.Label, color = c.accent, maxLines = 1,
-                        )
                     }
                 }
             }

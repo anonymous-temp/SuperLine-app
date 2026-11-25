@@ -7,7 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 enum class PatientPage(val key: String, val title: String) {
     Trajectory("trajectory", "我的轨迹"),
     Memory("memory", "我的记忆"),
-    ForYou("foryou", "给你看看");
+    ForYou("foryou", "与你相关");
 
     val path get() = "/m/$key"
 }

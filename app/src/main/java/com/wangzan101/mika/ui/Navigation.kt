@@ -16,9 +16,21 @@ enum class Route { Chat, Personal, Settings, Memory, Plans, Browser, Files, Run,
  * 返回键和页面上的返回按钮走同一个 [back],所以两者总是一致。
  */
 @Stable
-class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, private val root: Route = Route.Chat) {
+class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, root: Route = Route.Chat) {
+    /** The page at the bottom of the stack: the assistant's chat, or Mika's with the layer off. */
+    var root: Route = root
+        private set
+
     var stack: List<Route> by mutableStateOf(normalize(initial))
         private set
+
+    /** The layer was switched: the stack's bottom page follows; the pages above it stay. */
+    fun rootIs(route: Route) {
+        if (root == route) return
+        val above = stack.filter { it != root && it != route }
+        root = route
+        stack = normalize(above)
+    }
 
     /** 这一串页面是从侧栏进去的:退回对话页时要回到打开的侧栏。 */
     private var fromDrawer = fromDrawer && stack.size > 1

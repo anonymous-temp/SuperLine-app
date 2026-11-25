@@ -111,6 +111,27 @@ internal fun ConversationMenu(
     ) { LiftedRow(item) }
 }
 
+/** Long press on one of the conversations with 小茵: rename and delete. */
+@Composable
+internal fun XiaoyinConversationMenu(
+    item: DrawerConversation,
+    bounds: Rect,
+    progress: () -> Float,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = MikaTheme.colors
+    LongPressMenu(
+        bounds, progress, pane = stringResource(R.string.drawer_actions), tag = "drawer-menu",
+        entries = listOf(
+            MenuEntry(stringResource(R.string.drawer_rename), MikaIcons.Edit, "drawer-menu-rename", onClick = onRename),
+            MenuEntry(stringResource(R.string.confirm_delete), MikaIcons.Trash, "drawer-menu-delete", c.bad, onDelete),
+        ),
+        onDismiss = onDismiss,
+    ) { LiftedRow(item) }
+}
+
 /** 长按菜单里的一项:文字、右边的图标、测试标签、颜色(为 null 是正文色)。 */
 internal class MenuEntry(val text: String, val icon: ImageVector, val tag: String, val color: Color? = null, val onClick: () -> Unit)
 

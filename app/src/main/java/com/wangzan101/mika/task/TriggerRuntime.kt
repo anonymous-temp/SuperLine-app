@@ -269,13 +269,13 @@ object TriggerRuntime {
             }
             personalReminderId(patient, trigger.id.substringAfterLast('-').toLong())
         } else if (installation.medicalEnabled.value &&
-            app.personalStore(medical = true).state.value.tasks.any { it.conversationId == trigger.threadId }
+            app.personalConversations.holding(trigger.threadId) != null
         ) {
             "reminder:native:$key"
         } else null
         if (messageId != null) {
             val dueAt = if (managed) trigger.nextAtMs else key.substringAfterLast(':').toLong()
-            app.personalStore(medical = true).update { state ->
+            app.personalConversations.reminderTarget(trigger.threadId, messageId).update { state ->
                 // Super-Line: A visible inbox row can still be waiting for its native alert.
                 inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType !in setOf("local_reminder", "pending_native_reminder") }
                 state.recordPersonalReminder(messageId, text, dueAt, System.currentTimeMillis())

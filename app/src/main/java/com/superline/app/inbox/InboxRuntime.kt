@@ -95,7 +95,7 @@ internal class InboxRuntime(
         }
         suspend fun notifyPending() {
             checkCurrent()
-            val inbox = runtime.state.value.inbox
+            val inbox = runtime.inboxJournal()
             check(inbox.patient == null || inbox.patient == patient)
             InboxNotificationPolicy.drain(patient, inbox.pendingNotifications,
                 visible = { visible.value.isNotEmpty() }, show = { id, tag ->
@@ -108,7 +108,7 @@ internal class InboxRuntime(
         }
         return InboxConsumer(
             cursor = {
-                runtime.state.value.inbox.also { check(it.patient == null || it.patient == patient) }
+                runtime.inboxJournal().also { check(it.patient == null || it.patient == patient) }
             },
             fetch = { since ->
                 checkCurrent()

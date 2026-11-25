@@ -327,21 +327,33 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     // Super-Line: One coordinator guards startup for the whole process.
     val managedInstallation by lazy { com.superline.app.bootstrap.ManagedInstallation(this) }
 
-    // Super-Line: Keep medical transcripts and queued work out of the native personal conversation.
-    private val mainPersonalStore by lazy {
-        com.wangzan101.mika.personal.FilePersonalStore(java.io.File(filesDir, "personal/main-v1.json"))
+    // Super-Line: The patient's conversations with 小茵 (the first is the transcript earlier builds kept in main-v1.json).
+    internal val personalConversations by lazy {
+        val dir = java.io.File(filesDir, "personal")
+        com.superline.core.personal.PersonalConversations(
+            record = com.superline.app.personal.FileTextRecord(java.io.File(dir, com.superline.app.personal.XIAOYIN_INDEX_FILE)),
+            openStore = { id -> com.wangzan101.mika.personal.FilePersonalStore(java.io.File(dir, com.superline.app.personal.personalConversationFile(id))) },
+            removeStore = { id -> com.superline.app.personal.removePersonalConversationFiles(dir, id) },
+            discover = { com.superline.app.personal.discoverPersonalConversations(dir) },
+        )
     }
+    // Super-Line: Keep medical transcripts and queued work out of the native personal conversation.
     private val nativePersonalStore by lazy {
         com.wangzan101.mika.personal.FilePersonalStore(java.io.File(filesDir, "personal/native-v1.json"))
     }
 
-    internal fun personalStore(medical: Boolean) =
-        if (medical || !com.superline.app.bootstrap.ManagedInstallation.enabled) mainPersonalStore else nativePersonalStore
+    /** The conversations the runtime of this mode serves: the patient's list with the layer on, one chat otherwise. */
+    internal fun personalConversations(medical: Boolean): com.superline.core.personal.PersonalConversations =
+        if (medical) personalConversations
+        else com.superline.core.personal.PersonalConversations.single(
+            if (com.superline.app.bootstrap.ManagedInstallation.enabled) nativePersonalStore
+            else personalConversations.store(com.superline.core.personal.PersonalConversations.MAIN),
+        )
 
     // Super-Line: Old delegated conversations still carry their original execution goals on disk.
     internal fun managedPersonalTask(conversationId: String?): com.wangzan101.mika.core.personal.PersonalTask? =
         if (!com.superline.app.bootstrap.ManagedInstallation.enabled || conversationId == null) null
-        else mainPersonalStore.state.value.tasks.find { it.conversationId == conversationId }
+        else personalConversations.task(conversationId)
             ?: nativePersonalStore.state.value.tasks.find { it.conversationId == conversationId }
 
     internal fun managedConversationTitle(conversationId: String, stored: String?): String? {

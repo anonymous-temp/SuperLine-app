@@ -139,13 +139,16 @@ fun PersonalAgentScreen(
     taskProgress: (@Composable (PersonalTask) -> Unit)? = null,
     // Super-Line: The floating small window already shows the background screen; the header thumbnail would repeat it.
     livePipShown: Boolean = false,
+    // Super-Line: A request that could not start for want of phone control offers the setup, then a retry.
+    phoneReady: Boolean = true,
+    onSetupPhone: () -> Unit = {},
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
     val busy by runtime.busy.collectAsState()
     // Super-Line: Preview and attachments belong to the in-flight reply until its atomic commit.
-    val preview by runtime.agent.preview.collectAsState()
-    val pendingCards by runtime.agent.pendingCards.collectAsState()
+    val preview by runtime.preview.collectAsState()
+    val pendingCards by runtime.pendingCards.collectAsState()
     val failedDraft by runtime.failedDraft.collectAsState()
     val c = MikaTheme.colors
     val reduceMotion = MikaTheme.reduceMotion
@@ -333,7 +336,13 @@ fun PersonalAgentScreen(
                                         bookingMatches = bookingMatches, olderCards = earlierCards[message.id].orEmpty())
                                     // Super-Line: A failed task's own words stay as they are; phone setup gets one pointer line.
                                     if (managedTasks && task?.status == "failed") {
-                                        PhoneSetupPointer(message.displayText(context), Modifier.padding(start = 4.dp, top = 4.dp))
+                                        if (message.systemType == com.superline.app.personal.TASK_PHONE_NOT_READY) {
+                                            com.superline.app.personal.PhoneNotReadyCard(
+                                                phoneReady, onSetupPhone,
+                                                onRetry = { send(com.superline.app.personal.phoneRetryRequest(task.goal), consumeDraft = false) },
+                                                modifier = Modifier.padding(start = 4.dp),
+                                            )
+                                        } else PhoneSetupPointer(message.displayText(context), Modifier.padding(start = 4.dp, top = 4.dp))
                                     }
                                 }
                             }

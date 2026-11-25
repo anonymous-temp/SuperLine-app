@@ -38,6 +38,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import com.wangzan101.mika.confirm.ConfirmationNotifier
 import com.wangzan101.mika.memory.MemoryRuntime
 import androidx.compose.runtime.rememberCoroutineScope
@@ -446,14 +447,20 @@ private fun MikaRoot(
     val medical by MedicalLayer.observe(context).collectAsState()
     var focusedCallHistoryId by remember { mutableStateOf<String?>(null) }
     val personalStart = remember { FeatureFlags.get(context).personalStart() }
+    // Super-Line: With the layer on the assistant's chat is the page at the bottom; there is no other assistant to go back to.
+    val rootRoute = if (medical || managed && personalStart) Route.Personal else Route.Chat
     val nav = rememberNavStack(
         if (medical || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
-        root = if (managed && personalStart) Route.Personal else Route.Chat,
+        root = rootRoute,
     )
+    SideEffect { nav.rootIs(rootRoute) }
     val chatUi by app.chat.ui.collectAsState()
     // Super-Line: The managed drawer uses the last accepted phone handoff and live accessibility.
-    val personalState = if (managed || medical) app.personal.state.collectAsState().value else null
-    val medicalTasks = personalState?.tasks.orEmpty().takeIf { medical }.orEmpty()
+    val personalRuntime = if (managed || medical) app.personal else null
+    // Super-Line: The tasks of every conversation with 小茵: the live steps and the small window follow a task whichever chat started it.
+    val medicalTasks = personalRuntime?.tasks?.collectAsState()?.value.orEmpty().takeIf { medical }.orEmpty()
+    val xiaoyinRows = personalRuntime?.conversationRows?.collectAsState()?.value.orEmpty()
+    val xiaoyinCurrent = personalRuntime?.currentId?.collectAsState()?.value
     fun openRegularChat() = nav.show(Route.Chat)
     // Super-Line: Open the existing task history from Advanced settings.
     var openPersonalTasks by rememberSaveable { mutableStateOf(false) }
@@ -489,7 +496,10 @@ private fun MikaRoot(
     val updateState by app.updates.state.collectAsState()
     val autoUpdate by app.automaticUpdates.enabled.collectAsState()
     val readyUpdate by app.automaticUpdates.ready.collectAsState()
-    fun openChatFromEntry(id: String) = nav.openConversationEntry(id) { target ->
+    fun openChatFromEntry(id: String) = nav.openConversationEntry(id.also {
+        // Super-Line: A notification for the chat opens the conversation the message landed in: the most recent.
+        if (it == "personal-main" && medical) personalRuntime?.openLatest()
+    }) { target ->
         if (medicalTasks.any { it.conversationId == target }) app.chat.openPersonalTask(target)
         else app.chat.openConversation(target)
     }
@@ -651,12 +661,22 @@ private fun MikaRoot(
                     { page -> PatientPageActivity.open(context, page) }
                 } else null,
                 patientPageTitle = installation::patientPageTitle,
-                phoneStatus = if (personalState != null) com.superline.app.personal.drawerPhoneStatus(check) else null,
+                phoneStatus = if (personalRuntime != null) com.superline.app.personal.drawerPhoneStatus(check) else null,
                 onPhoneSetup = if (managed) ({
                     onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup)
                 }) else null,
-                onPersonalChat = if (medical || nav.current == Route.Chat && managed) ::openPersonalChat else null,
+                // Super-Line: With the layer on the list holds the conversations with 小茵 itself; the entry is for the layer-off chat.
+                onPersonalChat = if (!medical && nav.current == Route.Chat && managed) ::openPersonalChat else null,
                 medical = medical,
+                xiaoyin = if (medical && personalRuntime != null) XiaoyinDrawer(
+                    rows = xiaoyinRows,
+                    current = xiaoyinCurrent.takeIf { nav.current == Route.Personal },
+                    onOpen = { id -> personalRuntime.openConversation(id); openPersonalChat() },
+                    onRename = personalRuntime::renameConversation,
+                    onDelete = personalRuntime::deleteConversation,
+                    matching = personalRuntime::searchConversations,
+                ) else null,
+                onNewConversation = if (medical && personalRuntime != null) ({ personalRuntime.startConversation(); openPersonalChat() }) else null,
                 onScreens = { nav.pushFromDrawer(Route.Screens) },
                 onAbout = { nav.pushFromDrawer(Route.About) },
                 updateAvailable = Product.UPSTREAM_UPDATES && AboutCopy.drawerDot(updateState),
@@ -674,6 +694,8 @@ private fun MikaRoot(
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (nav.current == Route.Personal) androidx.compose.runtime.key(medical) { PersonalAgentScreen(
                             runtime = app.personal,
+                            phoneReady = com.superline.app.personal.drawerPhoneStatus(check) == com.superline.app.personal.DrawerPhoneStatus.Available,
+                            onSetupPhone = { onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup) },
                             voice = app.voice,
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id ->
@@ -734,8 +756,9 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
-                            // Super-Line: A Mika chat opened with the medical layer on is a full chat, with a way back to 小茵.
-                            onReturnToPersonal = if (medical) ::openPersonalChat else null,
+                            // Super-Line: With the layer on this page is where 小茵's tasks are watched; 小茵 heads it.
+                            medical = medical,
+                            onNewConversation = if (medical && personalRuntime != null) ({ personalRuntime.startConversation(); openPersonalChat() }) else null,
                             delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
                                 com.superline.core.personal.managedTaskTitle(task.title, task.goal)
                             },
@@ -789,6 +812,8 @@ private fun MikaRoot(
                 onOpenMemory = if (medical) {
                     { PatientPageActivity.open(context, PatientPage.Memory) }.takeIf { installation.patientPageTitle(PatientPage.Memory) != null }
                 } else ({ nav.push(Route.Memory) }),
+                // Super-Line: What Mika keeps beside memory (skills, what waits to be confirmed) stays reachable with the layer on.
+                onOpenSkills = if (medical) ({ nav.push(Route.Memory) }) else null,
                 onOpenModels = { nav.push(Route.Models) },
                 onOpenBrowser = { nav.push(Route.Browser) },
                 onOpenFiles = { filesFromDrawer = false; filesConversation = app.chat.ui.value.conversationId; nav.push(Route.Files) },
@@ -881,6 +906,7 @@ private fun MikaRoot(
                         vmScope.launch { routeCount = withContext(Dispatchers.IO) { routeStore.clear(); routeStore.count() } }
                     },
                     onBack = { memoryRuntime.requestOpen(null); nav.back() },
+                    medical = medical,
                 )
             }
         }
