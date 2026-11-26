@@ -45,7 +45,7 @@ android {
 
     defaultConfig {
         // Super-Line: Use a separate install identity while retaining the component namespace.
-        applicationId = "com.superline.app"
+        applicationId = if (superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
         minSdk = 29
         targetSdk = 35
         versionCode = 45
