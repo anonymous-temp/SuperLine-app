@@ -11,4 +11,4 @@ internal fun isManagedMcpRoute(configured: String, managed: String?): Boolean {
 
 /** Booking proposals also require the personal conversation that owns the follow-up card. */
 internal fun availableInTaskChat(name: String, confirm: Boolean?) = confirm != true &&
-    name !in setOf("checkin", "ledger_add", "booking_propose", "booking_submit", "trial_match_start", "doc_recognize")
+    name !in setOf("checkin", "ledger_add", "report_import", "booking_propose", "booking_submit", "trial_match_start", "doc_recognize")

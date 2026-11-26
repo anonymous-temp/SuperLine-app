@@ -375,7 +375,7 @@ class McpServerStore(
                     managedLayerEnabled() && (managedSession == null || managedSession.invoke() == session) &&
                         (internalMemory || config.allowedTools == null || name in config.allowedTools) &&
                         // Super-Line: Stock chats have no patient confirmation card host.
-                        (patientRecordWrites || name !in setOf("checkin", "ledger_add")) &&
+                        (patientRecordWrites || name !in setOf("checkin", "ledger_add", "report_import")) &&
                         (!taskChat || com.superline.app.confirm.availableInTaskChat(name,
                             endpoint.tools().firstOrNull { it.name == name }?.annotations?.superlineConfirm)) &&
                         (!name.startsWith("mem_") || managedMemoryEnabled() &&

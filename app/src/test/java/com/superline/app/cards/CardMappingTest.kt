@@ -65,7 +65,7 @@ class CardMappingTest {
             Triple("confirm.trial", """{"trial_id":"SLT-0007","title":"随访研究","what_happens":"研究医生核对","duration_min_est":5}""", "研究医生核对"),
             Triple("push.trial", """{"trial_id":"SLT-0007","title":"随访研究","why":["已有资料符合"],"unknown":["需要复核"],"next_step":"询问研究医生"}""", "需要复核"),
             Triple("receipt", """{"what":"预约已提交","when":"2026-11-22 09:00","where":"临江医院","reminders":["空腹"],"booking_id":"book_123"}""", "空腹"),
-            Triple("lab.diff", """{"panel":"随访检验","items":[{"name":"空腹血糖","value":6.2,"unit":"mmol/L","last":null,"baseline":5.5,"flag":"↑"}]}""", "上次：还没有记录"),
+            Triple("lab.diff", """{"panel":"随访检验","items":[{"name":"空腹血糖","value":6.2,"unit":"mmol/L","last":null,"baseline":5.5,"flag":"↑"}]}""", "空腹血糖：6.2 mmol/L 偏高；上次：还没有记录"),
             Triple("future.card", "{}", "这张卡片打不开"),
         )
         for ((type, data, expected) in cases) {
@@ -104,4 +104,24 @@ class CardMappingTest {
     private fun trial(data: String) = CardDto.decode(id, Json.parseToJsonElement(
         """{"card_id":"$id","type":"push.trial","title":"标题","created_at":"2026-11-20T08:30:00+08:00","data":$data}""",
     ).jsonObject)
+
+    @Test fun labReportDrawsFlagsHistoryAndSkipsBrokenRows() {
+        val json = Json.parseToJsonElement("""{"card_id":"$id","type":"lab.diff","title":"术后复查","created_at":"2026-11-26T10:00:00+08:00",
+            "data":{"panel":"术后复查","date":"2026-11-24","source_label":"临江医院","items":[
+              {"name":"总前列腺特异抗原","value":"0.02","unit":"ng/mL","reference":"0.00–4.00","flag":"","last":0.03,"last_date":"2026-11-13",
+               "history":[{"date":"2026-11-13","value":0.03},{"date":"2026-08-20","value":19.3},{"date":"bad"},{"date":"2026-10-04","value":0.09}]},
+              {"name":"空腹血糖","value":"7.12","unit":"mmol/L","reference":"3.90–6.10","flag":"↑","last":6.24,"last_date":"2026-10-30"},
+              {"name":"血红蛋白","value":"138","unit":"g/L","reference":"130–175","recorded":false},
+              {"name":"","value":"1"},{"value":"2"}]}}""").jsonObject
+        val card = CardDto.decode(id, json)
+        val lab = card.lab!!
+        assertEquals("临江医院", lab.source)
+        assertEquals(listOf("总前列腺特异抗原", "空腹血糖", "血红蛋白"), lab.rows.map { it.name })
+        assertEquals(listOf(19.3, 0.09, 0.03), lab.rows[0].history.map { it.second })
+        assertEquals(0.02, lab.rows[0].current)
+        assertEquals(listOf(6.24), lab.rows[1].history.map { it.second })
+        assertEquals(1, lab.flagged)
+        assertTrue(card.plainText().contains("空腹血糖：7.12 mmol/L 偏高（参考 3.90–6.10）；上次：6.24 mmol/L（2026-10-30）"))
+        assertTrue(card.sections.all { it.values.isEmpty() })
+    }
 }

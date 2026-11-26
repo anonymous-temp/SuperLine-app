@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.superline.app.confirm.BookingStatus
 import com.superline.core.cards.CardDto
+import com.superline.core.cards.LabPanel
+import com.superline.core.cards.LabRow
 import com.superline.core.cards.NewsFacts
 import com.superline.core.cards.RecoveryCard
 import com.superline.core.cards.TrialVisual
@@ -61,6 +63,7 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
     card.recovery?.let { RecoveryPlot(it) }
     card.news?.let { NewsFactsView(it) }
     card.trialVisual?.let { TrialVisualView(it) }
+    card.lab?.let { LabPanelView(it) }
     if (card.trialVisual?.checked != true) card.trialFitLabel?.let { label ->
         StatusPill(label, when (label) {
             "可能符合" -> PillTone.Ok
@@ -156,6 +159,76 @@ private fun TrialVisualView(v: TrialVisual) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(MikaSpace.S4), verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
             v.missing.forEach { StatusPill(it, PillTone.Warn) }
         }
+    }
+}
+
+/** A lab report: out-of-range items first, each with its value, reference and a small line of his earlier values. */
+@Composable
+private fun LabPanelView(panel: LabPanel) {
+    val colors = MikaTheme.colors
+    Chips(panel.source, listOfNotNull(panel.date?.let(PatientDates::plain),
+        if (panel.flagged > 0) "${panel.flagged} 项超出参考范围" else "都在参考范围内"))
+    val ordered = panel.rows.sortedBy { if (it.flag.isNotEmpty()) 0 else 1 }
+    var all by remember(panel) { mutableStateOf(false) }
+    val shown = if (all || ordered.size <= LAB_ROWS) ordered else ordered.take(LAB_ROWS)
+    Column {
+        shown.forEachIndexed { index, row ->
+            if (index > 0) HorizontalDivider(color = colors.hair)
+            LabRowView(row)
+        }
+    }
+    if (ordered.size > LAB_ROWS) {
+        ListRow(null, if (all) "收起" else "看全部 ${ordered.size} 项", onClick = { all = !all }) { RowChevron() }
+    }
+}
+
+private const val LAB_ROWS = 6
+
+@Composable
+private fun LabRowView(row: LabRow) {
+    val colors = MikaTheme.colors
+    val tone = when (row.flag) {
+        "↑" -> colors.bad
+        "↓" -> colors.series.first()
+        else -> colors.ink
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = MikaSpace.S8), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(row.name, style = MikaType.Body, color = colors.ink, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            val note = listOfNotNull(row.reference?.let { "参考 $it" }, row.last?.let { "上次 ${PatientDates.plain(it)}" })
+            if (note.isNotEmpty()) Text(note.joinToString(" · "), style = MikaType.Caption, color = colors.ink3, maxLines = 2)
+        }
+        val current = row.current
+        if (current != null && row.history.isNotEmpty()) {
+            Sparkline(row.history.map { it.second } + current, tone, Modifier.width(64.dp).height(28.dp))
+        }
+        Column(Modifier.widthIn(min = 56.dp), horizontalAlignment = Alignment.End) {
+            Text(row.value + if (row.flag.isEmpty()) "" else " " + row.flag, style = MikaType.BodyStrong, color = tone, maxLines = 1)
+            if (row.unit.isNotBlank()) Text(row.unit, style = MikaType.Hint, color = colors.ink3, maxLines = 1)
+        }
+    }
+}
+
+/** Earlier values in grey, this report's value as the coloured end point. */
+@Composable
+private fun Sparkline(values: List<Double>, accent: Color, modifier: Modifier) {
+    val line = MikaTheme.colors.ink3
+    Canvas(modifier) {
+        val low = values.min()
+        val span = (values.max() - low).takeIf { it > 0 } ?: 1.0
+        val inset = 4.dp.toPx()
+        val points = values.mapIndexed { i, value ->
+            Offset(inset + (size.width - 2 * inset) * (if (values.size == 1) 0.5f else i / (values.size - 1f)),
+                inset + (size.height - 2 * inset) * (1f - ((value - low) / span).toFloat()))
+        }
+        if (points.size > 1) drawPath(Path().apply {
+            moveTo(points.first().x, points.first().y)
+            points.drop(1).forEach { lineTo(it.x, it.y) }
+        }, line, style = Stroke(1.5.dp.toPx()))
+        points.dropLast(1).forEach { drawCircle(line, 1.8.dp.toPx(), it) }
+        drawCircle(accent, 3.5.dp.toPx(), points.last())
     }
 }
 

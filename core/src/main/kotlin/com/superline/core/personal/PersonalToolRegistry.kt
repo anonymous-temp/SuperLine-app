@@ -26,7 +26,8 @@ fun interface PersonalToolRegistry {
         // Super-Line: Patient record writes run in the conversation. Each call gets one request ID, so a
         // retry in the same patient turn reuses the same write identifier.
         private val writeNames = setOf(
-            "checkin", "scale_submit", "ledger_add", "ledger_correct", "booking_propose", "reminder_set", "news_feedback",
+            "checkin", "scale_submit", "ledger_add", "ledger_correct", "report_import", "booking_propose", "reminder_set",
+            "news_feedback",
         )
         // Submissions still reach the server only through the native confirmation card.
         private val confirmNames = setOf("booking_submit", "trial_match_start")

@@ -24,6 +24,17 @@ data class TrialVisual(
     val total get() = pass + unknown + blocks
 }
 
+/** One line of a lab report: the value as the report writes it, its flag, and his earlier values for a small trend line. */
+data class LabRow(
+    val name: String, val value: String, val unit: String, val reference: String?, val flag: String,
+    val history: List<Pair<String, Double>>, val current: Double?, val last: String?,
+)
+
+/** A lab report at a glance: where and when it is from, and each item with its trend. */
+data class LabPanel(val source: String?, val date: String?, val rows: List<LabRow>) {
+    val flagged get() = rows.count { it.flag.isNotEmpty() }
+}
+
 data class RecoveryCard(
     val weeks: List<Double>,
     val current: RecoveryBand,
@@ -55,6 +66,7 @@ data class CardDto(
     val bookingReceiptIds: Set<String> = emptySet(),
     val news: NewsFacts? = null,
     val trialVisual: TrialVisual? = null,
+    val lab: LabPanel? = null,
 ) {
     fun plainText() = buildList {
         add(title)
@@ -73,6 +85,18 @@ data class CardDto(
             (v.chips + listOfNotNull(v.place)).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
             if (v.checked) add("符合 ${v.pass} 条 · 待确认 ${v.unknown} 条 · 不符合 ${v.blocks} 条")
             if (v.missing.isNotEmpty()) add("还缺：" + v.missing.joinToString("、"))
+        }
+        lab?.let { panel ->
+            listOfNotNull(panel.source, panel.date).takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
+            panel.rows.forEach { row ->
+                add(buildString {
+                    append(row.name).append("：").append(row.value)
+                    if (row.unit.isNotBlank()) append(" ").append(row.unit)
+                    when (row.flag) { "↑" -> append(" 偏高"); "↓" -> append(" 偏低") }
+                    row.reference?.let { append("（参考 ").append(it).append("）") }
+                    append("；上次：").append(row.last ?: "还没有记录")
+                })
+            }
         }
         sections.forEach { section ->
             section.label?.let(::add)
@@ -155,22 +179,10 @@ data class CardDto(
                         bookingReceiptIds = ids)
                 }
                 "lab.diff" -> {
-                    val items = data.objects("items").map { item ->
-                        val unit = item.text("unit", empty = true)
-                        fun reading(key: String) = item[key].takeUnless { it == null || it == JsonNull }?.let {
-                            val value = (it as? JsonPrimitive)?.content ?: invalid()
-                            listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
-                        } ?: "还没有记录"
-                        val flag = when (val direction = item.text("flag", empty = true)) {
-                            "↑" -> "偏高"
-                            "↓" -> "偏低"
-                            "" -> null
-                            else -> "$direction"
-                        }
-                        CardSection(item.text("name"), listOfNotNull("本次：${reading("value")}",
-                            "上次：${reading("last")}", "你平时的水平：${reading("baseline")}", flag))
-                    }
-                    contents(*(listOf(section(null, data.text("panel").takeIf { it != title }.orEmpty())) + items).toTypedArray())
+                    val rows = data.objects("items").take(40).mapNotNull { runCatching { labRow(it) }.getOrNull() }
+                    require(rows.isNotEmpty())
+                    val panel = LabPanel(data.optionalText("source_label"), data.optionalText("date"), rows)
+                    contents(section(null, data.optionalText("panel")?.takeIf { it != title }.orEmpty())).copy(lab = panel)
                 }
                 else -> contents(section(null, "这张卡片打不开。"))
             }
@@ -210,6 +222,32 @@ data class CardDto(
             }.distinct().take(4)
             val checked = (visual["checked"] as? JsonPrimitive)?.booleanOrNull == true
             return TrialVisual(chips, place, count("pass"), count("unknown"), count("blocks"), checked, missing)
+        }
+
+        /** A malformed history point is left out; a row without a name or value is left out by the caller. */
+        private fun labRow(item: JsonObject): LabRow {
+            val unit = item.optionalText("unit").orEmpty()
+            val raw = item["value"] as? JsonPrimitive ?: invalid()
+            val value = raw.takeUnless { it == JsonNull }?.content?.trim()?.takeIf(String::isNotBlank) ?: invalid()
+            val flag = item.optionalText("flag")?.takeIf { it == "↑" || it == "↓" }.orEmpty()
+            fun reading(element: JsonElement?) = (element as? JsonPrimitive)?.takeUnless { it == JsonNull }?.content?.trim()
+                ?.takeIf(String::isNotBlank)
+            val lastValue = reading(item["last"])
+            val lastDate = item.optionalText("last_date")?.take(10)
+            val history = (item["history"] as? JsonArray).orEmpty().take(12).mapNotNull { point ->
+                val row = point as? JsonObject ?: return@mapNotNull null
+                val day = row.optionalText("date")?.take(10) ?: return@mapNotNull null
+                val number = (row["value"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it.isFinite() }
+                    ?: return@mapNotNull null
+                day to number
+            }.sortedBy { it.first }.ifEmpty {
+                listOfNotNull(lastValue?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { (lastDate ?: "") to it })
+            }
+            val last = lastValue?.let { text ->
+                listOf(text, unit).filter(String::isNotBlank).joinToString(" ") + (lastDate?.let { "（$it）" } ?: "")
+            }
+            return LabRow(item.text("name").trim(), value, unit, item.optionalText("reference") ?: item.optionalText("ref_range"),
+                flag, history, value.toDoubleOrNull()?.takeIf { it.isFinite() }, last)
         }
 
         private fun trialFitLabel(status: String?, label: String?): String = when (status) {
