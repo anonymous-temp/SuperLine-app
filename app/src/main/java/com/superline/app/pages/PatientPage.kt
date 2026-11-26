@@ -24,6 +24,7 @@ internal class PatientPagePolicy(private val origin: HttpUrl, private val page: 
 
     fun linkedPage(url: HttpUrl): PatientPage? {
         if (!sameOrigin(url) || url.query != null || url.fragment != null) return null
+        if (url.encodedPath == "/m/ring") return PatientPage.Memory
         return PatientPage.entries.firstOrNull { it.path == url.encodedPath }
     }
 
@@ -31,6 +32,7 @@ internal class PatientPagePolicy(private val origin: HttpUrl, private val page: 
 
     fun isResource(url: HttpUrl): Boolean = sameOrigin(url) &&
         (url.encodedPath == page.path || url.encodedPath.startsWith("/m/api/") ||
+            (page == PatientPage.Memory && url.encodedPath.startsWith("/static/line/memory/")) ||
             url.encodedPath.startsWith("/static/m/") || url.encodedPath.startsWith("/static/vendor/"))
 
     fun isExternalSource(url: HttpUrl, ticket: String, userGesture: Boolean = true): Boolean =
