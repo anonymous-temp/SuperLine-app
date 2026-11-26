@@ -126,7 +126,7 @@ class ManagedReadToolsTest {
             try {
                 val adapter = ManagedReadTools(scope, store, { url }, FAKE_TOKEN) { true }
                 val call = Part.ToolCall("news", "news_feedback", "{}")
-                val result = adapter.snapshot().call(call, PatientWriteTurn("user-1", "收到", null))
+                val result = adapter.snapshot().call(call, PatientWriteTurn("user-1", "收到"))
                 assertFalse(result.isError)
                 assertTrue(result.text.contains("card_000000000001"))
                 assertEquals(listOf("session-1", "session-2"), sessions)

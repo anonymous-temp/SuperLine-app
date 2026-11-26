@@ -830,57 +830,17 @@ class AgentLoopTest {
         })
     }
 
-    // Super-Line: A task that only re-reads one unchanged screen (no collection plan, never scrolled) is told once to move
-    // on before the guard stops it (r12rc2 walk: Settings read four times for "亮度调到最高", never scrolled or searched).
-    @Test fun rereadingTheSameScreenGetsOneHintBeforeTheGuardStops() = runTest {
-        val events = mutableListOf<RunEvent>()
-        val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
-        val m = FakeModel(
-            tools(call("phone_observe")),
-            tools(call("phone_observe")),
-            tools(call("phone_observe")),
-            tools(call("phone_observe")),
-            finish(),
-        )
-        val end = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("把手机亮度设置为最高")
-        com.wangzan101.mika.core.testing.assertAnswered(DONE, end)
-        assertEquals(5, m.requests.size)
-        assertTrue(m.offeredTools.last().size > 1)
-        assertEquals(1, events.filterIsInstance<RunEvent.State>().count { it.name == "no_new_data_hint" })
-        val hint = m.requests.last().flatMap { it.parts }.filterIsInstance<Part.Text>().map { it.text }
-        assertTrue(hint.toString(), hint.any { "read this same screen 3 times" in it && "search" in it && "scroll" in it })
-        assertTrue(hint.none { "no new content" in it })
-    }
-
-    @Test fun rereadingAfterTheHintStillStopsAtTheGuard() = runTest {
-        val events = mutableListOf<RunEvent>()
-        val sink = object : RunSink { override fun event(e: RunEvent) { events += e } }
-        val m = FakeModel(
-            tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
-            tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
-            finish(),
-            tools(call("phone_scroll", """{"direction":"down"}""")), // the closeout allows no further action
-        )
-        val end = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("把手机亮度设置为最高")
-        com.wangzan101.mika.core.testing.assertAnswered(DONE, end)
-        assertEquals(8, m.requests.size)
-        assertEquals(listOf("end_not_done"), m.offeredTools.last())
-        assertEquals(1, events.filterIsInstance<RunEvent.State>().count { it.name == "no_new_data_hint" })
-        assertEquals(2, events.filterIsInstance<RunEvent.State>().count { it.name == "no_new_data" })
-        assertTrue(m.requests.last().flatMap { it.parts }.filterIsInstance<Part.Text>().any { "no new content" in it.text })
-    }
-
     @Test fun noNewDataCloseoutThatReachesForOneMoreReadStillHandsOverTheAnswer() = runTest {
         val sink = object : RunSink { override fun event(e: RunEvent) {} }
         val m = FakeModel(
+            // The first read is new data; the next three are not, and the fourth answer is the closeout.
             tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
-            tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
             tools(call("phone_observe")), // the closeout: one more read instead of the answer
             finish(),
         )
         val end = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("把手机亮度设置为最高")
         com.wangzan101.mika.core.testing.assertAnswered(DONE, end)
-        assertEquals(9, m.requests.size)
+        assertEquals(6, m.requests.size)
         val refused = m.requests.last().flatMap { it.results() }
         assertTrue(refused.toString(), refused.any { "closeout_no_more_actions" in it.content })
     }

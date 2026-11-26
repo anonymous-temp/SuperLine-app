@@ -55,9 +55,6 @@ Your acceptance criteria are satisfied or the confirmed count has reached its to
 ## no_new_data_closeout
 The last {{count}} data-collection results contained no new content. Stop scrolling, rereading and collecting. Reply with the requested result if the collected data is complete. Otherwise call end_not_done with the confirmed partial result, the latest boundary reached, and what is still missing. Do not call any other tool.{{progress}}
 
-## no_new_data_reread
-You have read this same screen {{count}} times and nothing new appeared; reading it again will show the same thing. Do something different now: scroll to bring the rest of the page into view, use the app's own search (in system Settings, the search box at the top), or reach the target from another entry. If the task is already done, reply with the result. If you have already tried these, call end_not_done with what you checked and what the user can do instead.
-
 ## screenshot_note
 Current screenshot for the observation above.
 
@@ -100,9 +97,6 @@ out of steps
 
 ## closeout_source
 task completion
-
-## reread_source
-same screen read again
 
 ## replay_source
 earlier way of doing this

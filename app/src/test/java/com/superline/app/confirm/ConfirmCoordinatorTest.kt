@@ -94,7 +94,7 @@ class ConfirmCoordinatorTest {
         val awaiting = async { coordinator.await(run, op) }
         val card = coordinator.pending.filterNotNull().first()
         assertTrue(coordinator.decide(owner, card.challenge, ConfirmChoice.Dismiss))
-        val feedback = "周叔把确认卡关掉了，没有做选择，什么都没有提交。简单问他一句是否还需要，不要自行再次发起。"
+        val feedback = com.superline.core.mcp.ConfirmFeedback.Dismissed
         assertEquals(feedback, (awaiting.await() as ConfirmGrant.Blocked).feedback)
         assertEquals(feedback, (coordinator.await(run, op) as ConfirmGrant.Blocked).feedback)
         assertNull(coordinator.pending.value)
@@ -259,7 +259,7 @@ class ConfirmCoordinatorTest {
                 var snapshots = 0
                 val context = PersonalPromptContext("人设", "", PatientSnapshot { "快照${++snapshots}" }, { true }) { null }
                 val fetched = mutableListOf<String>()
-                val agent = PersonalAgent(conversation, scope, { client.model("deepseek-flash", personal = true) }, actions,
+                val agent = PersonalAgent(conversation, scope, { client.model("deepseek-flash") }, actions,
                     promptContext = context, toolRegistry = registry, onCard = { fetched += it })
                 agent.send("帮我约抽血")
                 val card = withTimeout(5000) { coordinator.pending.filterNotNull().first() }
@@ -322,14 +322,14 @@ class ConfirmCoordinatorTest {
                 assertEquals(if (approved) "submitted" else "cancelled", outcome.wireString("status"))
                 assertEquals(ref, outcome.wireString("proposal_id"))
                 if (approved) {
-                    assertTrue(envelope.wireString("say")!!.contains("已经确认过了，不要再让他确认"))
+                    assertTrue(envelope.wireString("say")!!.contains(com.superline.core.mcp.ConfirmFeedback.Confirmed))
                     assertEquals(listOf("booking-1", "booking-2"), outcome.getValue("booking_ids").jsonArray.map { it.jsonPrimitive.content })
                     assertEquals(listOf("2026-12-07 08:00", "2026-12-07 09:30"), outcome.getValue("items").jsonArray.map {
                         val item = it.jsonObject
                         "${item.wireString("date")} ${item.wireString("time")}"
                     })
                 } else assertEquals(
-                    "周叔在确认卡上点了“不同意”，什么都没有提交。请用一句话回应他（例如“好，那先不约了，想换时间跟我说”），不要追问原因，不要重复方案，不要再次发起。",
+                    com.superline.core.mcp.ConfirmFeedback.declined(com.superline.core.mcp.ConfirmKind.Proposal),
                     envelope.getValue("error").jsonObject.wireString("message"),
                 )
                 val followupBody = modelRequests.last().body.readUtf8()

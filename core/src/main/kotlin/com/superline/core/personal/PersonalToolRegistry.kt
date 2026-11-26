@@ -63,7 +63,6 @@ fun interface PersonalToolRegistry {
                     descriptor.inputSchema.text("type") == "object" &&
                     modelProperties(descriptor).keys.none { it in reservedArguments }
             }
-            var recordNeedsClarification = false
             return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, modelSchema(it).toString()) },
                 tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call, patient ->
                 val descriptor = tools.firstOrNull { it.name == call.name } ?: return@ReadToolTurn unavailableRead()
@@ -76,25 +75,19 @@ fun interface PersonalToolRegistry {
                 }
                 if (!writes(name)) {
                     val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
-                    return@ReadToolTurn parseReadResult(execute(serverId, name, clean), name)
+                    return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
-                if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args), name)
+                if (confirmed(name)) return@ReadToolTurn parseWriteResult(execute(serverId, name, args))
                 if (patient == null) return@ReadToolTurn unavailableRead()
-                val verified = if (name in patientRecordTools) {
-                    if (recordNeedsClarification) return@ReadToolTurn clarificationRequired()
-                    bindPatientRecord(name, args, patient) ?: run {
-                        recordNeedsClarification = true
-                        return@ReadToolTurn clarificationRequired()
-                    }
-                } else args
+                val verified = if (name in patientRecordTools) withPatientSource(args, patient, sourceLimit(descriptor)) else args
                 val business = canonicalJson(if (name == "ledger_correct") verified else JsonObject(verified - "reason")) as JsonObject
                 val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
                 val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
                 val noted = if (name == "ledger_correct") business
                     else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
-                parseWriteResult(execute(serverId, name, clean), name)
+                parseWriteResult(execute(serverId, name, clean))
             }
         }
     }
@@ -145,11 +138,16 @@ private fun modelProperties(descriptor: McpToolDescriptor): JsonObject {
     return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - ownedArguments(descriptor)) else properties
 }
 
+/** The `maxLength` the tool's schema gives `source_text`, if it gives one. */
+private fun sourceLimit(descriptor: McpToolDescriptor): Int? =
+    ((descriptor.inputSchema["properties"] as? JsonObject)?.get("source_text") as? JsonObject)
+        ?.get("maxLength")?.let { (it as? JsonPrimitive)?.takeUnless { p -> p.isString }?.intOrNull }
+
 private fun ownedArguments(descriptor: McpToolDescriptor) =
     if (descriptor.name in patientRecordTools) setOf("request_id", "source_text") else setOf("request_id")
 
 /** Keep the receipt the model needs. A refused or unconfirmed submission arrives as plain text. */
-private fun parseWriteResult(result: McpResult, name: String): McpResult {
+private fun parseWriteResult(result: McpResult): McpResult {
     val envelope = result.structuredContent ?: parseObject(result.text)
     val ok = envelope?.flag("ok")
     if (ok == true && result.isError) return unavailableRead()
@@ -166,51 +164,13 @@ private fun parseWriteResult(result: McpResult, name: String): McpResult {
     if (kept["card"]?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(CardReference::valid) } != true) {
         kept.remove("card")
     }
-    var text = JsonObject(kept).toString()
-    if (text.length > RESULT_LIMIT && name == "trial_match_start" && ok) {
-        (kept["data"] as? JsonObject)?.let { kept["data"] = trialSummary(it) }
-        kept.remove("say")
-        text = JsonObject(kept).toString()
-    }
-    if (text.length > RESULT_LIMIT) {
-        val data = (kept["data"] as? JsonObject).orEmpty()
-        val limited = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
-        kept["data"] = JsonObject(limited)
-        for ((key, value) in data) {
-            limited[key] = value
-            kept["data"] = JsonObject(limited)
-            if (JsonObject(kept).toString().length > RESULT_LIMIT) limited.remove(key)
-        }
-        kept["data"] = JsonObject(limited)
-        text = JsonObject(kept).toString()
-    }
-    return McpResult(text, isError = !ok)
+    // The whole receipt reaches the model: the personal agent has no reader for a cut-off remainder.
+    return McpResult(JsonObject(kept).toString(), isError = !ok)
 }
-
-private fun trialSummary(row: JsonObject): JsonObject = buildJsonObject {
-    for (key in listOf("trial_id", "job_id", "status", "already", "historical", "verdict", "started_at", "completed_at", "finished_at", "truncated")) {
-        row[key]?.let { put(key, it) }
-    }
-    for (key in listOf("summary", "result_summary")) row.wireString(key)?.let { put(key, it.take(300)) }
-    if ("verdict" !in row) (row["result"] as? JsonObject)?.wireString("verdict")?.let { put("verdict", it) }
-}
-
-/** Compact candidate references survive size limits on long prescreen descriptions. */
-private fun trialChoices(data: JsonObject): Map<String, String> = buildMap {
-    val rows = (data["trials"] ?: data["candidates"]) as? JsonArray ?: return@buildMap
-    for (row in rows.filterIsInstance<JsonObject>()) {
-        val id = row.wireString("trial_id") ?: continue
-        if (ConfirmKind.Trial.refPattern.matches(id)) {
-            put(id, (row.wireString("title_zh") ?: row.wireString("title")).orEmpty().take(120))
-        }
-    }
-}
-
-private const val RESULT_LIMIT = 3500
 
 fun unavailableRead() = McpResult("""{"error":"现在取不到查询结果，请稍后再试。"}""", isError = true)
 
-private fun parseReadResult(result: McpResult, name: String): McpResult {
+private fun parseReadResult(result: McpResult): McpResult {
     val envelope = result.structuredContent ?: parseObject(result.text)
         ?: return unavailableRead()
     val ok = envelope.flag("ok") ?: return unavailableRead()
@@ -240,45 +200,9 @@ private fun parseReadResult(result: McpResult, name: String): McpResult {
         ("warnings" in envelope && (envelope["warnings"] as? JsonArray)?.all { it is JsonPrimitive && it.isString } != true)
     ) return unavailableRead()
     if ("as_of" !in envelope && containsNumber(envelope.getValue("data"))) return unavailableRead()
-    val full = JsonObject(base).toString()
-    if (full.length <= RESULT_LIMIT) return McpResult(full)
-    val limited = base.filterKeys { it !in setOf("data", "warnings", "say") }.toMutableMap()
-    val data = mutableMapOf<String, JsonElement>("truncated" to JsonPrimitive(true))
-    if (name == "trial_match_result") {
-        val original = envelope["data"] as? JsonObject
-        val runs = original?.get("runs") as? JsonArray
-        if (runs != null && original["truncated"] != JsonPrimitive(true) && runs.all { it is JsonObject }) {
-            val compact = JsonArray(runs.map { trialSummary(it.jsonObject) })
-            val projection = JsonObject(limited + ("data" to buildJsonObject {
-                put("truncated", true)
-                put("runs_complete", true)
-                put("runs", compact)
-                val trial = original["trial"] as? JsonObject
-                trial?.wireString("trial_id")?.let { id ->
-                    putJsonObject("trial") {
-                        put("trial_id", id)
-                        trial.wireString("title_zh")?.let { put("title_zh", it.take(120)) }
-                    }
-                }
-            }))
-            if (projection.toString().length <= RESULT_LIMIT) return McpResult(projection.toString())
-        }
-    }
-    if (name == "trial_prescreen") {
-        val choices = (envelope["data"] as? JsonObject)?.let(::trialChoices).orEmpty()
-        data["candidates"] = buildJsonArray {
-            choices.entries.take(10).forEach { (id, title) ->
-                add(buildJsonObject { put("trial_id", id); put("title", title) })
-            }
-        }
-    }
-    limited["data"] = JsonObject(data)
-    for ((key, value) in (envelope["data"] as? JsonObject).orEmpty()) {
-        if (key in data) continue
-        data[key] = value
-        if (JsonObject(limited).toString().length > RESULT_LIMIT) data.remove(key)
-    }
-    return McpResult(JsonObject(limited).toString())
+    // The whole envelope reaches the model, as long as it is: the personal agent has no reader for a cut-off
+    // remainder, and the model's window (1M) takes it.
+    return McpResult(JsonObject(base).toString())
 }
 
 private fun containsNumber(value: JsonElement): Boolean = when (value) {

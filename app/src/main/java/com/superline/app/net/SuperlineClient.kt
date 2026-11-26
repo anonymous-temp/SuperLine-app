@@ -16,6 +16,7 @@ import com.wangzan101.mika.core.model.ModelListResult
 import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.OpenAiCompatModel
 import com.wangzan101.mika.core.net.LocalHosts
+import com.wangzan101.mika.settings.ProviderPresets
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -90,7 +91,7 @@ class SuperlineClient(
             Json.parseToJsonElement(responseText(response, 1024 * 1024L)).jsonObject
         }
         val patient = root.obj("patient")
-        val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}")) && it.drop(1).toInt() in 1..400_000) }
+        val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}"))) }
         val assistant = root.obj("assistant")
         require(assistant.string("name") == Product.ASSISTANT)
         val model = root.obj("model")
@@ -209,9 +210,8 @@ class SuperlineClient(
 
     private val modelBase = origin.resolve("/v1").toString()
 
-    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase, personal: Boolean = false) = ManagedProxyModel(OpenAiCompatModel(
+    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
         endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
-        thinkingEnabled = if (name == "deepseek-flash") !personal else null,
     ))
 
     suspend fun listModels(main: String): ModelListResult {
@@ -334,9 +334,10 @@ class SuperlineClient(
 
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */
         fun permanentRejection(status: Int) = status in 400..499 && status !in setOf(401, 403, 408, 425, 429)
-        // DeepSeek flash takes far more than this; at 32k the fixed prompt alone neared the compaction line, so every
-        // phone step folded away the page it had just read and multi-page tasks went round in circles.
-        val modelCapabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 131_072, reasoning = false)
+        // The managed model is DeepSeek (deepseek-flash) behind the proxy: it takes Mika's own DeepSeek preset (1M context),
+        // so a change to the preset reaches the managed model too. A smaller window made every phone step compact away the
+        // page it had just read.
+        val modelCapabilities: Capabilities get() = ProviderPresets.all.first { "deepseek" in it.familyTokens }.capabilities
     }
 }
 

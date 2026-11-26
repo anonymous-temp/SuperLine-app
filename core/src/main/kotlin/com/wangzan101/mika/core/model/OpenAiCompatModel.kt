@@ -44,8 +44,6 @@ class OpenAiCompatModel(
     private val reasoningEffort: String? = null,
     // Super-Line: An apparently clean EOF can still truncate a buffered tool call.
     private val allowUnterminatedBufferedSse: Boolean = true,
-    // Super-Line: DeepSeek controls thinking separately from reasoning effort and replay.
-    private val thinkingEnabled: Boolean? = null,
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
@@ -117,7 +115,6 @@ class OpenAiCompatModel(
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
-            thinkingEnabled?.let { putJsonObject("thinking") { put("type", if (it) "enabled" else "disabled") } }
             put("messages", JsonArray(wire))
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
             // Super-Line: The caller asked for a step that ends in a tool call.

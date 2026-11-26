@@ -102,6 +102,7 @@ class McpServerStore(
     private val managedReminder: suspend (String, com.wangzan101.mika.core.cap.mcp.McpResult) -> Unit = { _, _ -> },
     private val managedSession: (() -> Long?)? = null,
     private val managedMemoryEnabled: () -> Boolean = { true },
+    private val managedBearer: () -> String = { "" },
     private val managedWrite: () -> Unit = {},
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
         // Super-Line: Tell the model when the native confirmation surface is unavailable.
@@ -415,7 +416,7 @@ class McpServerStore(
         if (isManagedServer(config)) {
             check(managedLayerEnabled() && config.url == managedUrl?.invoke() && config.auth == "token" &&
                 config.transport == "streamable-http" && config.headers.isEmpty())
-            return mapOf("Authorization" to "Bearer ${BuildConfig.SUPERLINE_DEVICE_TOKEN}")
+            return mapOf("Authorization" to "Bearer ${managedBearer()}")
         }
         return buildMap {
             putAll(config.headers)

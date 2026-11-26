@@ -118,37 +118,24 @@ class R2ProbeConversationTest {
         assertEquals("Patient turns created from an assistant-only reply", 0, state.turnOutbox.size)
     }
 
-    @Test fun checkinSourceMustComeFromCurrentPatientSpeech() = runTest {
+    // R18: the app no longer reads the patient's words to decide whether a record write may happen (counts, negation,
+    // relative dates). The model chooses the values; the app attaches the words as the source; the server validates.
+    @Test fun aCheckinCarriesTheCurrentPatientWordsAsItsSourceAndTheModelsValues() = runTest {
         val fields = """{"pads":{"type":"integer"},"nocturia":{"type":"integer"},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
-        val (sent, feedback) = exerciseRecordWrite("checkin", fields, "昨晚起夜两次，前天用了一片。",
-            """{"pads":3,"source_text":"今天用了三片。"}""")
-        assertTrue(sent.isEmpty())
-        assertTrue(feedback.contains("澄清"))
+        val words = "昨晚起夜两次，前天用了一片。"
+        val (sent, _) = exerciseRecordWrite("checkin", fields, words, """{"pads":1,"observed_at":"2026-11-16","source_text":"模型编的引文"}""")
+        assertEquals(words, sent.single()["source_text"]?.jsonPrimitive?.content)
+        assertEquals(JsonPrimitive(1), sent.single()["pads"])
+        assertEquals("2026-11-16", sent.single()["observed_at"]?.jsonPrimitive?.content)
     }
 
-    @Test fun bindsPatientWordsAndChecksCountsNegationAndRelativeDates() = runTest {
-        val fields = """{"pads":{"type":"integer"},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
-        val words = "前天用了两片垫子。"
-        val (accepted, _) = exerciseRecordWrite("checkin", fields, words,
-            """{"pads":2,"observed_at":"2026-11-16","source_text":"模型编的引文"}""")
-        assertEquals(words, accepted.single()["source_text"]?.jsonPrimitive?.content)
-        assertEquals("2026-11-16", accepted.single()["observed_at"]?.jsonPrimitive?.content)
-        assertTrue(exerciseRecordWrite("checkin", fields, words, """{"pads":2,"observed_at":"2026-11-17"}""").first.isEmpty())
-        assertTrue(exerciseRecordWrite("checkin", fields, "今天没用垫子。", """{"pads":2}""").first.isEmpty())
-        assertTrue(exerciseRecordWrite("checkin", fields, "今天吃了两片药。", """{"pads":2}""").first.isEmpty())
-        val (zero, _) = exerciseRecordWrite("checkin", fields, "今天没用垫子。", """{"pads":0}""")
-        assertEquals(JsonPrimitive(0), zero.single()["pads"])
-    }
-
-    @Test fun verifiesLedgerValuesAndDatesAgainstThePatientSuppliedLine() = runTest {
+    @Test fun aLedgerWriteCarriesThePatientLineAndTheModelsValue() = runTest {
         val fields = """{"point":{"type":"string"},"value":{},"observed_at":{"type":"string"},"source_text":{"type":"string"}}"""
         val line = "2026年11月16日，总PSA 0.24 ng/mL"
-        val (accepted, _) = exerciseRecordWrite("ledger_add", fields, line,
-            """{"point":"x_tpsa","value":0.24,"source_text":"伪造化验单"}""")
+        val (accepted, _) = exerciseRecordWrite("ledger_add", fields, line, """{"point":"x_tpsa","value":0.24,"source_text":"伪造化验单"}""")
         assertEquals(line, accepted.single()["source_text"]?.jsonPrimitive?.content)
-        assertEquals("2026-11-16", accepted.single()["observed_at"]?.jsonPrimitive?.content)
-        assertTrue(exerciseRecordWrite("ledger_add", fields, line, """{"point":"x_tpsa","value":0.42}""").first.isEmpty())
-        assertTrue(exerciseRecordWrite("ledger_add", fields, "昨天不是0.24。", """{"point":"x_tpsa","value":0.24}""").first.isEmpty())
+        assertEquals(JsonPrimitive(0.24), accepted.single()["value"])
+        assertFalse("observed_at" in accepted.single())
     }
 
     private suspend fun kotlinx.coroutines.test.TestScope.exerciseRecordWrite(
@@ -179,19 +166,15 @@ class R2ProbeConversationTest {
         return dispatched to feedback
     }
 
-    @Test fun memoryWriteMustMatchRequestedPreference() = runTest {
+    @Test fun aMemoryWriteSendsTheModelsLineWithThePatientsWords() = runTest {
         val dispatched = mutableListOf<JsonObject>()
         val memory = ServerPersonalMemory({ true }, { "subject" }) { _, args ->
             dispatched += args
-            McpResult("No write performed", isError = true)
+            McpResult("""{"ok":true,"data":{"status":"remembered","line_id":"mem:1"}}""")
         }
-        val source = PersonalMessage("u", "user", "记住我喜欢上午。", 1)
-        assertTrue(memory.remember("我喜欢晚上。", listOf(source)).contains("反了"))
-        val negative = source.copy(text = "记住我不喜欢上午。")
-        assertTrue(memory.remember("我喜欢上午。", listOf(negative)).contains("反了"))
-        assertTrue(memory.remember("我不喜欢上午喝茶。", listOf(negative)).contains("对不上"))
-        assertTrue(dispatched.isEmpty())
-        memory.remember("不喜欢上午", listOf(negative))
-        assertEquals(negative.text, dispatched.single()["source_text"]?.jsonPrimitive?.content)
+        val source = PersonalMessage("u", "user", "记住我不喜欢上午。", 1)
+        assertTrue(memory.remember("不喜欢上午", listOf(source)).startsWith("记下了"))
+        assertEquals("不喜欢上午", dispatched.single()["text"]?.jsonPrimitive?.content)
+        assertEquals(source.text, dispatched.single()["source_text"]?.jsonPrimitive?.content)
     }
 }

@@ -142,6 +142,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             managedReminder = { name, result -> managedInstallation.scheduleReminder(name, result) },
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
             // Super-Line: Background writes also invalidate the next personal snapshot.
+            managedBearer = { managedInstallation.token },
             managedWrite = { managedInstallation.snapshot?.invalidate() },
             managedConfirm = { run, operation ->
                 managedInstallation.confirmation?.await(run, operation)
@@ -359,7 +360,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     internal fun managedConversationTitle(conversationId: String, stored: String?): String? {
         val task = managedPersonalTask(conversationId) ?: return stored
         if (stored != null && !com.superline.core.personal.legacyTaskTitle(stored, task.goal)) return stored
-        return com.superline.core.personal.managedTaskTitle(task.title, task.goal)
+        return com.superline.core.personal.managedTaskTitle(task.title)
     }
 
     // Super-Line: Resolve the same display title when opening a saved execution record.

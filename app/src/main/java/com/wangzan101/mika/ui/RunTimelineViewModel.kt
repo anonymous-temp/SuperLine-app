@@ -114,7 +114,7 @@ class RunTimelineViewModel(
         val metrics = RunMetrics.of(events, runId)
         val task = managedTask()
         val header = TimelineHeader(
-            goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: summary?.goal ?: started?.goal.orEmpty(),
+            goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title) } ?: summary?.goal ?: started?.goal.orEmpty(),
             criteria = summary?.criteria?.takeIf { it.isNotEmpty() }
                 ?: events.filterIsInstance<RunEvent.Criteria>().lastOrNull()?.criteria.orEmpty(),
             outcome = outcomeLabel(summary?.outcome ?: ended?.outcome,

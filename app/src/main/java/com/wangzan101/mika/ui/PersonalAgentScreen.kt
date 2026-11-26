@@ -62,7 +62,6 @@ import com.wangzan101.mika.personal.displayText
 import com.wangzan101.mika.personal.displayDetail
 import com.wangzan101.mika.personal.displayResult
 import com.wangzan101.mika.personal.displayTitle
-import com.superline.app.personal.PhoneSetupPointer
 import com.wangzan101.mika.personal.personalSystemText
 import com.wangzan101.mika.personal.personalStopErrorText
 import com.wangzan101.mika.memory.MemoryRuntime
@@ -334,15 +333,14 @@ fun PersonalAgentScreen(
                                     PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
                                         attachments = message.cardIds, messageId = message.id, playback = playback,
                                         bookingMatches = bookingMatches, olderCards = earlierCards[message.id].orEmpty())
-                                    // Super-Line: A failed task's own words stay as they are; phone setup gets one pointer line.
-                                    if (managedTasks && task?.status == "failed") {
-                                        if (message.systemType == com.superline.app.personal.TASK_PHONE_NOT_READY) {
-                                            com.superline.app.personal.PhoneNotReadyCard(
-                                                phoneReady, onSetupPhone,
-                                                onRetry = { send(com.superline.app.personal.phoneRetryRequest(), consumeDraft = false) },
-                                                modifier = Modifier.padding(start = 4.dp),
-                                            )
-                                        } else PhoneSetupPointer(message.displayText(context), Modifier.padding(start = 4.dp, top = 4.dp))
+                                    // Super-Line: A failed task's own words stay as they are; a task that failed because
+                                    // phone control is not set up (a typed outcome, not read from the words) gets the setup card.
+                                    if (managedTasks && task?.status == "failed" && message.systemType == com.superline.app.personal.TASK_PHONE_NOT_READY) {
+                                        com.superline.app.personal.PhoneNotReadyCard(
+                                            phoneReady, onSetupPhone,
+                                            onRetry = { send(com.superline.app.personal.phoneRetryRequest(), consumeDraft = false) },
+                                            modifier = Modifier.padding(start = 4.dp),
+                                        )
                                     }
                                 }
                             }
@@ -793,8 +791,6 @@ private fun PersonalTaskSheet(
                     PersonalTaskSection(stringResource(R.string.personal_progress), task.displayDetail(context))
                 }
                 task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
-                // Super-Line: A failed task's own words stay as they are; phone setup gets one pointer line.
-                if (managed && task.status == "failed") PhoneSetupPointer(task.displayResult(context).orEmpty())
             }
             HorizontalDivider(color = c.hair)
             MikaButton(

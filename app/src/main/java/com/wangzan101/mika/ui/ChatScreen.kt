@@ -592,7 +592,7 @@ fun ChatScreen(
                 // Super-Line: Clipboard exports of assistant replies redact managed credentials.
                 onCopy = { closeMenu {
                     val text = if (m.from == QuoteMessage.From.Mika) {
-                        com.superline.app.composer.redactReply(m.text, com.wangzan101.mika.BuildConfig.SUPERLINE_DEVICE_TOKEN)
+                        com.superline.app.composer.redactReply(m.text, com.superline.app.bootstrap.InstallationBearer.get(context))
                     } else m.text
                     copyMessage(context, text)
                 } },
@@ -828,7 +828,7 @@ private fun LazyListScope.exchange(
         JumpHighlight(highlightKey == "r$index", reduceMotion) {
             StatusCard(ex.status, stage, vm, ex.recordedRun, loadSource, openSource, openRun, "r$index",
                 recover = recover, goal = delegatedTaskTitle ?: ex.goal, receipt = receipt, openReport = openReport,
-                openPlayback = openPlayback, delegated = delegatedTaskTitle != null)
+                openPlayback = openPlayback)
         }
     }
     // 这一轮结束后留在后台运行的那一页:还开着是绿色一行(能关),关了是一句原因
@@ -1196,8 +1196,6 @@ private fun StatusCard(
     key: String,
     recover: ((Boolean) -> Unit)? = null,
     goal: String, receipt: String, openReport: (String) -> Unit, openPlayback: (String) -> Unit,
-    // Super-Line: A task handed off by the personal assistant; its failure may add the pointer to phone setup.
-    delegated: Boolean = false,
 ) {
     when (status) {
         ExchangeStatus.Working -> Unit
@@ -1269,7 +1267,6 @@ private fun StatusCard(
                 Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
             }
             Text(status.reason, Modifier.padding(top = 4.dp), style = CardBody, color = MikaTheme.colors.ink2)
-            if (delegated) com.superline.app.personal.PhoneSetupPointer(status.reason, Modifier.padding(top = 4.dp))
             if (recover != null) RecoveryActions(runId, recover)
             ReplyActions(runId, openRun, loadSource, openSource, null, receipt, openReport, openPlayback)
         }

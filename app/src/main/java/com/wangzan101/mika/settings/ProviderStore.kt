@@ -880,7 +880,7 @@ class ProviderStore(
     suspend fun listModels(p: Provider): ModelListResult {
         // Super-Line: Keep managed model discovery on the build-time origin too.
         if (p.id == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
-            val key = providerKey(p.id)?.takeIf { it == BuildConfig.SUPERLINE_DEVICE_TOKEN }
+            val key = providerKey(p.id)?.takeIf { it.isNotBlank() }
                 ?: return ModelListResult.Failed(ListFailure.Auth)
             val client = runCatching {
                 com.superline.app.net.SuperlineClient(BuildConfig.SUPERLINE_BASE_URL, { key })

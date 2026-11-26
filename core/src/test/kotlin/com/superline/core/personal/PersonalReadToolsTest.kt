@@ -68,7 +68,7 @@ class PersonalReadToolsTest {
         var response = McpResult("""{"ok":true,"data":{"proposal_id":"prop_0123456789ab"}}""", isError = true)
         val turn = snapshot(catalogue) { _, _, _ -> response }
         val call = Part.ToolCall("propose", "booking_propose", """{"items":[{"service":"lab","date":"2026-11-19","time":"08:00"}]}""")
-        val patient = PatientWriteTurn("message-1", "约抽血", null)
+        val patient = PatientWriteTurn("message-1", "约抽血")
         assertNull(turn.bookingSubmission(call, turn.call(call, patient)))
         response = McpResult("""{"ok":true,"data":{"proposal_id":"invalid"}}""")
         assertNull(turn.bookingSubmission(call, turn.call(call, patient)))
@@ -76,7 +76,7 @@ class PersonalReadToolsTest {
         assertEquals("booking_submit", turn.bookingSubmission(call, turn.call(call, patient))?.name)
     }
 
-    @Test fun validatesFreshnessAndRetainsCardAndTimeWhenBoundingResults() = runBlocking {
+    @Test fun validatesFreshnessAndHandsTheWholeResultToTheModel() = runBlocking {
         val raw = Json.parseToJsonElement(result(19)).jsonObject
         val undated = JsonObject(raw - "as_of" + ("data" to buildJsonObject { put("value", 19) }))
         val large = JsonObject(raw + ("card" to JsonPrimitive("card_a1b2c3d4e5f6")) + ("data" to buildJsonObject {
@@ -89,14 +89,14 @@ class PersonalReadToolsTest {
         val call = Part.ToolCall("fresh", "status_read", "{}")
         assertTrue(snapshot.call(call).isError)
         response = large
-        val bounded = snapshot.call(call)
-        assertFalse(bounded.isError)
-        assertTrue(bounded.text.length <= 3500)
-        val envelope = Json.parseToJsonElement(bounded.text).jsonObject
+        val whole = snapshot.call(call)
+        assertFalse(whole.isError)
+        val envelope = Json.parseToJsonElement(whole.text).jsonObject
         assertEquals(raw["as_of"], envelope["as_of"])
         assertEquals(large["card"], envelope["card"])
-        assertEquals(JsonPrimitive(true), envelope.getValue("data").jsonObject["truncated"])
-        assertEquals(JsonPrimitive("2026-11-19"), envelope.getValue("data").jsonObject["next_injection"])
+        // R18: nothing is cut; a long result reaches the model whole.
+        assertEquals(large["data"], envelope["data"])
+        assertEquals(JsonPrimitive(false), envelope.getValue("data").jsonObject["truncated"])
     }
 
     @Test fun twoInjectionQuestionsFetchFreshValuesWithoutStartingTasks() = runBlocking {
@@ -162,14 +162,16 @@ class PersonalReadToolsTest {
         val turn = snapshot(catalogue.filterNot { it.name == "booking_submit" } + submit) { _, name, args -> sent += name to args; McpResult(reply, isError = !reply.startsWith("{")) }
         assertTrue("booking_submit" in turn.writes)
 
-        val patient = PatientWriteTurn("message-1", "今天用了两片垫子，夜里起了两次", java.time.LocalDate.parse("2026-11-18"))
-        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"今天用了两片垫子，夜里起了两次"}"""), patient)
+        val patient = PatientWriteTurn("message-1", "今天用了两片垫子，夜里起了两次")
+        val checkin = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"nocturia":2,"source_text":"模型自己写的出处"}"""), patient)
         assertFalse(checkin.isError)
         assertEquals(JsonPrimitive("2026-11-18"), Json.parseToJsonElement(checkin.text).jsonObject.getValue("data").jsonObject["observed_at"])
         val (name, args) = sent.single()
         assertEquals("checkin", name)
         assertTrue(args.getValue("request_id").jsonPrimitive.content.matches(Regex("pw-[0-9a-f-]{36}")))
         assertEquals(JsonPrimitive(2), args["pads"])
+        // The source is the patient's own words of this turn, never what the model wrote in its place.
+        assertEquals(JsonPrimitive("今天用了两片垫子，夜里起了两次"), args["source_text"])
 
         // The model can neither choose a request ID nor reach a raw protected schema.
         assertTrue(turn.call(Part.ToolCall("c", "checkin", """{"pads":1,"request_id":"pw-chosen-by-model"}"""), patient).isError)
@@ -185,7 +187,7 @@ class PersonalReadToolsTest {
         assertNotEquals(firstCorrection, sent.last().second["request_id"])
 
         // A dismissed card comes back from the gate as plain text.
-        reply = "周叔把确认卡关掉了，没有做选择，什么都没有提交。简单问他一句是否还需要，不要自行再次发起。"
+        reply = com.superline.core.mcp.ConfirmFeedback.Dismissed
         val dismissed = turn.call(Part.ToolCall("s", "booking_submit", """{"proposal_id":"prop_0123456789ab"}"""))
         assertTrue(dismissed.isError)
         val feedback = Json.parseToJsonElement(dismissed.text).jsonObject.getValue("error").jsonObject
@@ -200,4 +202,30 @@ class PersonalReadToolsTest {
         definitions: List<McpToolDescriptor>,
         call: suspend (String, String, JsonObject) -> McpResult = { _, _, _ -> error("Unexpected dispatch") },
     ) = PersonalToolRegistry.snapshot("superline", definitions, PersonalAgent.TOOLS.map { it.name }.toSet(), null, true, call)
+
+    @Test fun aRecordWriteGoesToTheServerWhateverThePatientsWordingNoAppGate() = runBlocking {
+        val sent = mutableListOf<Pair<String, JsonObject>>()
+        val reply = """{"ok":true,"server_time":"2026-11-18T19:00:00+08:00","today":"2026-11-18","as_of":"2026-11-18T19:00:00+08:00","data":{"observed_at":"2026-11-17"}}"""
+        val turn = snapshot(catalogue) { _, name, args -> sent += name to args; McpResult(reply) }
+        // Words with no number, a relative date and a hedge: the app used to refuse these with clarification_required.
+        // Whether and what to record is the model's call; the server validates its own arguments.
+        val patient = PatientWriteTurn("message-9", "昨天好像比前天少用了一片，大概两片吧")
+        val result = turn.call(Part.ToolCall("c", "checkin", """{"pads":2,"observed_at":"2026-11-17"}"""), patient)
+        assertFalse(result.text, result.isError)
+        val (name, args) = sent.single()
+        assertEquals("checkin", name)
+        assertEquals(JsonPrimitive("2026-11-17"), args["observed_at"])
+        assertEquals(JsonPrimitive(patient.words), args["source_text"])
+    }
+
+    @Test fun aLongPatientMessageIsCutToTheSchemasSourceLengthNotRefused() = runBlocking {
+        val sent = mutableListOf<JsonObject>()
+        val reply = """{"ok":true,"server_time":"2026-11-18T19:00:00+08:00","today":"2026-11-18","as_of":"2026-11-18T19:00:00+08:00","data":{}}"""
+        val turn = snapshot(catalogue) { _, _, args -> sent += args; McpResult(reply) }
+        val words = "今天用了两片垫子。" + "后面说了很多别的事。".repeat(40)
+        assertFalse(turn.call(Part.ToolCall("c", "checkin", """{"pads":2}"""), PatientWriteTurn("m", words)).isError)
+        val source = sent.single().getValue("source_text").jsonPrimitive.content
+        assertEquals(200, source.codePointCount(0, source.length))
+        assertTrue(words.startsWith(source))
+    }
 }

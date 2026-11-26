@@ -77,7 +77,7 @@ internal fun redactReply(text: String, token: String): String =
 internal fun ReplyActions(id: String, text: String, playback: ReplyPlayback) {
     if (text.isBlank()) return
     val context = LocalContext.current
-    val safeText = remember(text) { redactReply(text, com.wangzan101.mika.BuildConfig.SUPERLINE_DEVICE_TOKEN) }
+    val safeText = remember(text) { redactReply(text, com.superline.app.bootstrap.InstallationBearer.get(context)) }
     val speaking = playback.activeId == id
     Row {
         ComposerButton(if (speaking) MikaIcons.Stop else MikaIcons.Sound, if (speaking) "停止朗读" else "朗读",

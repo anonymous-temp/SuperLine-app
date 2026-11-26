@@ -13,26 +13,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalTransportTest {
-    @Test fun chatAndTaskReuseConnectionWithDifferentThinkingModes() = runBlocking {
+    @Test fun chatAndTaskReuseConnectionAndLeaveThinkingToTheProvider() = runBlocking {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })
             for (personal in listOf(true, false)) {
                 server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
                     """{"choices":[{"message":{"role":"assistant","content":"好"},"finish_reason":"stop"}]}"""))
-                val model = client.model("deepseek-flash", personal = personal)
+                val model = client.model("deepseek-flash")
                 if (personal) model.completeStreaming("你好", emptyList(), emptyList()) {} else model.complete("任务", emptyList(), emptyList())
                 val request = server.takeRequest()
                 val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
                 assertEquals(if (personal) 0 else 1, request.sequenceNumber)
                 assertEquals(JsonPrimitive(personal), body["stream"])
-                assertEquals(JsonPrimitive(if (personal) "disabled" else "enabled"), body["thinking"]?.jsonObject?.get("type"))
+                // Mika's DeepSeek default: no thinking override, the provider's own default applies to chat and tasks.
+                assertFalse("thinking" in body)
             }
         }
     }
 
-    @Test fun requiredToolStepReachesTheProxyWithThinkingOffAndTheSameProtection() = runBlocking {
+    @Test fun requiredToolStepReachesTheProxyWithTheSameProtection() = runBlocking {
         localServer().use { server ->
-            val model = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).model("deepseek-flash", personal = true)
+            val model = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).model("deepseek-flash")
             val tools = listOf(ToolSpec("no_action", "Mika 不需要再调用工具", """{"type":"object","properties":{}}"""))
             val called = """{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"no_action","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"""
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(called))
@@ -40,7 +41,7 @@ class PersonalTransportTest {
             assertTrue(reply.parts.contains(Part.ToolCall("c1", "no_action", "{}")))
             val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
             assertEquals(JsonPrimitive("required"), body["tool_choice"])
-            assertEquals(JsonPrimitive("disabled"), body["thinking"]?.jsonObject?.get("type"))
+            assertFalse("thinking" in body)
             // The product name replaces the upstream one here as on every other call.
             assertFalse("Mika" in body.toString())
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(called))
@@ -58,7 +59,7 @@ class PersonalTransportTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: $done\n\ndata: [DONE]\n\n"))
 
             val previews = mutableListOf<String>()
-            val reply = client.model("deepseek-flash", personal = true)
+            val reply = client.model("deepseek-flash")
                 .completeStreaming("你好", emptyList(), listOf(ToolSpec("today", "查日期", "{}"))) { previews += it }
             assertEquals(listOf("查询中", "", "已恢复。"), previews)
             assertEquals(listOf(Part.Text("已恢复。")), reply.parts)

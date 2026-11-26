@@ -42,7 +42,7 @@ import com.wangzan101.mika.ui.OnboardingState
 import java.security.MessageDigest
 
 class ManagedInstallation(private val app: MikaApp) {
-    private val token = BuildConfig.SUPERLINE_DEVICE_TOKEN
+    internal val token = InstallationBearer.get(app)
     private val baseUrl = BuildConfig.SUPERLINE_BASE_URL
     private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
@@ -210,8 +210,6 @@ class ManagedInstallation(private val app: MikaApp) {
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
         val session = medicalSession()?.takeIf { memoryOwner() == turn.owner } ?: return false
-        // Super-Line: One-off errands are not distilled into memory.
-        if (com.superline.app.memory.OneOffRequests.skipsExtraction(turn)) return isMedicalSession(session)
         return try {
             client?.submitTurn(turn) == true && isMedicalSession(session)
         } catch (e: com.superline.app.net.SuperlineHttpError) {
@@ -347,14 +345,12 @@ internal class ManagedModelFactory(
     private val token: String,
     private val installedKey: () -> String?,
 ) {
-    fun connect(): TargetedModel? = connect(personal = false)
-
-    fun connect(personal: Boolean): TargetedModel? {
+    fun connect(): TargetedModel? {
         val proxy = client ?: return null
         val model = config()?.model ?: return null
         if (token.isBlank() || installedKey() != token) return null
         val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, model.main)
-        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl, personal))
+        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl))
     }
 }
 

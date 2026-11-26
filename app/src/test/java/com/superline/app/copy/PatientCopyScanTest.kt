@@ -34,7 +34,7 @@ class PatientCopyScanTest {
 
 
     private val coreFiles = listOf(
-        "com/superline/core/personal/PersonalToolBatch.kt", "com/superline/core/personal/DangerSigns.kt",
+        "com/superline/core/personal/PersonalToolBatch.kt",
         "com/superline/core/personal/LabReceiptText.kt", "com/superline/core/personal/ManagedTaskTitle.kt",
         "com/superline/core/mcp/GuardedMcpEndpoint.kt", "com/superline/core/mcp/ConfirmationPrivacy.kt")
     private val coreInternal = Regex("回执|复验|云端|Token|同步|模拟|凭证|排队|已排队|活动里|已交给手机任务")

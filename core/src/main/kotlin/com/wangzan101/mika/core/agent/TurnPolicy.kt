@@ -80,9 +80,6 @@ internal object TurnPolicy {
         }
     }
 
-    /** Super-Line: The same screen was read [NewDataTracker.LIMIT] times without moving; the next round must try something else. */
-    fun rereadHint(): Notice = Notice(Feedback["reread_source"], Feedback.format("no_new_data_reread", "count" to NewDataTracker.LIMIT))
-
     /** 最后一轮给模型的工具:只有放弃;做完了就直接用文字回答。 */
     fun finalTools(specs: List<ToolSpec>, verbOf: (String) -> Verb?): List<ToolSpec> = specs.filter { verbOf(it.name) in FINAL_VERBS }
 }

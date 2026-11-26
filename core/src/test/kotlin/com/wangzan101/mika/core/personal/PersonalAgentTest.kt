@@ -239,7 +239,7 @@ class PersonalAgentTest {
         val goal = "在用户手机上打开设置，进入关于手机查看安卓版本"
         val model = Model { history ->
             if (history.last().role == Role.User)
-                call("c1", "delegate_task", """{"title":"$goal","goal":"$goal"}""")
+                call("c1", "delegate_task", """{"title":"查看安卓版本","goal":"$goal"}""")
             else text("正在查看。")
         }
         val agent = PersonalAgent(store, backgroundScope, { model }, actions, managedTasks = true)

@@ -760,7 +760,7 @@ private fun MikaRoot(
                             medical = medical,
                             onNewConversation = if (medical && personalRuntime != null) ({ personalRuntime.startConversation(); openPersonalChat() }) else null,
                             delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
-                                com.superline.core.personal.managedTaskTitle(task.title, task.goal)
+                                com.superline.core.personal.managedTaskTitle(task.title)
                             },
                             openSettings = { nav.push(Route.Settings) },
                             openRun = { runId = it; nav.push(Route.Run) },

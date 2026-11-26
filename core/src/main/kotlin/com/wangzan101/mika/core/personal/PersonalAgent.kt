@@ -252,13 +252,8 @@ class PersonalAgent(
         // Do not replay a possibly executed action after a process death.
         if (!upgraded) store.update { s ->
             val pending = s.messages.filter { it.role == "user" && !it.handled }
-            if (pending.isEmpty()) s else {
-                // Super-Line: An interrupted danger report still gets the safety advice (a typed notice would display without it).
-                val notice = "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。"
-                val shown = safetyFirst(pending.joinToString("\n") { it.text }, notice)
-                s.copy(messages = s.messages.map { it.copy(handled = true) } +
-                    entry("assistant", shown, error = true, systemType = "interrupted".takeIf { shown == notice }))
-            }
+            if (pending.isEmpty()) s else s.copy(messages = s.messages.map { it.copy(handled = true) } +
+                entry("assistant", "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。", error = true, systemType = "interrupted"))
         }
         scope.launch {
             // Super-Line: Keep patient turns and replayable assistant follow-ups on one queue.
@@ -301,12 +296,6 @@ class PersonalAgent(
     }
 
     private fun timestamp(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toString()
-
-    // Super-Line: A reply to a danger sign always opens with the fixed safety advice; stock Mika is unchanged.
-    private fun safetyFirst(request: String, reply: String) =
-        if (promptContext != null || managedTasks) com.superline.core.personal.DangerSigns.guard(request, reply) else reply
-    private fun safetyPreview(request: String, text: String) =
-        if (promptContext != null || managedTasks) com.superline.core.personal.DangerSigns.preview(request, text) else text
 
     private fun entry(role: String, text: String, task: String? = null, handled: Boolean = true, error: Boolean = false,
         systemType: String? = null, serverTime: PersonalServerTime? = null,
@@ -433,8 +422,6 @@ class PersonalAgent(
         var acted = false
         var serverTime: PersonalServerTime? = null
         val ownerAtStart = turnOwner()
-        // Super-Line: A danger report shows the safety advice before the model answers.
-        _preview.value = safetyPreview(waiting.joinToString("\n") { it.text }, "")
         try {
             // The managed path includes time for a native confirmation and a status lookup.
             withTimeout(if (toolRegistry == null) 150_000L else 230_000L) {
@@ -514,19 +501,17 @@ class PersonalAgent(
                 val priorPatient = snapshot.messages.asSequence().takeWhile { it.id != batch.first().id }
                     .lastOrNull { it.role == "user" && it.handled && it.taskId == null && !it.error }
                 val memorySources = (listOfNotNull(priorPatient) + batch).takeLast(2)
-                val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text, serverTime?.today)
+                val patientWrite = PatientWriteTurn(latestPatient.id, latestPatient.text)
                 val readNames = reads?.specs.orEmpty().map { it.name }.toSet() - reads?.writes.orEmpty() + "recall_history"
                 val receipts = ConcurrentHashMap<Pair<String, String>, Part.ToolResult>()
                 val cards = linkedSetOf<String>()
                 val bookingProposals = mutableSetOf<String>()
                 var memoryEdit = false
-                // The safety advice leads the preview until the reply that carries it is out.
-                fun previewOf(text: String) = if (completed) text else safetyPreview(source.text, text)
                 suspend fun toolResult(call: Part.ToolCall, local: Boolean = false): Part.ToolResult {
                     val key = call.name to call.argsJson
                     return receipts.getOrPut(key) {
                         toolCount.incrementAndGet()
-                        if (promptContext != null) _preview.value = previewOf(personalToolProgress(call.name))
+                        if (promptContext != null) _preview.value = personalToolProgress(call.name)
                         try {
                             if (local) Part.ToolResult(call.id, execute(call, source, memorySources, turnMemory), false)
                             else reads?.call(call, patientWrite)?.let { Part.ToolResult(call.id, it.text, it.isError) }
@@ -547,7 +532,7 @@ class PersonalAgent(
                 // The model's text is published as written. Only machine formats are removed.
                 fun visible(raw: String) = stripReplyMetadata(if (promptContext != null || toolRegistry != null) CardMarkers.strip(raw) else raw).trim()
                 fun finish(raw: String): PersonalMessage {
-                    val text = safetyFirst(source.text, visible(raw))
+                    val text = visible(raw)
                     if (text.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList())
@@ -634,7 +619,7 @@ class PersonalAgent(
                         client.completeStreaming(prompt, history, tools) { cumulative ->
                             val shown = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
                             if (shown.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
-                            _preview.value = previewOf(shown)
+                            _preview.value = shown
                         }
                     } else client.complete(prompt, history, tools)
                     val reply = try { generate() } catch (e: ModelError.Server) {
@@ -683,10 +668,8 @@ class PersonalAgent(
             // Super-Line: The reply is already out and nothing was started after it: a slow act-check adds nothing.
             if (completed && !acted) return
             if (promptContext != null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
-            val notice = "这次回得太慢，断了。接着说就行，刚才的事不会重做。"
-            val shown = safetyFirst(waiting.filter { m -> m.id in attemptedIds }.joinToString("\n") { m -> m.text }, notice)
-            store.update { it.copy(messages = it.messages + entry("assistant", shown,
-                error = true, systemType = "timeout".takeIf { shown == notice }, serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
+            store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
+                error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -700,9 +683,8 @@ class PersonalAgent(
                     else -> "小茵这会儿没回上，等一会儿再试。"
                 }
             } else e.message ?: "没回上，等一会儿再发一次。"
-            val shown = safetyFirst(waiting.filter { m -> m.id in attemptedIds }.joinToString("\n") { m -> m.text }, message)
-            store.update { it.copy(messages = it.messages + entry("assistant", shown, error = true, serverTime = serverTime,
-                systemType = if (managedFailure || shown != message) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
+            store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
+                systemType = if (managedFailure) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
         } finally {
             _pendingCards.value = emptyList()
             _preview.value = ""
@@ -827,7 +809,7 @@ class PersonalAgent(
                 val existing = state.value.tasks.find { it.sourceId == source.id && it.goal == goal }
                 if (existing != null) return jsonResult("task_id", existing.id)
                 // Super-Line: Use the public title for presentation and keep the complete goal for execution.
-                val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"), goal)
+                val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"))
                     else arg("title").ifBlank { goal.take(36) }.take(80)
                 val task = PersonalTask(ids(), ids(), title, goal, source.id, clock())
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }

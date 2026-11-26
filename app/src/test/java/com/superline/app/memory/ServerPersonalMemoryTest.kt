@@ -29,7 +29,7 @@ class ServerPersonalMemoryTest {
         val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
             calls += name to args
             val data = when (name) {
-                "mem_open" -> """{"address_as":"周叔","habits":["周四上午"],"ignored":"injected"}"""
+                "mem_open" -> """{"address_as":"老王","habits":["周四上午"],"ignored":"injected"}"""
                 "mem_recall" -> """{"items":[{"line_id":"mem:1","text":"周四上午","original":"这句话不用放到提示中"}]}"""
                 else -> """{"status":"remembered","line_id":"mem:1"}"""
             }
@@ -37,13 +37,14 @@ class ServerPersonalMemoryTest {
         }
         val quote = "以后复诊都约周四上午，记住"
         val users = listOf(PersonalMessage("a", "user", quote, 1), PersonalMessage("b", "user", "今天下雨", 2))
-        assertTrue(memory.open().contains("周叔"))
+        assertTrue(memory.open().contains("老王"))
         assertFalse(memory.open().contains("injected"))
         val saved = memory.remember("复诊约周四上午", users)
         assertTrue(saved.startsWith("记下了"))
         assertFalse(saved.contains("mem:"))
         memory.remember("复诊约周四上午", users)
-        assertEquals(quote, calls[2].second["source_text"]?.jsonPrimitive?.content)
+        // The source is the patient's own last two messages, as said.
+        assertEquals("$quote\n今天下雨", calls[2].second["source_text"]?.jsonPrimitive?.content)
         assertEquals(calls[2].second["request_id"], calls[3].second["request_id"])
         val recalled = memory.recall("周四".repeat(100))
         assertTrue(recalled.contains("周四上午"))
@@ -83,7 +84,6 @@ class ServerPersonalMemoryTest {
         assertTrue(memory.remember("周四", listOf(user)).contains("关了"))
         assertEquals(0, calls)
         enabled = true
-        assertTrue(memory.remember("周四", listOf(user.copy(text = "别记住这句"))).contains("哪件事"))
         assertTrue(memory.remember("周四", listOf(user.copy(role = "assistant"))).contains("哪件事"))
         assertEquals(0, calls)
         assertTrue(memory.open().contains("想不起来"))
@@ -92,7 +92,7 @@ class ServerPersonalMemoryTest {
         assertEquals(3, calls)
     }
 
-    @Test fun remembersBloodDrawParaphrasesWithTheActualPatientQuote() = runBlocking {
+    @Test fun writesTheLineTheModelChoseWithThePatientsOwnWordsAndNoAppJudgement() = runBlocking {
         val calls = mutableListOf<JsonObject>()
         val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
             assertEquals("mem_remember", name)
@@ -101,45 +101,26 @@ class ServerPersonalMemoryTest {
         }
         val quote = "以后抽血都约早上第一个号，记住"
         val request = PersonalMessage("a", "user", quote, 1)
-        val variants = listOf(
-            "抽血一律约早上第一个号",
-            "抽血约早上第一个号",
-            "采血预约上午首号",
-            "验血安排在清早最早的时段",
-        )
-        for (text in variants) {
+        // Paraphrases, an opposite and an unrelated line: the app used to judge these with word lists. Now it does
+        // not read them; what to remember is the model's call and the service validates its own arguments.
+        for (text in listOf("采血预约上午首号", "抽血不要约早上第一个号", "喜欢喝茶")) {
             assertTrue(text, memory.remember(text, listOf(request)).startsWith("记下了"))
         }
+        assertEquals(listOf("采血预约上午首号", "抽血不要约早上第一个号", "喜欢喝茶"), calls.map { it.getValue("text").jsonPrimitive.content })
+        assertEquals(List(3) { quote }, calls.map { it.getValue("source_text").jsonPrimitive.content })
         val yes = PersonalMessage("b", "user", "对。", 2)
-        assertTrue(memory.remember(variants[0], listOf(request, yes)).startsWith("记下了"))
-        assertEquals(List(5) { quote }, calls.map { it.getValue("source_text").jsonPrimitive.content })
-        assertEquals(calls.first()["request_id"], calls.last()["request_id"])
-        val clarified = request.copy(text = "以后抽血都约早上第一个号")
-        assertTrue(memory.remember(variants[0], listOf(clarified, yes)).startsWith("记下了"))
-        assertEquals(clarified.text, calls.last().getValue("source_text").jsonPrimitive.content)
-        val latest = yes.copy(text = "记一下，以后打针约下午")
-        assertTrue(memory.remember("注射安排在午后", listOf(request, latest)).startsWith("记下了"))
-        assertEquals(latest.text, calls.last().getValue("source_text").jsonPrimitive.content)
+        memory.remember("抽血一律约早上第一个号", listOf(request, yes))
+        assertEquals("$quote\n对。", calls.last().getValue("source_text").jsonPrimitive.content)
+        // Two long messages: the latest one alone, bounded by the service's 200 code points.
+        val long = PersonalMessage("c", "user", "说".repeat(300), 3)
+        memory.remember("别的事", listOf(request, long))
+        assertEquals("说".repeat(200), calls.last().getValue("source_text").jsonPrimitive.content)
+        // No patient words at all (only the assistant spoke): nothing to attach, nothing written.
+        assertTrue(memory.remember("别的事", listOf(request.copy(role = "assistant"))).contains("哪件事"))
+        assertEquals(5, calls.size)
     }
 
-    @Test fun blocksOppositeOrUnrelatedMemoryWithASpecificReason() = runBlocking {
-        val memory = ServerPersonalMemory({ true }, { "subject" }) { _, _ -> error("Unexpected write") }
-        val request = PersonalMessage("a", "user", "以后抽血都约早上第一个号，记住", 1)
-        for (text in listOf("抽血不要约早上第一个号", "抽血约下午第一个号", "抽血约早上最后一个号", "抽血约早上第三个号")) {
-            assertTrue(text, memory.remember(text, listOf(request)).contains("反了"))
-        }
-        for (text in listOf("打针约早上第一个号", "早上第一个号预约打针", "抽血后约打针", "喜欢喝茶")) {
-            assertTrue(text, memory.remember(text, listOf(request)).contains("对不上"))
-        }
-        val previous = request.copy(text = "不要约早上第一个号抽血，记住")
-        assertTrue(memory.remember("抽血预约早上第一个号", listOf(previous)).contains("反了"))
-        val alternatives = request.copy(text = "抽血不约上午，约下午，记一下")
-        assertTrue(memory.remember("抽血约上午，不约下午", listOf(alternatives)).contains("反了"))
-        assertTrue(memory.remember("抽血约早上第一个号", listOf(request, request.copy(text = "别记这条"))).contains("哪件事"))
-        assertTrue(memory.remember("抽血约早上第一个号", listOf(request.copy(text = "对"))).contains("哪件事"))
-    }
-
-    @Test fun theModelRelaysTheReasonAndThePreviousPatientQuoteIsUsedAfterConfirmation() = runBlocking {
+    @Test fun theModelsRememberCallIsWrittenWithThePatientQuote() = runBlocking {
         val writes = mutableListOf<JsonObject>()
         val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
             if (name == "mem_open") McpResult("""{"ok":true,"data":{}}""")
@@ -161,24 +142,15 @@ class ServerPersonalMemoryTest {
             override fun memory() = ""
         }
         val quote = "以后抽血都约早上第一个号，记住"
-        val question = "你是要约早上第一个号，还是不要？"
-        fun remember(id: String, text: String) =
-            ModelReply(listOf(Part.ToolCall(id, "remember", """{"text":"$text"}""")), StopReason.ToolUse, null)
         var invocation = 0
         val offered = mutableListOf<List<String>>()
         val model = object : ChatModel {
-            override val capabilities = Capabilities(true, false, 128_000, false)
+            override val capabilities = Capabilities(true, false, 1_000_000, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 offered += tools.map { it.name }
                 return when (invocation++) {
-                    0 -> remember("opposite", "抽血不约早上第一个号")
+                    0 -> ModelReply(listOf(Part.ToolCall("c", "remember", """{"text":"抽血一律约早上第一个号"}""")), StopReason.ToolUse, null)
                     1 -> {
-                        // The service's reason reaches the model as the tool result; the model asks in its own words.
-                        assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("反了"))
-                        ModelReply(listOf(Part.Text(question)), StopReason.EndTurn, null)
-                    }
-                    2 -> remember("confirmed", "抽血一律约早上第一个号")
-                    3 -> {
                         assertTrue((messages.last().parts.single() as Part.ToolResult).content.contains("记下了"))
                         ModelReply(listOf(Part.Text("已经记住了。")), StopReason.EndTurn, null)
                     }
@@ -190,14 +162,11 @@ class ServerPersonalMemoryTest {
         try {
             val agent = PersonalAgent(store, scope, { model }, actions, serverMemory = memory)
             agent.send(quote)
-            val first = withTimeout(5000) { store.state.first { s -> s.messages.any { it.role == "assistant" } } }
-            assertEquals(question, first.messages.last().text)
-            assertTrue(writes.isEmpty())
-            agent.send("对")
-            val second = withTimeout(5000) { store.state.first { s -> s.messages.count { it.role == "assistant" } == 2 } }
-            assertEquals("已经记住了。", second.messages.last().text)
+            val done = withTimeout(5000) { store.state.first { s -> s.messages.any { it.role == "assistant" } } }
+            assertEquals("已经记住了。", done.messages.last().text)
             assertEquals(quote, writes.single().getValue("source_text").jsonPrimitive.content)
-            assertEquals(4, invocation)
+            assertEquals("抽血一律约早上第一个号", writes.single().getValue("text").jsonPrimitive.content)
+            assertEquals(2, invocation)
             // The same catalogue at every step, with the memory tools of a patient whose memory is on.
             assertEquals(1, offered.distinct().size)
             assertTrue(offered.first().containsAll(listOf("delegate_task", "remember", "recall_history", "forget_memory", "update_memory")))

@@ -368,7 +368,7 @@ class CapsuleController(
                 combine(r.state, r.takeoverStage, r.activities, r.displayId, r.webOpen) { s, st, acts, display, web ->
                     // Super-Line: Use the public task label in the floating view.
                     val task = (context.applicationContext as MikaApp).managedPersonalTask(r.conversationId)
-                    val goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title, it.goal) } ?: r.goal
+                    val goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title) } ?: r.goal
                     CapsuleRun(
                         r.key, r.conversationId, s, st, goal, exchange(r, s, acts).copy(goal = goal),
                         runId = r.runId.value, onScreen = display >= 0 || web,
@@ -851,7 +851,7 @@ class CapsuleController(
             val task = app.managedPersonalTask(id)
             past = turns.mapIndexed { i, turn ->
                 val shown = if (task != null && i == 0)
-                    turn.copy(userText = com.superline.core.personal.managedTaskTitle(task.title, task.goal)) else turn
+                    turn.copy(userText = com.superline.core.personal.managedTaskTitle(task.title)) else turn
                 PastTurn(shown, turn.runId?.let(placesOf::get).orEmpty())
             }
             rebuildThread()

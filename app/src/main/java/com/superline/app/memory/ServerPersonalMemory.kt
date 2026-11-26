@@ -9,7 +9,6 @@ import com.superline.core.personal.MemoryWrite
 import com.superline.core.personal.PersonalMemory
 import com.wangzan101.mika.core.cap.mcp.McpResult
 import com.wangzan101.mika.core.personal.PersonalMessage
-import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
@@ -47,18 +46,13 @@ internal class ServerPersonalMemory(
         val identity = owner() ?: return MemoryWrite(MemoryStage.Unavailable, unavailable)
         val content = bounded(text.trim(), 200)
         if (content.isBlank()) return MemoryWrite(MemoryStage.Clarify, "没听出要记什么。")
-        val source = memorySource(users) ?: return MemoryWrite(MemoryStage.Clarify, "你想让我记哪件事？")
-        val quote = safeConfirmationText(source.text)
-        if (quote.codePointCount(0, quote.length) > 200) return MemoryWrite(MemoryStage.Clarify, "太长了，一次说一件要记的事就行。")
-        val actual = preference(quote)
-        val requested = preference(content)
-        if (!related(actual, requested)) return MemoryWrite(MemoryStage.Clarify, "这和你刚才说的对不上，你想让我记哪件事？")
-        if (negation.containsMatchIn(actual) != negation.containsMatchIn(requested)) {
-            return MemoryWrite(MemoryStage.Clarify, "这和你说的意思反了，你是要还是不要？")
-        }
-        if (conflictingSchedule(actual, requested)) {
-            return MemoryWrite(MemoryStage.Clarify, "时间和你说的反了，你想要哪个时间？")
-        }
+        // What to remember, and whether the patient asked for it, is the model's call (it calls remember with the
+        // line). The app only attaches the patient's own recent words as the source; the service validates the rest.
+        val said = users.filter { it.role == "user" && it.taskId == null && !it.error }.takeLast(2)
+        val source = said.lastOrNull() ?: return MemoryWrite(MemoryStage.Clarify, "你想让我记哪件事？")
+        // The service bounds source_text at 200 code points: the last two messages when they fit, else the latest one.
+        val both = safeConfirmationText(said.joinToString("\n") { it.text.trim() }.trim())
+        val quote = if (both.codePointCount(0, both.length) <= 200) both else bounded(source.text.trim(), 200)
         val legacyId = UUID.nameUUIDFromBytes("$identity\n${source.id}\n$content".toByteArray())
         if (!enabled() || owner() != identity) return MemoryWrite(MemoryStage.Unavailable, unavailable)
         val arguments = buildJsonObject {
@@ -204,93 +198,8 @@ internal class ServerPersonalMemory(
         return clean.substring(0, clean.offsetByCodePoints(0, count))
     }
 
-    private fun memorySource(messages: List<PersonalMessage>): PersonalMessage? {
-        val users = messages.filter { it.role == "user" && it.taskId == null && !it.error }.takeLast(2)
-        val latest = users.lastOrNull() ?: return null
-        val previous = users.getOrNull(0)?.takeUnless { it.id == latest.id }
-        if (negativeRequest.containsMatchIn(latest.text)) return null
-        val acknowledged = acknowledgement.containsMatchIn(latest.text)
-        val candidate = when {
-            (acknowledged || explicitRequest.containsMatchIn(latest.text)) && preference(latest.text).isNotBlank() -> latest
-            acknowledged || explicitRequest.containsMatchIn(latest.text) -> previous
-            else -> previous?.takeIf { explicitRequest.containsMatchIn(it.text) || acknowledgement.containsMatchIn(it.text) }
-        }
-        return candidate?.takeUnless {
-            negativeRequest.containsMatchIn(it.text) || preference(it.text).isBlank()
-        }
-    }
-
-    private fun preference(words: String): String {
-        var text = Normalizer.normalize(words, Normalizer.Form.NFKC).lowercase().trim()
-        text = acknowledgement.replaceFirst(text, "")
-        text = filler.replace(explicitRequest.replace(text, ""), "")
-        for ((pattern, replacement) in synonyms) text = pattern.replace(text, replacement)
-        return text.trim { !it.isLetterOrDigit() }
-    }
-
-    private fun related(actual: String, requested: String): Boolean {
-        if (actual == requested) return actual.isNotBlank()
-        val mentioned = procedure.findAll(actual).map { it.value }.toSet()
-        if (mentioned.isNotEmpty() && procedure.findAll(requested).any { it.value !in mentioned }) return false
-        fun subject(text: String) = scheduleWords.replace(negation.replace(text, " "), " ")
-        val sourceSubject = subject(actual)
-        val requestedSubject = subject(requested)
-        if (sourceSubject.none(Char::isLetterOrDigit) && requestedSubject.none(Char::isLetterOrDigit) &&
-            scheduleChoices.any { it.containsMatchIn(actual) && it.containsMatchIn(requested) }) return true
-
-        fun anchors(text: String): Set<String> {
-            return words.findAll(text).flatMap { match ->
-                val word = match.value
-                if (word.length > 2 && match.groups[1] != null) word.windowed(2).asSequence() else sequenceOf(word)
-            }.toSet()
-        }
-        // Shared scheduling words alone do not link two different procedures.
-        val source = anchors(sourceSubject.takeIf { it.any(Char::isLetterOrDigit) } ?: actual)
-        return anchors(requestedSubject.takeIf { it.any(Char::isLetterOrDigit) } ?: requested).any(source::contains)
-    }
-
-    private fun conflictingSchedule(actual: String, requested: String): Boolean {
-        return scheduleChoices.any { choices ->
-            fun scopes(text: String) = clauseBreak.split(text).flatMap { clause ->
-                choices.findAll(clause).map { match ->
-                    val choice = match.value.takeUnless { it.startsWith("第") } ?: "其他号次"
-                    choice to negation.containsMatchIn(clause.take(match.range.first))
-                }
-            }.toSet()
-            val source = scopes(actual)
-            val draft = scopes(requested)
-            val sourceChoices = source.map { it.first }.toSet()
-            val draftChoices = draft.map { it.first }.toSet()
-            source.any { (choice, negative) -> (choice to !negative) in draft && (choice to negative) !in draft } ||
-                sourceChoices.isNotEmpty() && draftChoices.isNotEmpty() && sourceChoices.intersect(draftChoices).isEmpty()
-        }
-    }
-
     private companion object {
         const val unavailable = "这会儿想不起来，等会儿再问我。"
         const val disabled = "你关了「让小茵记住聊过的事」，在「我的记忆」页底下能打开。"
-        val explicitRequest = Regex("帮我记(?:住|一下|下来)?|记住|记一下|记下来|别忘|\\bremember\\b", RegexOption.IGNORE_CASE)
-        val negativeRequest = Regex("(?:不要|别|不用|无需)\\s*(?:再|帮我)?记|\\b(don't|do not) remember\\b", RegexOption.IGNORE_CASE)
-        val acknowledgement = Regex("""^(?:对的?|是的|没错)(?:[\p{P}\s]+|$)""")
-        val filler = Regex("""以后|今后|往后|一律|每次|都(?=约|预约|安排|要|选|用|去|在|喝|吃)|^请|^的|^(?:我|了)(?=[\p{P}\s]*$)""")
-        val synonyms = listOf(
-            Regex("采血|验血") to "抽血",
-            Regex("注射") to "打针",
-            Regex("看复诊|回诊") to "复诊",
-            Regex("早晨|清早|上午|清晨|一早") to "早上",
-            Regex("午后") to "下午",
-            Regex("傍晚|夜间") to "晚上",
-            Regex("第(?:一|1)个?(?:预约)?(?:号|时段)|首个?(?:号|时段)|最早的?(?:号|时段)") to "首号",
-            Regex("最后一个?(?:号|时段)|最晚的?(?:号|时段)") to "末号",
-        )
-        val negation = Regex("""不(?!锈钢|过|错|妨)|别(?!的|人)|避免|拒绝|没有|没|\b(?:no|not|never|don't)\b""")
-        val clauseBreak = Regex("""[，,。；;！？!?、\n\r]+""")
-        val scheduleChoices = listOf(
-            Regex("早上|下午|晚上"),
-            Regex("""首号|末号|第[二三四五六七八九十\d]+个?(?:号|时段)"""),
-        )
-        val procedure = Regex("抽血|打针|复诊|尿检|核磁|超声|(?<![a-z])ct(?![a-z])")
-        val scheduleWords = Regex("""预约|挂号|约|安排|喜欢|偏好|选|早上|下午|晚上|首号|末号|\b(?:prefer|like|book|schedule|first|last|morning|afternoon|evening)\b|(?:我|在|的)""")
-        val words = Regex("""(\p{IsHan}+)|[a-z0-9]+""")
     }
 }

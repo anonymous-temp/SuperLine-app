@@ -763,7 +763,7 @@ class TaskService : Service() {
         // Super-Line: Personal delegation has a separate notification title.
         val goal = run.triggerCondition ?: run.goal
         val title = (application as com.wangzan101.mika.MikaApp).managedPersonalTask(run.conversationId)?.let {
-            com.superline.core.personal.managedTaskTitle(it.title, it.goal)
+            com.superline.core.personal.managedTaskTitle(it.title)
         } ?: ScreenCopy.plain(goal)
         val b = Notification.Builder(this, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
