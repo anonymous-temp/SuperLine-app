@@ -334,7 +334,9 @@ class SuperlineClient(
 
         /** A request the server will refuse again unchanged; authentication and throttling stay retryable. */
         fun permanentRejection(status: Int) = status in 400..499 && status !in setOf(401, 403, 408, 425, 429)
-        val modelCapabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 32_768, reasoning = false)
+        // DeepSeek flash takes far more than this; at 32k the fixed prompt alone neared the compaction line, so every
+        // phone step folded away the page it had just read and multi-page tasks went round in circles.
+        val modelCapabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 131_072, reasoning = false)
     }
 }
 
