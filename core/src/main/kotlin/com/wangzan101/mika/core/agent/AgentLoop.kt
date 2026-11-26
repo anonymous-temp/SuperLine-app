@@ -1106,6 +1106,20 @@ class AgentLoop(
             // 收尾模型也可能正在生成时收到插话。最多重答两次，其余交给下一任务。
             if (attempt < 2 && keepFinished(history, inbox)) return@repeat
             if (call == null) {
+                // Super-Line: a closeout reply that reached for one more read (or said nothing) gets one more round with
+                // the reads refused, so what it already collected is still handed over (shot 11-26: a whole clinic note
+                // read, then one more phone_observe in the closeout and the task ended failed with nothing).
+                if (closeout != Closeout.StepLimit && (calls.isNotEmpty() || text.isEmpty()) && reply.stopReason != StopReason.MaxTokens && attempt < 2) {
+                    if (calls.isNotEmpty()) history += Message(Role.Tool, calls.map {
+                        Part.ToolResult(it.id, buildJsonObject {
+                            put("ok", false)
+                            put("error", "closeout_no_more_actions")
+                            put("message", CLOSEOUT_ANSWER_NOW)
+                        }.toString(), isError = true)
+                    }, Author.Mika)
+                    else history += ctx.notice(Feedback["closeout_source"], CLOSEOUT_ANSWER_NOW)
+                    return@repeat
+                }
                 if (calls.isNotEmpty() || text.isEmpty() || reply.stopReason == StopReason.MaxTokens) return StopRules.closeoutFailed(closeout, maxSteps)
                 return conclude(task, text, step, facts, history = null)!!
             }
@@ -1122,6 +1136,8 @@ class AgentLoop(
         /** Super-Line: The name of the inline progress block, which a model sometimes calls as a tool. */
         internal const val PROGRESS_PSEUDO_TOOL = "task_progress"
         internal const val PROGRESS_NOT_A_TOOL = "Progress noted. task_progress is not a tool: write the <task_progress> block in your reply text next to a real tool call, and call the next real tool now."
+        /** Super-Line: the closeout allows no more phone actions; the answer is what was already read. */
+        internal const val CLOSEOUT_ANSWER_NOW = "No more phone actions in this round. Answer now in text with everything you already read (quote it as shown), and say plainly what you could not get."
         const val STEER_MARKER = "<user_interjection>"
         const val DEFAULT_MAX_STEPS = 60
         /** 正常任务没有固定步数截止；显式步数预算只用于评测和指定上限的子任务。 */

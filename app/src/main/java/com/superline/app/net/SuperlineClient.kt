@@ -224,8 +224,20 @@ class SuperlineClient(
         }) else models
     }
 
-    internal suspend fun get(path: String, query: Pair<String, String>? = null): JsonObject =
-        apiHttp.newCall(request(path, query).build()).read(::jsonBody)
+    /** A read has no side effect, so a dropped connection (not an HTTP error) is tried twice more. */
+    internal suspend fun get(path: String, query: Pair<String, String>? = null): JsonObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return apiHttp.newCall(request(path, query).build()).read(::jsonBody)
+            } catch (e: SuperlineHttpError) {
+                throw e
+            } catch (e: IOException) {
+                if (++attempt > 2) throw e
+                kotlinx.coroutines.delay(400L * attempt)
+            }
+        }
+    }
 
     internal suspend fun post(path: String, body: JsonObject): JsonObject =
         apiHttp.newCall(jsonPost(path, body)).read(::jsonBody)

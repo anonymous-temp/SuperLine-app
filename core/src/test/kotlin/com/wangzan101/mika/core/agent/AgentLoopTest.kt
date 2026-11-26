@@ -870,6 +870,21 @@ class AgentLoopTest {
         assertTrue(m.requests.last().flatMap { it.parts }.filterIsInstance<Part.Text>().any { "no new content" in it.text })
     }
 
+    @Test fun noNewDataCloseoutThatReachesForOneMoreReadStillHandsOverTheAnswer() = runTest {
+        val sink = object : RunSink { override fun event(e: RunEvent) {} }
+        val m = FakeModel(
+            tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
+            tools(call("phone_observe")), tools(call("phone_observe")), tools(call("phone_observe")),
+            tools(call("phone_observe")), // the closeout: one more read instead of the answer
+            finish(),
+        )
+        val end = AgentLoop(m, toolDispatcher(FakeScreen()), "BASE", sink = sink).run("把手机亮度设置为最高")
+        com.wangzan101.mika.core.testing.assertAnswered(DONE, end)
+        assertEquals(9, m.requests.size)
+        val refused = m.requests.last().flatMap { it.results() }
+        assertTrue(refused.toString(), refused.any { "closeout_no_more_actions" in it.content })
+    }
+
     @Test fun runningStateCarriesStepAndNote() = runTest {
         val seen = mutableListOf<TaskState>()
         lateinit var l: AgentLoop
