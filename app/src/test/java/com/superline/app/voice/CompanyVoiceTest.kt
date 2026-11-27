@@ -141,6 +141,15 @@ class CompanyVoiceTest {
     private suspend fun ReceiveChannel<SpeechEvent>.expectEnd() =
         assertTrue(withTimeout(3_000) { receiveCatching().isClosed })
 
+    @Test fun installationCredentialsStayOnTheTlsApiOrigin() {
+        val base = "https://app.test"
+        val path = "/inputbase/voice-input/realtime"
+        assertEquals("Bearer fixture", CompanyVoiceConfig.installationHeaders("wss://app.test$path", base) { "fixture" }["Authorization"])
+        listOf("wss://other.test$path", "wss://app.test:8443$path", "ws://app.test$path", "wss://app.test/other").forEach {
+            assertTrue(CompanyVoiceConfig.installationHeaders(it, base) { error("credential accessed") }.isEmpty())
+        }
+    }
+
     @Test fun socketUsesBootstrapUrlWithoutCredentials() = withServer {
         val voice = JsonObject(mapOf("realtime_url" to JsonPrimitive(url), "finish_timeout_s" to JsonPrimitive(12)))
         val body = Json.parseToJsonElement(server.bootstrap()).jsonObject
@@ -188,7 +197,8 @@ class CompanyVoiceTest {
             assertNull(CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = url)))
         }
         assertNull(CompanyVoiceConfig.from(null))
-        assertEquals(30_000L, CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "ws://example.com/inputbase/voice-input/realtime"))?.finishTimeoutMs)
+        assertNull(CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "ws://example.com/inputbase/voice-input/realtime")))
+        assertEquals(30_000L, CompanyVoiceConfig.from(ManagedVoice(realtimeUrl = "wss://example.com/inputbase/voice-input/realtime"))?.finishTimeoutMs)
         assertEquals(
             SpeechEngineSpec.Unavailable(SpeechEngineSpec.Why.CompanyNotConfigured),
             SpeechResolver.resolve(SpeechChoice.Company, SystemCapability(available = true, onDevice = true), emptyList()),
