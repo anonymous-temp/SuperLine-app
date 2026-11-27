@@ -1,5 +1,6 @@
 package com.wangzan101.mika.media
 
+import com.superline.app.Product
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -56,8 +57,8 @@ class ShareFileExporter(private val context: Context) {
         val resolver = context.contentResolver
         val args = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.MediaColumns.IS_PENDING} = 1 AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("$DIRECTORY/%", context.packageName))
+                "${MediaStore.MediaColumns.IS_PENDING} = 1 AND (${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?) AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("$DIRECTORY/%", "Download/Mika/share/%", context.packageName))
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
         }
         val ids = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID), args, null)?.use { c ->
@@ -69,7 +70,7 @@ class ShareFileExporter(private val context: Context) {
     private fun extensionOf(mime: String): String = shareExtension(mime)
 
     private companion object {
-        const val DIRECTORY = "Download/Mika/share"
+        val DIRECTORY: String get() = "Download/${Product.installedName}/share"
     }
 }
 

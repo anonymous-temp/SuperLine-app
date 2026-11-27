@@ -259,6 +259,7 @@ class SuperlineClient(
     }
 
     internal fun downloadUrl(raw: String): String {
+        require(raw.isNotBlank())
         val url = origin.resolve(raw) ?: error("Invalid release URL")
         require(url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty())
         require(url.isHttps || (url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port))

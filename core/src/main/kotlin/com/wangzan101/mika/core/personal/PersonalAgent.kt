@@ -794,6 +794,7 @@ class PersonalAgent(
             }
         } catch (e: TimeoutCancellationException) { /* Raw history remains searchable. */
         } catch (e: CancellationException) { throw e
+        } catch (e: ModelError.ManagedDailyBudgetExhausted) { throw e
         } catch (_: Exception) { /* Retry compacting next turn; never delete original messages. */ }
     }
 

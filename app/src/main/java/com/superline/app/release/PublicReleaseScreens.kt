@@ -3,6 +3,7 @@ package com.superline.app.release
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -102,7 +103,9 @@ internal fun LegalViewer(release: PublicRelease, document: LegalDocument, onClos
                                 settings.blockNetworkLoads = true
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = false
-                                webViewClient = WebViewClient()
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+                                }
                                 loadDataWithBaseURL(null, content, "text/html", "UTF-8", null)
                             }
                         },
@@ -170,6 +173,7 @@ private fun LegalConsentDialog(release: PublicRelease, version: String) {
     var checked by rememberSaveable(version) { mutableStateOf(false) }
     var document by rememberSaveable(version) { mutableStateOf<LegalDocument?>(null) }
     val close = { release.defer(version) }
+    val context = LocalContext.current
     val open = document
     if (open != null) {
         LegalViewer(release, open) { document = null }
@@ -179,7 +183,13 @@ private fun LegalConsentDialog(release: PublicRelease, version: String) {
             title = { Text("用户协议和隐私政策已更新") },
             text = { ConsentCheckbox(checked, { checked = it }, { document = it }) },
             dismissButton = { TextButton(close) { Text("以后再说") } },
-            confirmButton = { TextButton({ release.accept(version) }, enabled = checked) { Text("确认") } },
+            confirmButton = {
+                TextButton({
+                    if (runCatching { release.accept(version) }.isFailure) {
+                        Toast.makeText(context, "无法保存，请重试。", Toast.LENGTH_SHORT).show()
+                    }
+                }, enabled = checked) { Text("确认") }
+            },
         )
     }
 }
