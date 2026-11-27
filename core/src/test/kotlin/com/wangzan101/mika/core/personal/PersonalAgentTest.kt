@@ -246,7 +246,10 @@ class PersonalAgentTest {
         agent.send("帮我查一下手机的安卓版本")
         runCurrent()
         val task = store.state.value.tasks.single()
-        assertEquals(goal, actions.started.single().second)
+        val instruction = actions.started.single().second
+        assertTrue(instruction.contains("帮我查一下手机的安卓版本"))
+        assertTrue(instruction.endsWith(goal))
+        assertEquals(goal, task.goal)
         assertEquals("查看安卓版本", actions.titles.single())
         assertEquals(actions.titles.single(), task.title)
         assertEquals("查看安卓版本", store.state.value.messages.single { it.role == "task" }.text)

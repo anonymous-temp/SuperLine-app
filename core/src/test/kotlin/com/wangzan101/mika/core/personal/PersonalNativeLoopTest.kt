@@ -117,7 +117,11 @@ class PersonalNativeLoopTest {
         assertEquals(goal, task.goal)
         assertEquals("看看手机上好玩的", task.title)
         assertEquals(store.state.value.messages.single { it.role == "user" }.id, task.sourceId)
-        assertEquals(listOf(Triple(task.conversationId, goal, "看看手机上好玩的")), actions.started)
+        val (thread, instruction, title) = actions.started.single()
+        assertEquals(task.conversationId, thread)
+        assertTrue(instruction.contains(ownerWordings.first()))
+        assertTrue(instruction.endsWith(goal))
+        assertEquals(task.title, title)
         // The chat follows the latest task that has not ended: its steps and small window are shown from this record.
         assertFalse(task.terminal)
         assertEquals(task, store.state.value.tasks.lastOrNull { !it.terminal })
