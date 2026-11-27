@@ -23,10 +23,10 @@ class PatientChromeScanTest {
      * card of the patient layer hands its words to 小茵's chat, so it still has no "new chat" of its own.
      */
     @Test fun patientDrawerKeepsNewChatAndTheRecentListTheFloatingCardHasNoNewChat() {
-        assertTrue(src("com/wangzan101/mika/capsule/CapsuleCardContent.kt").contains("card.conversationId != null && !medicalLayer"))
-        val drawer = src("com/wangzan101/mika/ui/ChatDrawer.kt")
+        assertTrue(src("com/wangzan101/mika/capsule/CapsuleCardFrames.kt").contains("card.conversationId != null && !medicalLayer"))
+        val drawer = src("com/wangzan101/mika/chat/ui/ChatDrawer.kt")
         assertTrue(drawer.contains("if (sections.recent.isNotEmpty()) {"))
-        assertTrue(drawer.contains("onNew?.takeIf { !searchActive && !selecting && !archivedView }"))
+        assertTrue(drawer.contains("if (!searchActive && !selecting && !archivedView) NewConversationButton"))
         assertFalse(drawer.contains("sections.recent.isNotEmpty() && !medical"))
     }
 }

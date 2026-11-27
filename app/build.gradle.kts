@@ -49,19 +49,30 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     val wordmark = Regex("(?i)Mika|米卡|мика|میکا")
     val webUrl = Regex("https?://[^\\s<]+")
     val stringElement = Regex("(<(?:string|item)\\b[^>]*>)([^<]*)(</(?:string|item)>)")
+    val assistantKeys = setOf(
+        "voicecall_title", "voicecall_status_speaking", "capsule_talk", "capsule_desc_running",
+        "capsule_desc_other", "capsule_asks", "card_back_to_mika", "card_zoom_hint",
+        "card_hint_answer", "task_notif_title", "notif_result_title", "notif_preparing",
+        "skill_learned", "gate_user_on_page", "chat_empty_prompt",
+    )
     filesMatching("values*/strings*.xml") {
+        val usePlainChinese = path.startsWith("values-zh/") && name != "strings_calls.xml"
+        val resourceName = Regex("name=\"([^\"]+)\"")
         filter { line: String ->
             stringElement.replace(line) { element ->
                 val (start, content, end) = element.destructured
-                val assistant = start.contains("name=\"voicecall_title\"") ||
-                    start.contains("name=\"voicecall_status_speaking\"") ||
-                    start.contains("name=\"personal_")
-                val brand = if (assistant) "小茵" else "Super-Line"
+                val key = resourceName.find(start)?.groupValues?.get(1)
+                val brand = if (key in assistantKeys || key?.startsWith("personal_") == true) "小茵" else "Super-Line"
                 val urls = webUrl.findAll(content).map { it.range }.toList()
                 val translated = wordmark.replace(content) { name ->
                     if (urls.any { name.range.first in it }) name.value else brand
                 }
-                start + translated + end
+                val copy = if (!usePlainChinese) translated else when (key) {
+                    "chat_empty_prompt" -> "想让小茵帮你做什么？"
+                    "drawer_personal" -> "和小茵聊天"
+                    else -> translated.replace("您", "你").replace("演示", "示例")
+                }
+                start + copy + end
             }
         }
     }

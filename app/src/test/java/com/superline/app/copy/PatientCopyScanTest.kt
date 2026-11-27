@@ -23,7 +23,7 @@ class PatientCopyScanTest {
         .filterNot { "replace(\"您" in it || Regex("Regex\\(\"").containsMatchIn(it) }
         .flatMap { line -> literal.findAll(line).map { it.groupValues[1] }.toList() }
 
-    private fun zhFile(name: String) = projectRoot().resolve("app/src/main/res/values-zh/$name").readText()
+    private fun zhFile(name: String) = projectRoot().resolve("app/build/generated/superline/main-res/values-zh/$name").readText()
 
     @Test fun patientLayerLiteralsHaveNoBannedWordsHonorificOrInternalTerms() {
         val bad = layerSources().flatMap { file ->
@@ -72,7 +72,7 @@ class PatientCopyScanTest {
     }
 
     @Test fun chineseResourcesUseNiNotNinExceptTheCallPages() {
-        val dir = projectRoot().resolve("app/src/main/res/values-zh")
+        val dir = projectRoot().resolve("app/build/generated/superline/main-res/values-zh")
         val bad = dir.listFiles().orEmpty().filter { it.name.startsWith("strings") && it.name != "strings_calls.xml" && "您" in it.readText() }.map { it.name }
         assertTrue(bad.toString(), bad.isEmpty())
     }
@@ -103,8 +103,8 @@ class PatientCopyScanTest {
     }
 
     @Test fun exampleTitlesMatchTheirTexts() {
-        val chat = zhFile("strings_chat.xml")
-        assertTrue("GitHub" !in chat && "小红书" !in chat)
+        val emptyChat = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/chat/ui/ChatEmptyState.kt").readText()
+        assertTrue("featured?.takeIf { !managed" in emptyChat)
     }
 
     private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
@@ -130,7 +130,7 @@ class PatientCopyScanTest {
 
     @Test fun datesAreMadePlainWhereTheyAreShown() {
         val root = projectRoot().resolve("app/src/main/java")
-        val shown = listOf("com/superline/app/confirm/ConfirmCard.kt", "com/superline/app/cards/SuperlineCardContent.kt", "com/wangzan101/mika/ui/PersonalAgentScreen.kt")
+        val shown = listOf("com/superline/app/confirm/ConfirmCard.kt", "com/superline/app/cards/SuperlineCardContent.kt", "com/wangzan101/mika/personal/ui/PersonalAgentScreen.kt")
         for (file in shown) assertTrue(file, root.resolve(file).readText().contains("PatientDates.plain"))
     }
 }

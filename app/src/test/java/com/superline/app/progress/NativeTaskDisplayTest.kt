@@ -131,8 +131,8 @@ class NativeTaskDisplayTest {
     @Test fun taskDisplayCodeDoesNotReadTheMedicalLayer() {
         val mika = projectRoot().resolve("app/src/main/java/com/wangzan101/mika")
         val display = listOf(
-            "ui/ChatViewModel.kt", "ui/RunTimelineViewModel.kt", "ui/RunTimelineScreen.kt", "ui/TaskPlaybackScreen.kt",
-            "ui/TaskReportViewModel.kt", "ui/BrowserPageAsk.kt", "ui/PersonalTaskLive.kt", "ui/AgentPip.kt",
+            "chat/ui/ChatViewModel.kt", "task/ui/RunTimelineViewModel.kt", "task/ui/RunTimelineScreen.kt", "task/ui/TaskPlaybackScreen.kt",
+            "task/ui/TaskReportViewModel.kt", "browser/ui/BrowserPageAsk.kt", "ui/PersonalTaskLive.kt", "chat/ui/AgentPip.kt",
             "capsule/CapsuleModel.kt", "personal/PersonalSystemText.kt",
         )
         for (name in display) {

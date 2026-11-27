@@ -31,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -90,6 +92,7 @@ internal fun Header(title: String, sub: String, actions: CardActions, handle: Mo
 internal fun IdleHeader(card: CardView.Chat, actions: CardActions, handle: Modifier) {
     val c = MikaTheme.colors
     val continuing = !card.fresh && card.conversationId != null
+    val medicalLayer by com.superline.app.MedicalLayer.observe(LocalContext.current).collectAsState()
     Row(handle.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MikaLogo(28.dp, corner = 14.dp)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -97,7 +100,8 @@ internal fun IdleHeader(card: CardView.Chat, actions: CardActions, handle: Modif
                 if (continuing) tr(R.string.card_continuing, card.title.orEmpty().let(ScreenCopy::plain).let { if (it.length > TITLE_MAX) it.take(TITLE_MAX) + "…" else it }) else CardCopy.NEW_CHAT,
                 Modifier.weight(1f, fill = false), style = Title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (card.conversationId != null) {
+            // Super-Line: Start personal conversations in the app, where their tools and memory are scoped.
+            if (card.conversationId != null && !medicalLayer) {
                 Text(" · ", style = Sub, color = c.ink3)
                 TextLink(if (continuing) CardCopy.NEW_CHAT else CardCopy.CONTINUE_LAST) { actions.freshChat(continuing) }
             }
