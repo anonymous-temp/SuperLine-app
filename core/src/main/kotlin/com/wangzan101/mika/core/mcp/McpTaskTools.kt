@@ -36,7 +36,7 @@ class McpTaskTools(
     data class Tool(val name: String, val description: String, val schema: JsonObject, val readOnly: Boolean)
 
     val tools: List<Tool> = listOf(
-        Tool(RUN, "Hand Super-Line a task to do on the Android phone. Super-Line runs its own agent on the phone (apps, web, files) " +
+        Tool(RUN, "Hand superline a task to do on the Android phone. superline runs its own agent on the phone (apps, web, files) " +
             "and records the task in a conversation the user can see in the app. Returns a task_id right away; " +
             "follow it with mika_wait_task. Payments and confirmations are never approved over MCP.",
             schema(required = listOf("goal")) {
@@ -47,7 +47,7 @@ class McpTaskTools(
                 }
                 putJsonObject("conversation") {
                     put("type", "string")
-                    put("description", "Optional: continue a conversation returned by an earlier task so Super-Line keeps its context.")
+                    put("description", "Optional: continue a conversation returned by an earlier task so superline keeps its context.")
                 }
             }, readOnly = false),
         Tool(STATUS, "Current state of a task: status, latest progress note, the question it is waiting on, or the final answer.",
@@ -61,7 +61,7 @@ class McpTaskTools(
                     put("description", "Longest wait in seconds.")
                 }
             }, readOnly = true),
-        Tool(ANSWER, "Answer the question Super-Line asked in this task (status waiting_for_answer). " +
+        Tool(ANSWER, "Answer the question superline asked in this task (status waiting_for_answer). " +
             "Cannot approve payments, confirmations or steps handed to the user; those stay on the phone.",
             schema(required = listOf("task_id", "text")) {
                 taskIdProp()
@@ -161,7 +161,7 @@ class McpTaskTools(
         RemoteStatus.describe(task).forEach { (k, v) -> put(k, v) }
         when (RemoteStatus.of(task.state)) {
             RemoteStatus.WAITING_ON_PHONE -> put("note", ON_PHONE_NOTE)
-            RemoteStatus.WAITING_FOR_ANSWER -> put("note", "Super-Line is asking a question. Reply with mika_answer; the user can also answer on the phone.")
+            RemoteStatus.WAITING_FOR_ANSWER -> put("note", "superline is asking a question. Reply with mika_answer; the user can also answer on the phone.")
         }
     }
 
@@ -198,7 +198,7 @@ class McpTaskTools(
         const val MAX_GOAL = RemoteTaskService.MAX_GOAL
         const val MAX_ANSWER = RemoteTaskService.MAX_ANSWER
         private const val ON_PHONE_NOTE = "This step needs the user on the phone and cannot be answered over MCP. " +
-            "Super-Line has shown its usual notification there; keep waiting with mika_wait_task or cancel the task."
+            "superline has shown its usual notification there; keep waiting with mika_wait_task or cancel the task."
 
         fun newConversation(): String = RemoteTaskService.newConversation()
         fun isConversation(id: String): Boolean = RemoteTaskService.isConversation(id)

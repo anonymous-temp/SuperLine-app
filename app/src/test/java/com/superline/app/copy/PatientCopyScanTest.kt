@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Scans patient-visible copy in the Super-Line layer for banned words, the polite "您", internal words and the old assistant name. */
+/** Scans patient-visible copy in the superline layer for banned words, the polite "您", internal words and the old assistant name. */
 class PatientCopyScanTest {
     private val banned = Regex("[\u5c9b\u5cf6]|\u5c0f\u6ee1|\u6f14\u793a|\\b(?:island|mingri)\\b", RegexOption.IGNORE_CASE)
     private val internal = Regex("回执|复验|云端|Token|同步|模拟医院")
@@ -89,14 +89,14 @@ class PatientCopyScanTest {
         val capsule = zhFile("strings_capsule.xml")
         for (key in listOf("capsule_talk", "capsule_desc_running", "capsule_desc_other", "capsule_asks", "card_back_to_mika", "card_zoom_hint", "card_hint_answer")) {
             val value = Regex("name=\"$key\">([^<]*)<").find(capsule)?.groupValues?.get(1).orEmpty()
-            assertTrue("$key: $value", value.isNotEmpty() && "Super-Line" !in value && "小茵" in value)
+            assertTrue("$key: $value", value.isNotEmpty() && "superline" !in value && "superline" in value)
         }
         val chat = zhFile("strings_chat.xml")
-        assertTrue("想让小茵帮你做什么？" in chat && "和小茵聊天" in chat)
+        assertTrue("想让superline帮你做什么？" in chat && "和superline聊天" in chat)
         val task = zhFile("strings_task.xml")
         for (key in listOf("task_notif_title", "notif_result_title", "notif_preparing", "skill_learned", "gate_user_on_page")) {
             val value = Regex("name=\"$key\">([^<]*)<").find(task)?.groupValues?.get(1).orEmpty()
-            assertTrue("$key: $value", "Super-Line" !in value && "小茵" in value)
+            assertTrue("$key: $value", "superline" !in value && "superline" in value)
         }
         val medical = projectRoot().resolve("app/src/main/res/values/strings_superline_medical.xml").readText()
         assertTrue("设置手机操作" in medical && "手机已连好" in medical)

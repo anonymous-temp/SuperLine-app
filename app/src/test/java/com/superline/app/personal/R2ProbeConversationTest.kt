@@ -98,7 +98,7 @@ class R2ProbeConversationTest {
         assertEquals(Author.Mika, data.author)
         val text = (data.parts.single() as Part.Text).text
         assertTrue("服务端背景" in text && background in text)
-        assertTrue("已显示的小茵消息" in text && shown in text)
+        assertTrue("已显示的superline消息" in text && shown in text)
     }
 
     @Test fun patientOutboxPreservesPatientWordsAndAssistantRole() {
@@ -157,7 +157,7 @@ class R2ProbeConversationTest {
         }) { _, _ ->
             if (++step == 1) listOf(Part.ToolCall("c", name, args)) else listOf(Part.Text("我再核对一下。"))
         }
-        val clock = PersonalPromptContext("你叫小茵。", "") {
+        val clock = PersonalPromptContext("你叫superline。", "") {
             PersonalServerTime(LocalDate.parse("2026-11-18"), "本轮服务端日期：2026-11-18")
         }
         val agent = PersonalAgent(Store(), backgroundScope, { client }, actions, promptContext = clock, toolRegistry = registry)

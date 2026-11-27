@@ -377,7 +377,7 @@ class SuperlineClient(
     }
 }
 
-class SuperlineHttpError(val status: Int) : IOException("Super-Line request failed")
+class SuperlineHttpError(val status: Int) : IOException("superline request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
 fun singleUseConnections() = ConnectionPool(0, 1, TimeUnit.SECONDS)

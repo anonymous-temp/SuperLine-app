@@ -106,7 +106,7 @@ class RunTimelineViewModel(
      * 页面不为它一直按秒重读。
      */
     private val alive: (runId: String) -> Boolean = { false },
-    // Super-Line: A task handed off by the personal assistant is headed by its public name.
+    // superline: A task handed off by the personal assistant is headed by its public name.
     private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
 ) {
     fun load(): TimelineUi {

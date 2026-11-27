@@ -68,7 +68,7 @@ fun ProviderStore.proactiveTarget(): TriageTarget? =
  * [call] 是这次要发哪一种请求:回复上限跟着它定(见 [ProactiveModelSetup])。没有默认值:漏了它,回复长的那几种就会悄悄用上短上限。
  */
 fun ProviderStore.proactiveTargeted(call: ProactiveCall, session: ModelSession = ModelSession.fresh()): TargetedModel? {
-    // Super-Line: Account-scoped credentials and consent are bound to the same pinned proxy.
+    // superline: Account-scoped credentials and consent are bound to the same pinned proxy.
     managedModel?.let { connect ->
         return connect()?.let { managed ->
             TargetedModel(managed.target, managed.model.metered(managed.target.usageSource(UsagePurpose.Proactive), usage,
@@ -262,7 +262,7 @@ suspend fun ProviderStore.probe(
     model: String, endpoint: ModelEndpoint?, caps: Capabilities,
     providerId: String = "",
 ): ProbeResult {
-    // Super-Line: Provisioned credentials and endpoints are managed by the installation.
+    // superline: Provisioned credentials and endpoints are managed by the installation.
     if (managedModel != null) return ProbeResult.Failed(ModelError.BadResponse("模型由我们统一设好，这里不用改。"))
     val probeKey = apiKey?.let { KeyPoolManager.shared.parseKeys(it).firstOrNull() ?: it }
     val cfg = ProviderConfig(PROBE_ID, kind, baseUrl, model, caps.copy(toolCalls = true), providerId = providerId)
@@ -291,7 +291,7 @@ suspend fun ProviderStore.listModels(kind: ProviderConfig.Kind, baseUrl: String,
 
 /** 重新列一个已连接服务商的模型:用存着的 Key;订阅登录用访问令牌(快过期先换新的)。 */
 suspend fun ProviderStore.listModels(p: Provider): ModelListResult {
-    // Super-Line: Discover managed models only at the provisioned origin.
+    // superline: Discover managed models only at the provisioned origin.
     if (p.id == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
         val key = providerKey(p.id)?.takeIf(String::isNotBlank) ?: return ModelListResult.Failed(ListFailure.Auth)
         val client = runCatching {

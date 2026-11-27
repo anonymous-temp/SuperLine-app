@@ -20,7 +20,7 @@ class PatientChromeScanTest {
 
     /**
      * R14: the drawer offers a new conversation and lists the recent ones in every mode, as Mika does. The floating
-     * card of the patient layer hands its words to 小茵's chat, so it still has no "new chat" of its own.
+     * card of the patient layer hands its words to superline's chat, so it still has no "new chat" of its own.
      */
     @Test fun patientDrawerKeepsNewChatAndTheRecentListTheFloatingCardHasNoNewChat() {
         assertTrue(src("com/wangzan101/mika/capsule/CapsuleCardFrames.kt").contains("card.conversationId != null && !medicalLayer"))

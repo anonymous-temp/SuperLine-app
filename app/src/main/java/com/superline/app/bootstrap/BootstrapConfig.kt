@@ -28,7 +28,7 @@ data class BootstrapConfig(
     internal val personalPersona: String get() = medicalLayer?.persona?.takeIf(String::isNotBlank) ?: assistant.personaPrompt
 
     internal fun openingGreeting(): String = assistant.greeting
-        ?: "${patient.alias}，我是小茵。今天感觉怎么样？"
+        ?: "${patient.alias}，我是superline。今天感觉怎么样？"
 }
 
 @Serializable

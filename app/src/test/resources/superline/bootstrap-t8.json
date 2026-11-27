@@ -2,7 +2,7 @@
  "version": 2,
  "medical_layer": {
   "enabled": true,
-  "persona": "你是小茵，Super-Line 里的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒，也能看屏幕，按画面帮忙。明确要办的手机任务（…",
+  "persona": "你是 superline，用户的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒，也能看屏幕，按画面帮忙。明确要办的手机任务（…",
   "skills": [
    {
     "name": "continence-followup",
@@ -159,9 +159,9 @@
   "alias": "周叔"
  },
  "assistant": {
-  "name": "小茵",
+  "name": "superline",
   "persona_prompt": "…",
-  "greeting": "周叔，您好，我是小茵。您可以找我记打卡和化验、约检查，我也能记住您的习惯，帮您看看和您有关的新进展和试验。"
+  "greeting": "周叔，您好，我是superline。您可以找我记打卡和化验、约检查，我也能记住您的习惯，帮您看看和您有关的新进展和试验。"
  },
  "model": {
   "base_url": "https://85.189.66.192/v1",

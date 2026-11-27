@@ -317,7 +317,7 @@ class ActionExecutor(
 
     private suspend fun execute(s: Step, sub: SubActions?): ToolExecution {
         val call = if (s.offScreen && offScreen != null) offScreen.capTimeout(s.call, s.args) else s.call
-        // Super-Line: Clear model consent context from nested script, batch and replay steps.
+        // superline: Clear model consent context from nested script, batch and replay steps.
         return com.superline.core.mcp.withManagedAction(s.origin, approvalSettings.autonomous()) {
             val cap = s.origin.policy.actionCapMs
             if (cap == null) tools.execute(call, pass, s.origin.step, sub)

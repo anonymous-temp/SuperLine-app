@@ -53,7 +53,8 @@ class BrandResourcesTest {
                 val actual = arguments.findAll(value).map { it.value }.toList()
                 assertEquals("${relative.path}/$key", expected, actual)
                 assertFalse("${relative.path}/$key", upstream.containsMatchIn(url.replace(value, "")))
-                if (key == "app_name") assertEquals("Super-Line", value)
+                assertFalse("$relative/$key", "小茵" in value || "Super-Line" in value)
+                if (key == "app_name") assertEquals("superline", value)
             }
         }
     }

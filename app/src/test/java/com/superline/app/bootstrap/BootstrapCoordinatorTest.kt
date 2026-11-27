@@ -27,7 +27,7 @@ internal fun MockWebServer.bootstrap(
     greeting: String? = null,
 ) = """
     {"patient":{"id":"$patient","alias":"周叔"},
-     "assistant":{"name":"小茵","persona_prompt":"好好听他说话"${greeting?.let { ",\"greeting\":${JsonPrimitive(it)}" }.orEmpty()}},
+     "assistant":{"name":"superline","persona_prompt":"好好听他说话"${greeting?.let { ",\"greeting\":${JsonPrimitive(it)}" }.orEmpty()}},
      "model":{"base_url":"${loopbackUrl("/v1")}","api_key":"$FAKE_TOKEN","main":"$main","options":[]},
      "mcp":{"url":"${loopbackUrl("/mcp")}","bearer":"$FAKE_TOKEN","allow_lan_http":true,"trust_readonly":true},
      "pages":{"trajectory":"/m/trajectory","memory":"/m/memory","foryou":"/m/foryou"},
@@ -35,7 +35,7 @@ internal fun MockWebServer.bootstrap(
 """.trimIndent()
 
 class BootstrapCoordinatorTest {
-    private val fallbackGreeting = "周叔，我是小茵。今天感觉怎么样？"
+    private val fallbackGreeting = "周叔，我是superline。今天感觉怎么样？"
 
     private class Settings : BootstrapSettings {
         var record: BootstrapRecord? = null

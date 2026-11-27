@@ -31,7 +31,7 @@ sealed interface SpeechChoice {
     /** 不用语音输入。 */
     data object Off : SpeechChoice
 
-    // Super-Line: The endpoint is stored with bootstrap, never in the engine selection.
+    // superline: The endpoint is stored with bootstrap, never in the engine selection.
     data object Company : SpeechChoice
 
     /** 用某个服务商的某个模型转写,[method] 决定请求怎么发。 */
@@ -78,7 +78,7 @@ class SpeechSettings(
     private val _choice = MutableStateFlow(read())
     val choice: StateFlow<SpeechChoice> = _choice.asStateFlow()
 
-    // Super-Line: Opt-in connection diagnostics for the company service.
+    // superline: Opt-in connection diagnostics for the company service.
     var companyVoiceDebug: Boolean
         get() = prefs.getBoolean(COMPANY_DEBUG, false)
         set(value) { prefs.edit().putBoolean(COMPANY_DEBUG, value).apply() }

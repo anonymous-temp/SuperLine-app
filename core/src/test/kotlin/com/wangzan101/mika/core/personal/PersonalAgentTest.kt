@@ -92,7 +92,7 @@ class PersonalAgentTest {
         assertTrue(actions.revised.isEmpty())
     }
 
-    // Super-Line: Drive the overview through a real personal turn with a v2 catalogue and JSON text result.
+    // superline: Drive the overview through a real personal turn with a v2 catalogue and JSON text result.
     @Test fun overviewUsesOneReadWithoutOpeningMemoryAndAttachesOnlyResultCards() = runTest {
         val descriptors = listOf("health_overview", "patient_snapshot").map { name ->
             mcpToolDescriptor(Json.parseToJsonElement(
@@ -178,7 +178,7 @@ class PersonalAgentTest {
         agent.send("帮我约抽血")
         runCurrent()
         assertEquals(listOf("booking_propose", "booking_submit"), dispatched)
-        // Super-Line: The proposal comes from the tool and survives separately from model text.
+        // superline: The proposal comes from the tool and survives separately from model text.
         assertEquals("已提交预约。", store.state.value.messages.last().text)
         assertEquals(listOf("card_0123456789ab"), store.state.value.messages.last().cardIds)
     }
@@ -199,7 +199,7 @@ class PersonalAgentTest {
         assertTrue(store.state.value.messages.none { it.systemType != null })
     }
 
-    // Super-Line: A local lab receipt travels in the system prompt on the next patient turn.
+    // superline: A local lab receipt travels in the system prompt on the next patient turn.
     @Test fun labOutcomesAreDeduplicatedAndReachTheModelAsSystemContext() = runTest {
         val store = Store()
         var systemPrompt = ""
@@ -279,7 +279,7 @@ class PersonalAgentTest {
         assertTrue(store.state.value.tasks.single().delivered)
     }
 
-    // Super-Line: Drive a managed delegation through the model tool, store and Android port.
+    // superline: Drive a managed delegation through the model tool, store and Android port.
     @Test fun managedDelegationKeepsTheExecutionGoalSeparateFromTheTitle() = runTest {
         val store = Store()
         val actions = Actions()

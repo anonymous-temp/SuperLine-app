@@ -181,7 +181,7 @@ class ServerPersonalMemoryTest {
             val client = SuperlineClient(server.url("/").toString(), { "fake-device" })
             val turn = PersonalOutboxTurn("private-owner", "turn-fixed-123", listOf(
                 PersonalTurnPart("user", "我说的话", "2026-11-18T09:00:00+08:00"),
-                PersonalTurnPart("assistant", "小茵的回复", "2026-11-18T09:00:01+08:00"),
+                PersonalTurnPart("assistant", "superline的回复", "2026-11-18T09:00:01+08:00"),
             ))
             server.enqueue(MockResponse().setResponseCode(202).setBody("""{"accepted":true,"memory_unavailable":true}"""))
             assertFalse(client.submitTurn(turn))

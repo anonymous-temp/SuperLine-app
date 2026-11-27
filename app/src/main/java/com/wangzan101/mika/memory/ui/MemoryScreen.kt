@@ -132,7 +132,7 @@ fun MemoryScreen(
     onOpenWebSites: () -> Unit = {},
     routes: Int? = null,
     onOpenRoutes: () -> Unit = {},
-    // Super-Line: With the medical layer on, what is remembered lives on the server and is read on 我的记忆; this page keeps the skills.
+    // superline: With the medical layer on, what is remembered lives on the server and is read on 我的记忆; this page keeps the skills.
     medical: Boolean = false,
 ) {
     BackHandler(onBack = onBack)

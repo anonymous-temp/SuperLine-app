@@ -99,7 +99,7 @@ interface CardActions {
     /** 点了底部的输入框:这时浮层才改成能接收键盘。 */
     fun openInput()
     fun draft(text: String)
-    // Super-Line: Keep the last active caret for voice insertion.
+    // superline: Keep the last active caret for voice insertion.
     fun draft(text: String, cursor: Int) = draft(text)
     /** 发出输入框里的话(交给谁见 [CapsuleCards.input])。 */
     fun send()

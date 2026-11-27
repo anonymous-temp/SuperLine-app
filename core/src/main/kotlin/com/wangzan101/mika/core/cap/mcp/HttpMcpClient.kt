@@ -34,7 +34,7 @@ import kotlin.coroutines.resumeWithException
 
 /** 连接外部 MCP server 失败(网络、HTTP、JSON-RPC 或协议不匹配)。消息不包含令牌/请求头。 */
 class McpClientException(message: String, cause: Throwable? = null,
-    // Super-Line: Reconnect only for expired sessions and transport failures.
+    // superline: Reconnect only for expired sessions and transport failures.
     val reconnect: Boolean = false,
 ) : Exception(message, cause)
 
@@ -100,7 +100,7 @@ class HttpMcpEndpoint private constructor(
                 put("arguments", arguments)
             }, oneShot = true, carriesConfirmation = "confirm_token" in arguments)
         } catch (e: McpClientException) {
-            // Super-Line: Managed reads can refresh a disconnected session once.
+            // superline: Managed reads can refresh a disconnected session once.
             return McpResult(e.message.orEmpty(), isError = true, transportFailure = e.reconnect)
         } catch (e: IOException) {
             return McpResult("MCP server request failed: ${e.message ?: e.javaClass.simpleName}", isError = true, transportFailure = true)
@@ -220,7 +220,7 @@ class HttpMcpEndpoint private constructor(
             http: OkHttpClient = OkHttpClient(),
             headers: Map<String, String> = emptyMap(),
             timeoutSec: Int = 60,
-            clientName: String = "Super-Line",
+            clientName: String = "superline",
             clientVersion: String = "1",
             protocolVersion: String = PROTOCOL_VERSION,
         ): Result<HttpMcpEndpoint> = runCatching {

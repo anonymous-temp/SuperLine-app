@@ -42,10 +42,10 @@ class OpenAiCompatModel(
     private val headers: Map<String, String> = emptyMap(),
     /** 用户选的思考强度(`reasoning_effort`);null 不发。 */
     private val reasoningEffort: String? = null,
-    // Super-Line: An apparently clean EOF can still truncate a buffered tool call.
+    // superline: An apparently clean EOF can still truncate a buffered tool call.
     private val allowUnterminatedBufferedSse: Boolean = true,
     private val keySupplier: (() -> String?)? = null,
-    // Super-Line: The managed proxy can attach an installation-wide stop to an HTTP error.
+    // superline: The managed proxy can attach an installation-wide stop to an HTTP error.
     private val managedError: ((status: Int, body: String) -> ModelError?)? = null,
     /** 密钥被上游拒绝(429/401/403)时带上 HTTP 状态码回调;接线处按状态决定冷却(429)还是标耗尽(401/403)。 */
     private val onKeyRejected: ((key: String, retryAfterMs: Long?, status: Int) -> Unit)? = null,
@@ -68,7 +68,7 @@ class OpenAiCompatModel(
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
 
-    // Super-Line: The patient agent can require a structured tool in its next step.
+    // superline: The patient agent can require a structured tool in its next step.
     override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools, requireTool = true)
 
@@ -115,7 +115,7 @@ class OpenAiCompatModel(
     }
 
     private fun wireMessages(system: String, messages: List<Message>, replayReasoning: Boolean): JsonArray {
-        // Super-Line: Repair a replay once and reuse the same wire history on provider retries.
+        // superline: Repair a replay once and reuse the same wire history on provider retries.
         val stable = messages.size - messages.takeLastWhile { it.uncached }.size
         val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
             messages.take(stable).flatMap { serialize(it, replayReasoning) }
@@ -130,7 +130,7 @@ class OpenAiCompatModel(
             reasoningEffort?.let { put("reasoning_effort", it) }
             put("messages", wire)
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
-            // Super-Line: The caller asked for a step that ends in a tool call.
+            // superline: The caller asked for a step that ends in a tool call.
             if (requireTool && tools.isNotEmpty()) put("tool_choice", "required")
             if (stream) {
                 put("stream", true)
@@ -337,7 +337,7 @@ class OpenAiCompatModel(
             }
         }
         dispatch()
-        // Super-Line: The managed proxy requires a real terminal event or finish reason.
+        // superline: The managed proxy requires a real terminal event or finish reason.
         if (allowUnterminatedBufferedSse && out.lastOrNull() != STREAM_DONE) out += STREAM_DONE
         return out
     }

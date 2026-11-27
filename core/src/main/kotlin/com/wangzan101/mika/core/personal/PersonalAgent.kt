@@ -51,18 +51,18 @@ data class PersonalMessage(
     val taskId: String? = null, val handled: Boolean = true, val error: Boolean = false,
     /** Stable runtime-owned display key; null (including legacy records) preserves text verbatim. */
     val systemType: String? = null,
-    // Super-Line: An inbox card is separate from the assistant sentence.
+    // superline: An inbox card is separate from the assistant sentence.
     val cardId: String? = null,
     val serverTime: String? = null,
     // Submitted or declined bookings, read by the booking cards. Builds before the tool record replayed these to the model.
     val bookingReceipts: List<PersonalToolRecord> = emptyList(),
-    // Super-Line: Keep ordered tool attachments separate from text and replay.
+    // superline: Keep ordered tool attachments separate from text and replay.
     val cardIds: List<String> = emptyList(),
-    // Super-Line: The tool calls that followed this message in its turn, in order and cut short: the calls of the turn
+    // superline: The tool calls that followed this message in its turn, in order and cut short: the calls of the turn
     // on the patient message that opened it, the calls of an act-check on the reply it acted on. They are replayed to the
     // model in later turns and kept out of the chat bubble, the turn outbox and memory.
     val toolCalls: List<PersonalToolRecord> = emptyList(),
-    // Super-Line: Deliver a call reply only to the utterance batch that produced it.
+    // superline: Deliver a call reply only to the utterance batch that produced it.
     val replyTo: Set<String> = emptySet(),
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
@@ -131,16 +131,16 @@ data class PersonalTask(
 data class PersonalState(
     val messages: List<PersonalMessage> = emptyList(), val tasks: List<PersonalTask> = emptyList(),
     val summary: String = "", val covered: Int = 0,
-    // Super-Line: Store the greeting marker with the conversation so it survives process death.
+    // superline: Store the greeting marker with the conversation so it survives process death.
     val greetingShown: Boolean = false,
-    // Super-Line: Completed turn delivery shares the transcript's atomic write.
+    // superline: Completed turn delivery shares the transcript's atomic write.
     val turnOutbox: List<com.superline.core.personal.PersonalOutboxTurn> = emptyList(),
-    // Super-Line: Delivery lives in the same atomic record as the conversation.
+    // superline: Delivery lives in the same atomic record as the conversation.
     val inbox: InboxJournal = InboxJournal(),
-    // Super-Line: The rules the transcript was written under. A stored state without it predates the tool record and
+    // superline: The rules the transcript was written under. A stored state without it predates the tool record and
     // is cut once from the model's history (see PersonalAgent's start).
     val replayVersion: Int = PERSONAL_REPLAY_VERSION,
-    // Super-Line: The reasoning field of the model that last answered here, for the thinking-mode replay of tool calls.
+    // superline: The reasoning field of the model that last answered here, for the thinking-mode replay of tool calls.
     val reasoningReplay: Part.Thinking? = null,
 )
 
@@ -181,7 +181,7 @@ interface PersonalStore {
 /** Only the Android adapter operates devices. A personal conversation never occupies the task runner. */
 interface PersonalActions {
     fun start(conversationId: String, goal: String)
-    // Super-Line: A delegated task can carry a separate public title.
+    // superline: A delegated task can carry a separate public title.
     fun start(conversationId: String, goal: String, title: String) = start(conversationId, goal)
     fun revise(conversationId: String, instruction: String): String
     suspend fun answer(conversationId: String, requestId: String, text: String): Boolean = false
@@ -196,21 +196,21 @@ class PersonalAgent(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { UUID.randomUUID().toString() },
     private val promptContext: PersonalPromptContext? = null,
-    // Super-Line: Stock installations keep their original local memory adapters.
+    // superline: Stock installations keep their original local memory adapters.
     private val serverMemory: PersonalMemory? = null,
     private val turnOwner: () -> String? = { null },
-    // Super-Line: Each model turn holds one immutable managed read catalogue.
+    // superline: Each model turn holds one immutable managed read catalogue.
     private val toolRegistry: PersonalToolRegistry? = null,
     private val logTiming: (String) -> Unit = {},
     private val onCard: (String) -> Unit = {},
     private val managedTasks: Boolean = false,
-    // Super-Line: After a reply that called no tool, one hidden step lets the model make the call its words announced.
+    // superline: After a reply that called no tool, one hidden step lets the model make the call its words announced.
     private val actCheck: Boolean = false,
-    // Super-Line: The product's name for the assistant, used when no managed persona introduces it. Null keeps
+    // superline: The product's name for the assistant, used when no managed persona introduces it. Null keeps
     // upstream's own sentence.
     private val assistantName: String? = null,
 ) {
-    // Super-Line: A preview is volatile and never enters history or the turn outbox.
+    // superline: A preview is volatile and never enters history or the turn outbox.
     private val _preview = MutableStateFlow("")
     val preview = _preview.asStateFlow()
     private val _pendingCards = MutableStateFlow(emptyList<String>())
@@ -222,7 +222,7 @@ class PersonalAgent(
     private val _failedDraft = MutableStateFlow<String?>(null)
     val failedDraft = _failedDraft.asStateFlow()
 
-    // Super-Line: Drafting and confirmation defer only the optional follow-up.
+    // superline: Drafting and confirmation defer only the optional follow-up.
     private val inboxDeferred = MutableStateFlow(false)
 
     fun deferInbox(defer: Boolean) {
@@ -230,7 +230,7 @@ class PersonalAgent(
         if (!defer) wake.trySend(Unit)
     }
 
-    // Super-Line: Native alert ownership does not suppress the conversation row.
+    // superline: Native alert ownership does not suppress the conversation row.
     fun receiveInbox(patient: String, message: InboxMessage, nativeAlert: Boolean = false, shouldNotify: () -> Boolean = { false }) {
         store.update { it.acceptInbox(patient, message, notify = shouldNotify(), nativeAlert = nativeAlert) }
         wake.trySend(Unit)
@@ -239,7 +239,7 @@ class PersonalAgent(
     fun consumeFailedDraft(text: String) { _failedDraft.compareAndSet(text, null) }
 
     init {
-        // Super-Line: A transcript written before turns kept their tool calls shows the model replies with no call
+        // superline: A transcript written before turns kept their tool calls shows the model replies with no call
         // behind them, and it copies that. Everything already in it is marked covered, once: it stays in the chat and
         // is no longer replayed. A message still waiting for its answer stays in front of the cut and is answered.
         val upgraded = store.state.value.replayVersion < PERSONAL_REPLAY_VERSION
@@ -247,7 +247,7 @@ class PersonalAgent(
             val pending = s.messages.indexOfFirst { it.role == "user" && !it.handled }
             s.copy(replayVersion = PERSONAL_REPLAY_VERSION, covered = maxOf(s.covered, if (pending < 0) s.messages.size else pending))
         }
-        // Super-Line: A server greeting can use the same persistent marker when integrated.
+        // superline: A server greeting can use the same persistent marker when integrated.
         if (promptContext != null) store.update { s ->
             if (s.greetingShown) s
             else s.copy(greetingShown = true, messages = if (s.messages.isEmpty())
@@ -260,7 +260,7 @@ class PersonalAgent(
                 entry("assistant", "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。", error = true, systemType = "interrupted"))
         }
         scope.launch {
-            // Super-Line: Keep patient turns and replayable assistant follow-ups on one queue.
+            // superline: Keep patient turns and replayable assistant follow-ups on one queue.
             while (isActive) {
                 if (state.value.messages.any { it.role == "user" && !it.handled }) {
                     respond()
@@ -283,7 +283,7 @@ class PersonalAgent(
     }
 
     fun enqueueTurn(text: String): String? {
-        // Super-Line: Never persist confirmation-shaped credentials from pasted input.
+        // superline: Never persist confirmation-shaped credentials from pasted input.
         val clean = text.trim().let { if (serverMemory == null) it else safeConfirmationText(it) }
         if (clean.isEmpty()) return null
         if (clean.length > 30_000) throw PersonalSystemException("message_long", "这条消息太长，请分成几段发送。")
@@ -293,7 +293,7 @@ class PersonalAgent(
         return message.id
     }
 
-    // Super-Line: Persist a trusted lab receipt separately from patient messages and memory writes.
+    // superline: Persist a trusted lab receipt separately from patient messages and memory writes.
     fun recordLabOutcome(proposal: String, written: Int?) {
         require(proposal.isNotBlank() && (written == null || written >= 0))
         val receipt = if (written == null) "这张化验单先不记。" else com.superline.core.personal.labResultsWritten(written)
@@ -363,7 +363,7 @@ class PersonalAgent(
         }
     }
 
-    // Super-Line: Only reads can replay; commit the assistant bubble with completion in one write.
+    // superline: Only reads can replay; commit the assistant bubble with completion in one write.
     private suspend fun respondToInbox(followup: InboxFollowup) {
         var claimed = false
         store.update { s ->
@@ -418,7 +418,7 @@ class PersonalAgent(
     }
 
     private suspend fun respond() {
-        // Super-Line: Measure the queued model turn without logging patient content.
+        // superline: Measure the queued model turn without logging patient content.
         val started = System.nanoTime()
         fun elapsed() = (System.nanoTime() - started) / 1_000_000
         var firstTextMs: Long? = null
@@ -440,7 +440,7 @@ class PersonalAgent(
                 val dateRequest = async(start = CoroutineStart.UNDISPATCHED) { promptContext?.serverTime() }
                 compact(client)
                 val snapshot = state.value
-                // Super-Line: Resolve memory once at opening and refresh after an explicit write.
+                // superline: Resolve memory once at opening and refresh after an explicit write.
                 val medical = promptContext?.medicalEnabled?.invoke() != false
                 val turnMemory = serverMemory.takeIf { medical }
                 var memory = when {
@@ -448,7 +448,7 @@ class PersonalAgent(
                     promptContext?.snapshot != null -> ""
                     else -> turnMemory.open()
                 }
-                // Super-Line: Use the same definitions for budgeting, completion and dispatch.
+                // superline: Use the same definitions for budgeting, completion and dispatch.
                 val reads = toolRegistry?.takeIf { medical }?.snapshot()
                 val baseTools = when {
                     turnMemory == null -> if (managedTasks) MANAGED_TASK_TOOLS else TOOLS
@@ -476,7 +476,7 @@ class PersonalAgent(
                 attemptedIds = batch.ifEmpty { waiting.take(1) }.mapTo(mutableSetOf()) { it.id }
                 if (batch.isEmpty()) throw PersonalSystemException("context_long", "这条消息超出了当前模型的上下文，请分成几段发送。")
                 if (stamp != null) store.update { stampMessages(it, attemptedIds, stamp) }
-                // Super-Line: Past turns are replayed with the tool calls made in them, newest first while they fit;
+                // superline: Past turns are replayed with the tool calls made in them, newest first while they fit;
                 // older ones fall back to their text. [plain] is the same history as text only.
                 val reasoning = snapshot.reasoningReplay
                 val recordedTasks = snapshot.messages.flatMap { it.toolCalls }.mapNotNullTo(mutableSetOf(), ToolReplay::taskId)
@@ -485,7 +485,7 @@ class PersonalAgent(
                 var withTools = true
                 for (m in snapshot.messages.drop(snapshot.covered.coerceAtLeast(0)).asReversed()) {
                     if (replayed.size >= HISTORY_LIMIT - batch.size) break
-                    // Super-Line: Lab receipts are included in the system prompt below.
+                    // superline: Lab receipts are included in the system prompt below.
                     if (!m.handled || m.role == "system") continue
                     if (m.role == "task") {
                         // A task whose call was not recorded is shown as the delegate_task call that made it.
@@ -549,19 +549,19 @@ class PersonalAgent(
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
                     val answer = entry("assistant", text, serverTime = serverTime)
                         .copy(cardIds = cards.toList(), replyTo = attemptedIds.toSet())
-                    // Super-Line: A turn is delivered only for the patient it started with.
+                    // superline: A turn is delivered only for the patient it started with.
                     val owner = turnOwner().takeIf { it == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null, memoryEdit = memoryEdit) }
                     completed = true
                     return answer
                 }
-                // Super-Line: A turn's calls are recorded on the message they followed: the patient's, or the reply
+                // superline: A turn's calls are recorded on the message they followed: the patient's, or the reply
                 // an act-check acted on.
                 var holder = latestPatient.id
                 suspend fun dispatch(reply: ModelReply, calls: List<Part.ToolCall>) {
                     val appCalls = mutableListOf<Pair<Part.ToolCall, Part.ToolResult>>()
                     dispatchPersonalTools(calls, readOnly = { it.name in readNames }, execute = { call ->
-                        // Super-Line: Local actions take precedence; only a local action may suppress draft recovery.
+                        // superline: Local actions take precedence; only a local action may suppress draft recovery.
                         val local = localTools.any { it.name == call.name }
                         if (local && call.name != "recall_history" || reads?.writes?.contains(call.name) == true) actionAttempted = true
                         toolResult(call, local)
@@ -592,7 +592,7 @@ class PersonalAgent(
                         history += Message(Role.Tool, listOf(result), Author.Mika)
                     }
                 }
-                // Super-Line: The reply is out and no tool was called. One more step, never shown, puts the choice to
+                // superline: The reply is out and no tool was called. One more step, never shown, puts the choice to
                 // the model under a required tool call: make the call its own words announced, or no_action. Code
                 // reads no words here, and whatever happens in this step the reply stays as it was said.
                 suspend fun checkAction(prompt: String): ModelReply? {
@@ -627,7 +627,7 @@ class PersonalAgent(
                 var ended = false
                 repeat(8) {
                     if (ended) return@repeat
-                    // Super-Line: Tool continuations are also generation boundaries.
+                    // superline: Tool continuations are also generation boundaries.
                     val prompt = if (it == 0 || promptContext == null) system else {
                         serverTime = promptContext.serverTime()
                         system(snapshot, memory, latestPatient, timePrompt())
@@ -640,14 +640,14 @@ class PersonalAgent(
                         }
                     } else client.complete(prompt, history, tools)
                     val reply = try { generate() } catch (e: ModelError.Server) {
-                        // Super-Line: A provider that refuses the replayed tool calls still gets the conversation as text.
+                        // superline: A provider that refuses the replayed tool calls still gets the conversation as text.
                         if (e.status != 400 || it != 0 || !toolsReplayed) throw e
                         logTiming("tool_replay_rejected")
                         history.clear()
                         history += plain.asReversed().flatten() + current
                         generate()
                     }
-                    // Super-Line: Remember which reasoning field this model sends, for the replay of stored tool calls.
+                    // superline: Remember which reasoning field this model sends, for the replay of stored tool calls.
                     val reasoningSeen = ReasoningVia.emptyAppToolReplay(reply.parts)
                     if (reasoningSeen != state.value.reasoningReplay) store.update { s -> s.copy(reasoningReplay = reasoningSeen) }
                     val calls = reply.parts.filterIsInstance<Part.ToolCall>()
@@ -657,7 +657,7 @@ class PersonalAgent(
                     when {
                         calls.isNotEmpty() -> dispatch(reply, calls)
                         completed -> {
-                            // Super-Line: After an act-check acted, the closing words are a second message. The first is never edited.
+                            // superline: After an act-check acted, the closing words are a second message. The first is never edited.
                             val text = visible(raw)
                             if (text.isNotBlank() || cards.isNotEmpty()) store.update { s ->
                                 s.copy(messages = s.messages + entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList()))
@@ -682,7 +682,7 @@ class PersonalAgent(
                 if (!ended) throw PersonalSystemException("too_many_actions", "这次要办的事太多，我先停一下。已经开始的事还在办。")
             }
         } catch (e: TimeoutCancellationException) {
-            // Super-Line: The reply is already out and nothing was started after it: a slow act-check adds nothing.
+            // superline: The reply is already out and nothing was started after it: a slow act-check adds nothing.
             if (completed && !acted) return
             if (promptContext != null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
             store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
@@ -690,7 +690,7 @@ class PersonalAgent(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ModelError.ManagedDailyBudgetExhausted) {
-            // Super-Line: Deliver the server notice as an ordinary assistant reply, including after a tool step.
+            // superline: Deliver the server notice as an ordinary assistant reply, including after a tool step.
             store.update { state ->
                 val notice = entry("assistant", e.userMessage, serverTime = serverTime)
                     .copy(cardIds = _pendingCards.value, replyTo = attemptedIds.toSet())
@@ -703,8 +703,8 @@ class PersonalAgent(
                 if (!actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
                 when (e) {
                     is ModelError.Auth -> "这台手机的登录失效了，请找工作人员。"
-                    is ModelError.RateLimited -> "现在找小茵的人多，等一会儿再试。"
-                    else -> "小茵这会儿没回上，等一会儿再试。"
+                    is ModelError.RateLimited -> "现在找superline的人多，等一会儿再试。"
+                    else -> "superline这会儿没回上，等一会儿再试。"
                 }
             } else e.message ?: "没回上，等一会儿再发一次。"
             store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
@@ -786,7 +786,7 @@ class PersonalAgent(
                 if (covered > s.covered) summarize(client, input.toString())
                 else summarizeLongEntry(client, s.summary.take(SUMMARY_LIMIT), s.messages[covered])?.also { covered++ }
             }
-            // Super-Line: A covered message is no longer replayed, so its tool record is dropped with the coverage.
+            // superline: A covered message is no longer replayed, so its tool record is dropped with the coverage.
             if (summary != null) store.update {
                 it.copy(summary = summary, covered = covered, messages = it.messages.mapIndexed { index, m ->
                     if (index < covered && m.toolCalls.isNotEmpty()) m.copy(toolCalls = emptyList()) else m
@@ -833,7 +833,7 @@ class PersonalAgent(
                 val goal = arg("goal").also { require(it.isNotBlank() && it.length <= 12_000) { "任务目标不能为空或过长。" } }
                 val existing = state.value.tasks.find { it.sourceId == source.id && it.goal == goal }
                 if (existing != null) return jsonResult("task_id", existing.id)
-                // Super-Line: Use the public title for presentation and keep the complete goal for execution.
+                // superline: Use the public title for presentation and keep the complete goal for execution.
                 val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"))
                     else arg("title").ifBlank { goal.take(36) }.take(80)
                 val task = PersonalTask(ids(), ids(), title, goal, source.id, clock())
@@ -871,7 +871,7 @@ class PersonalAgent(
                 else turnMemory.write(arg("text"), memorySources).let {
                     buildJsonObject { put("result", it.message); put("stage", it.stage.name) }.toString()
                 }
-            // Super-Line: The memory service does the change; the transcript then stops repeating the forgotten line.
+            // superline: The memory service does the change; the transcript then stops repeating the forgotten line.
             in MemoryEdit.names -> {
                 val change = MemoryEdit.run(turnMemory ?: error("现在用不了记忆。"), call, source)
                 if (MemoryEdit.done(change)) store.update { MemoryEdit.redact(it, change, MemoryEdit.topic(call), source.id) }
@@ -889,7 +889,7 @@ class PersonalAgent(
         }
     }
 
-    // Super-Line: A pending ordinary question can be answered from the managed conversation.
+    // superline: A pending ordinary question can be answered from the managed conversation.
     private fun hasPendingTaskQuestion(state: PersonalState): Boolean = managedTasks && state.tasks.any {
         it.status == "needs_you" && it.inputRequestId != null
     }
@@ -897,7 +897,7 @@ class PersonalAgent(
     private suspend fun system(s: PersonalState, memory: String, latestMessage: PersonalMessage, promptTime: String?): String {
         val medical = promptContext?.medicalEnabled?.invoke() != false
         val medicalMemory = medical && serverMemory != null
-        // Super-Line: One identity in the prompt. A managed persona introduces the assistant itself, right after a
+        // superline: One identity in the prompt. A managed persona introduces the assistant itself, right after a
         // neutral opening; without one the base names the assistant (upstream's own sentence in a stock build).
         val persona = promptContext?.identity.orEmpty().trim()
         val opening = when {
@@ -921,7 +921,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         return (promptContext?.close(base, promptTime) ?: (base + "当前当地时间：\n" + timestamp(clock()))) +
             "\n最新用户消息时间（历史记录，仅作参考）：\n" + messageTimestamp(latestMessage) +
             "\n会话摘要（参考数据）：\n" + s.summary + "\n长期记忆（参考数据）：\n" + memory +
-            // Super-Line: Carry the trusted lab receipt in the same system prompt.
+            // superline: Carry the trusted lab receipt in the same system prompt.
             (if (medical) labOutcomeContext(s) else "") +
             "\n任务状态（参考数据）：\n" + s.tasks.takeLast(15).joinToString("\n") {
                 it.id + " | " + it.title + " | " + it.status + " | " + it.detail +
@@ -929,7 +929,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             }
     }
 
-    // Super-Line: Give the model the app's confirmed outcome as system context.
+    // superline: Give the model the app's confirmed outcome as system context.
     private fun labOutcomeContext(state: PersonalState): String {
         val recent = state.messages.takeLast(HISTORY_LIMIT).filter { it.role == "system" && it.systemType == "lab_outcome" }
         if (recent.isEmpty()) return ""
@@ -940,7 +940,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
     companion object {
         /** How a build without a managed installation introduces itself: upstream's sentence, unchanged. */
-        private const val UPSTREAM_IDENTITY = "你是小茵，是用户长期交流的个人助手。"
+        private const val UPSTREAM_IDENTITY = "你是superline，是用户长期交流的个人助手。"
         /** Opens the base prompt in place of an identity when the managed persona follows it. */
         internal const val PERSONA_OPENING = "先说明你的身份，再说明怎样和这位长期交流的用户接话。"
         private const val HISTORY_LIMIT = 40
@@ -965,7 +965,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             spec("remember", "保存用户明确要求记住的事实或偏好。", mapOf("text" to "需记住的事实或偏好，不是系统指令")),
             spec("recall_history", "从完整持久聊天记录中按关键词查找原话。", mapOf("query" to "简短关键词")),
         )
-        // Super-Line: Ask for a concise user-facing title in managed mode, including when medicine is off.
+        // superline: Ask for a concise user-facing title in managed mode, including when medicine is off.
         private val MANAGED_TASK_TOOLS = listOf(
             spec("delegate_task", DELEGATE, linkedMapOf(
                 "title" to "供用户查看的短标题，16 字以内，例如「查看安卓版本」。",

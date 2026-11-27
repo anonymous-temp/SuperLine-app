@@ -82,7 +82,7 @@ internal fun rememberReplyPlayback(): ReplyPlayback {
             val configured = app != null && if (tts?.migrated == true) tts.current() != null
                 else app.voiceSettings.state.value.choice != null
             if (app == null || !configured) {
-                // Super-Line: Keep the device engine available for installations without a selected model.
+                // superline: Keep the device engine available for installations without a selected model.
                 system.play(token, text) { completed -> playback.complete(completed); Unit }
             } else {
                 system.stop()

@@ -200,10 +200,10 @@ internal object ScheduleTask : AgentTool {
             if (!saved.onTime) {
                 put("exactAlarm", false)
                 put("userNotified", saved.userNotified)
-                put("message", "Saved, but the phone has not granted Super-Line the alarms & reminders permission, so this task may run late or not start at all. " +
-                    (if (saved.userNotified) "Super-Line has just shown the user a notification that opens the setting. "
+                put("message", "Saved, but the phone has not granted superline the alarms & reminders permission, so this task may run late or not start at all. " +
+                    (if (saved.userNotified) "superline has just shown the user a notification that opens the setting. "
                     else "The user has not been shown a prompt for it this time. ") +
-                    "Tell the user plainly that scheduled tasks need this permission and that it can be turned on from Super-Line's scheduled tasks page.")
+                    "Tell the user plainly that scheduled tasks need this permission and that it can be turned on from superline's scheduled tasks page.")
             }
         })
     }

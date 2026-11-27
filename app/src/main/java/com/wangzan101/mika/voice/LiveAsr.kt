@@ -41,7 +41,7 @@ internal interface LiveAsrProtocol {
     /** 录音结束、最后一包音频送完后发的文字消息;之后等 [LiveAsrUpdate.Ended]。 */
     fun closing(): List<String>
 
-    // Super-Line: Protocols may explicitly cancel and wait for a final result after sending stop.
+    // superline: Protocols may explicitly cancel and wait for a final result after sending stop.
     fun cancelling(): List<String> = emptyList()
     val finalTimeoutMs: Long get() = 10_000
     val finishAfterStop: Boolean get() = false
@@ -76,13 +76,13 @@ internal interface LiveAsrSocket {
     fun sendText(text: String)
     fun sendAudio(pcm: ByteArray)
     fun close()
-    // Super-Line: Flush queued control frames before closing on an explicit cancellation or completion.
+    // superline: Flush queued control frames before closing on an explicit cancellation or completion.
     fun closeGracefully(reason: String) = close()
 }
 
 /** 独立的 OkHttp WebSocket:不跟随重定向(凭据只发往填的那个地址),读不设超时(说话时可能很久没有结果)。 */
 internal class LiveAsrTransport(private val client: OkHttpClient = http) {
-    // Super-Line: Optional diagnostics for the managed voice connection.
+    // superline: Optional diagnostics for the managed voice connection.
     suspend fun connect(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -208,7 +208,7 @@ internal class LiveSpeech(
     private var levels: Job? = null
     private var stopping: Job? = null
     private var released = false
-    // Super-Line: Serialize the company stop/audio frames with explicit cancel.
+    // superline: Serialize the company stop/audio frames with explicit cancel.
     override val finishShortCapture get() = protocol.finishAfterStop
     private var activeSocket: LiveAsrSocket? = null
     private var gracefulCancel = false

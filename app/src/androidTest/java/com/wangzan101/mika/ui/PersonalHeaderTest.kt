@@ -41,7 +41,7 @@ import com.wangzan101.mika.settings.ui.models.use
 class PersonalHeaderTest {
     @get:Rule val compose = createComposeRule()
 
-    // Super-Line: Switching the medical layer refreshes both the title and the artwork.
+    // superline: Switching the medical layer refreshes both the title and the artwork.
     @Test fun medicalSwitchRestoresTheOriginalMikaHeaderAndPortrait() {
         val medical = mutableStateOf(true)
         val preview = MutableStateFlow<PersonalPhonePreview?>(null)
@@ -65,7 +65,7 @@ class PersonalHeaderTest {
         assertEquals(center, restored[restored.width / 2, restored.height / 2])
     }
 
-    // Super-Line: Verify the packaged avatar and its circular rendering.
+    // superline: Verify the packaged avatar and its circular rendering.
     @Test fun xiaoyinAvatarUsesThePackagedPortraitAndClipsItsCorners() {
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
         val bitmap = checkNotNull(BitmapFactory.decodeResource(resources, R.drawable.xiaoyin_avatar))
@@ -114,7 +114,7 @@ class PersonalHeaderTest {
         compose.runOnIdle { preview.value = PersonalPhonePreview(second.conversationId, frame) }
         compose.onNodeWithText("正在查看日程").assertExists()
         val avatar = compose.onNodeWithTag("personal-profile").fetchSemanticsNode().boundsInRoot
-        // Super-Line: The header renders the assistant identity.
+        // superline: The header renders the assistant identity.
         val name = compose.onNodeWithText(Product.ASSISTANT).fetchSemanticsNode().boundsInRoot
         val thumbnail = compose.onNodeWithTag("personal-phone-preview").fetchSemanticsNode().boundsInRoot
         val progress = compose.onNodeWithTag("personal-task-progress").fetchSemanticsNode().boundsInRoot

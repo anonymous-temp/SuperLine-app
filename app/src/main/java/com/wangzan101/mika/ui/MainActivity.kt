@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
         monitor.refresh()
     }
 
-    // Super-Line: A denied inbox permission leaves in-app delivery enabled.
+    // superline: A denied inbox permission leaves in-app delivery enabled.
     private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { monitor.refresh() }
 
     // 安卓 12 及以前套上 App 里选的语言;13 起系统自己套
@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
                 val accountReady = account?.ready?.collectAsState()?.value ?: false
                 // 在输入框外面点一下或拖动就收起键盘,全 App 统一
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
-                    // Super-Line: Resolve provisioned settings before the first navigation read.
+                    // superline: Resolve provisioned settings before the first navigation read.
                     val medical by MedicalLayer.observe(this@MainActivity).collectAsState()
                     if (ManagedInstallation.enabled) {
                         if (account != null && !accountReady) {
@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
                         }
                         val state by coordinator.state.collectAsState()
                         LaunchedEffect(coordinator) { coordinator.ensureReady() }
-                        // Super-Line: Show when the current configuration came from the local cache.
+                        // superline: Show when the current configuration came from the local cache.
                         val offline = (state as? BootstrapState.Ready)?.showOfflineNotice == true
                         LaunchedEffect(offline) {
                             if (offline) android.util.Log.i("SuperLine", "Using cached managed configuration")
@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
                             return@KeyboardDismissArea
                         }
                     }
-                    // Super-Line: The medical delivery owner exists only while the layer is enabled.
+                    // superline: The medical delivery owner exists only while the layer is enabled.
                     if (medical) {
                         LifecycleStartEffect(installation) {
                             installation.inboxForeground(this@MainActivity, true)
@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
                             onStopOrDispose { installation.inboxForeground(this@MainActivity, false) }
                         }
                     }
-                    // Super-Line: Show the live request from both personal chat and task detail.
+                    // superline: Show the live request from both personal chat and task detail.
                     installation.confirmation?.takeIf { medical }?.let {
                         com.superline.app.confirm.ConfirmCard(this@MainActivity, it)
                     }
@@ -380,7 +380,7 @@ class MainActivity : ComponentActivity() {
         monitor.start()
         // 每次打开都悄悄查一次新版本(两分钟内连着打开的只查一次),失败不吭声
         val app = application as MikaApp
-        // Super-Line: Upstream APKs have a different install identity.
+        // superline: Upstream APKs have a different install identity.
         if (Product.UPSTREAM_UPDATES) {
             val check = app.updates.autoCheckInBackground()
             updateWatch = lifecycleScope.launch {
@@ -406,7 +406,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Super-Line: The native confirmation action is scoped to the resumed activity instance.
+        // superline: The native confirmation action is scoped to the resumed activity instance.
         (application as MikaApp).managedInstallation.confirmationForeground(this, true)
         foreground = true
         monitor.refresh()
@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        // Super-Line: Invalidate activity ownership while another screen has focus.
+        // superline: Invalidate activity ownership while another screen has focus.
         (application as MikaApp).managedInstallation.confirmationForeground(this, false)
         super.onPause()
     }
@@ -614,7 +614,7 @@ private fun MikaRoot(
     val medical by MedicalLayer.observe(context).collectAsState()
     var focusedCallHistoryId by remember { mutableStateOf<String?>(null) }
     val personalStart = remember { FeatureFlags.get(context).personalStart() }
-    // Super-Line: With the layer on the assistant's chat is the page at the bottom; there is no other assistant to go back to.
+    // superline: With the layer on the assistant's chat is the page at the bottom; there is no other assistant to go back to.
     val rootRoute = if (medical || managed && personalStart) Route.Personal else Route.Chat
     val nav = rememberNavStack(
         if (medical || personalStart && requestedConversation == null) Route.Personal else Route.Chat,
@@ -622,14 +622,14 @@ private fun MikaRoot(
     )
     SideEffect { nav.rootIs(rootRoute) }
     val chatUi by app.chat.ui.collectAsState()
-    // Super-Line: The managed drawer uses the last accepted phone handoff and live accessibility.
+    // superline: The managed drawer uses the last accepted phone handoff and live accessibility.
     val personalRuntime = if (managed || medical) app.personal else null
-    // Super-Line: The tasks of every conversation with 小茵: the live steps and the small window follow a task whichever chat started it.
+    // superline: The tasks of every conversation with superline: the live steps and the small window follow a task whichever chat started it.
     val medicalTasks = personalRuntime?.tasks?.collectAsState()?.value.orEmpty().takeIf { medical }.orEmpty()
     val xiaoyinRows = personalRuntime?.conversationRows?.collectAsState()?.value.orEmpty()
     val xiaoyinCurrent = personalRuntime?.currentId?.collectAsState()?.value
     fun openRegularChat() = nav.show(Route.Chat)
-    // Super-Line: Open the existing task history from Advanced settings.
+    // superline: Open the existing task history from Advanced settings.
     var openPersonalTasks by rememberSaveable { mutableStateOf(false) }
     fun openPersonalChat() = nav.show(Route.Personal)
     var sharedPersonalText by rememberSaveable { mutableStateOf<String?>(null) }
@@ -734,7 +734,7 @@ private fun MikaRoot(
     val mirrors by app.updateMirrors.mirrors.collectAsState()
     val mirrorScope = rememberCoroutineScope()
     fun openChatFromEntry(id: String) = nav.openConversationEntry(id.also {
-        // Super-Line: A notification for the chat opens the conversation the message landed in: the most recent.
+        // superline: A notification for the chat opens the conversation the message landed in: the most recent.
         if (it == "personal-main" && medical) personalRuntime?.openLatest()
     }) { target ->
         if (medicalTasks.any { it.conversationId == target }) app.chat.openPersonalTask(target)
@@ -763,7 +763,7 @@ private fun MikaRoot(
     LaunchedEffect(sharedDraft) {
         val draft = sharedDraft?.draft
         if (draft != null) {
-            // Super-Line: Text shared with the patient chat remains a draft; native shares use Mika's importer.
+            // superline: Text shared with the patient chat remains a draft; native shares use Mika's importer.
             val photo = draft.attachments.singleOrNull()?.takeIf { it.photo }
             val accepted = if (medical && draft.attachments.isEmpty() && draft.text.isNotBlank()) {
                 openPersonalChat()
@@ -775,7 +775,7 @@ private fun MikaRoot(
                     photo.fileName,
                 )
             ) {
-                // Super-Line: A shared photo goes to the patient chat's lab path, not the general task agent.
+                // superline: A shared photo goes to the patient chat's lab path, not the general task agent.
                 val copy = app.sharedDrafts.attachmentFile(photo.fileName)?.takeIf { it.isFile }
                 if (copy == null) false else {
                     openPersonalChat()
@@ -859,7 +859,7 @@ private fun MikaRoot(
         }
     }
     LaunchedEffect(Unit) {
-        // Super-Line: Provisioning has already completed the model step. Keep Mika's phone guide.
+        // superline: Provisioning has already completed the model step. Keep Mika's phone guide.
         if (onboarding == null && requestedConversation == null && sharedDraft == null &&
             (managed || nav.current != Route.Personal)
         ) Onboarding.start(onboardingInputs())?.let(::goOnboarding)
@@ -918,7 +918,7 @@ private fun MikaRoot(
             Box(Modifier.fillMaxSize()) {
                     val readyRelease = readyUpdate?.takeIf { Product.UPSTREAM_UPDATES && autoUpdate && it.apkUrl == updateState.update?.apkUrl }
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
-                    // Super-Line: 小茵's chat shows the running handed-off task's steps and small window, as a task chat does.
+                    // superline: superline's chat shows the running handed-off task's steps and small window, as a task chat does.
                     val liveTask = if (medical && nav.current == Route.Personal) liveDelegatedTask(medicalTasks) else null
                     FollowDelegatedTask(app.chat, liveTask?.conversationId)
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
@@ -934,7 +934,7 @@ private fun MikaRoot(
                                 openRegularChat()
                             },
                             memoryRuntime = memoryRuntime,
-                            // Super-Line: The profile and drawer use the same managed memory page.
+                            // superline: The profile and drawer use the same managed memory page.
                             showTaskHistory = openPersonalTasks,
                             onTaskHistoryOpened = { openPersonalTasks = false },
                             onPatientMemory = if (medical && installation.patientPageTitle(PatientPage.Memory) != null) {
@@ -949,7 +949,7 @@ private fun MikaRoot(
                                 if (sharedPersonalPhoto == shared) sharedPersonalPhoto = null
                                 app.sharedDrafts.discard(com.wangzan101.mika.chat.SharedDraftAttachment(shared.fileName, "", 0))
                             },
-                            // Super-Line: Keep ordinary picks in the native attachment work area.
+                            // superline: Keep ordinary picks in the native attachment work area.
                             onNativeAttachment = { uri, caption ->
                                 app.chat.openAttachmentDraft(uri.toString(), caption).also { opened ->
                                     if (opened) {
@@ -988,7 +988,7 @@ private fun MikaRoot(
                             pipOperateEnabled = FeatureFlags.get(context).pipOperate(),
                             reduceMotion = MikaTheme.reduceMotion,
                             onOpenDrawer = openDrawer,
-                            // Super-Line: With the layer on this page is where 小茵's tasks are watched; 小茵 heads it.
+                            // superline: With the layer on this page is where superline's tasks are watched; superline heads it.
                             medical = medical,
                             onNewConversation = if (medical && personalRuntime != null) ({ personalRuntime.startConversation(); openPersonalChat() }) else null,
                             delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
@@ -1043,11 +1043,11 @@ private fun MikaRoot(
         Route.Settings -> {
             val autonomous by app.approvals.autonomous.collectAsState()
             com.wangzan101.mika.ui.components.PlainListTheme { SettingsScreen(store, status, release, onFix, onBack = back,
-                // Super-Line: Settings and the drawer open the same patient memory.
+                // superline: Settings and the drawer open the same patient memory.
                 onOpenMemory = if (medical) {
                     { PatientPageActivity.open(context, PatientPage.Memory) }.takeIf { installation.patientPageTitle(PatientPage.Memory) != null }
                 } else ({ nav.push(Route.Memory) }),
-                // Super-Line: What Mika keeps beside memory (skills, what waits to be confirmed) stays reachable with the layer on.
+                // superline: What Mika keeps beside memory (skills, what waits to be confirmed) stays reachable with the layer on.
                 onOpenSkills = if (medical) ({ nav.push(Route.Memory) }) else null,
                 onOpenModels = { nav.push(Route.Models) },
                 onOpenBrowser = { nav.push(Route.Browser) },

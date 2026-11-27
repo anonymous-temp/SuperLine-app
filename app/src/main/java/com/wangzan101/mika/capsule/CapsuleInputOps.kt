@@ -87,7 +87,7 @@ internal fun CapsuleController.send() {
 
 /** 按输入框此刻交给谁([kind])发出 [text];开始说时进 [conversationId](为 null 时新开一个)。 */
 internal fun CapsuleController.submit(c: CardView, kind: CardInputKind, text: String, conversationId: String?, mode: FollowUpMode = FollowUpMode.Steer) {
-    // Super-Line: New medical requests enter the personal composer for review and submission.
+    // superline: New medical requests enter the personal composer for review and submission.
     if (com.superline.app.MedicalLayer.isEnabled(context) && kind in setOf(CardInputKind.Start, CardInputKind.Continue)) {
         val intent = TaskService.openAppIntent(context, "personal-main")
             .setAction(android.content.Intent.ACTION_SEND).setType("text/plain")

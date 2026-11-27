@@ -105,7 +105,7 @@ class RunRecovery(
         } else {
             val said = run.userText ?: run.goal
             val turnId = "interrupted:${run.id.value}"
-            // Super-Line: The turn points at the run's own record (written up to the moment the process died), so
+            // superline: The turn points at the run's own record (written up to the moment the process died), so
             // "查看过程" shows the steps instead of "这次的记录已过期". Without a record it keeps the notice id.
             val recorded = run.recordId ?: turnId
             if (conversations.turns(run.threadId).none { it.runId == turnId || it.runId == recorded }) {

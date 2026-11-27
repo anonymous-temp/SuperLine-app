@@ -73,7 +73,7 @@ private open class MeteredModel(
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         counted(system, messages, tools) { inner.complete(system, messages, tools) }
 
-    // Super-Line: Count required-tool calls with the same usage and conversation accounting.
+    // superline: Count required-tool calls with the same usage and conversation accounting.
     override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         counted(system, messages, tools) { inner.completeWithRequiredTool(system, messages, tools) }
 

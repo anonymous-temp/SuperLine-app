@@ -50,7 +50,7 @@ data class McpAnnotations(
     val destructiveHint: Boolean? = null,
     val openWorldHint: Boolean? = null,
     val title: String? = null,
-    // Super-Line: Custom server confirmation marker.
+    // superline: Custom server confirmation marker.
     val superlineConfirm: Boolean? = null,
     val malformedRisk: Boolean = false,
 )
@@ -66,9 +66,9 @@ data class McpToolDescriptor(
 
 data class McpResult(
     val text: String, val isError: Boolean = false, val costUnits: Long = 0,
-    // Super-Line: The guard validates the structured envelope before exposing any result.
+    // superline: The guard validates the structured envelope before exposing any result.
     val structuredContent: JsonObject? = null,
-    // Super-Line: Retry a read only for an RPC/transport failure, not a tool error envelope.
+    // superline: Retry a read only for an RPC/transport failure, not a tool error envelope.
     val transportFailure: Boolean = false,
 )
 
@@ -112,7 +112,7 @@ data class McpConnection(
     val allowedTools: Set<String>? = null,
     /** 界面上这个连接器叫什么(用户配置的名字);默认服务端编号。 */
     val displayName: String = endpoint.serverId,
-    // Super-Line: Publish the exact model name once the capability has allocated it.
+    // superline: Publish the exact model name once the capability has allocated it.
     val onToolTitle: ((modelName: String, originalName: String, title: String?) -> Unit)? = null,
 ) {
     init { require(previewChars > 0 && (maxCostUnits == null || maxCostUnits >= 0)) }

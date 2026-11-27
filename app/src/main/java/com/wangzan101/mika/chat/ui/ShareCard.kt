@@ -87,7 +87,7 @@ fun ShareCardContent(goal: String, answer: String, logo: ImageBitmap, modifier: 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.share_card_made_by), style = MikaType.Hint, color = ink3, modifier = Modifier.weight(1f))
-            // Super-Line: The share card carries the app brand and omits the upstream project promotion.
+            // superline: The share card carries the app brand and omits the upstream project promotion.
             if (Product.UPSTREAM_UPDATES) {
                 Text(MikaLinks.REPO_LABEL, style = MikaType.Hint.copy(fontWeight = FontWeight.SemiBold), color = ink2)
             }

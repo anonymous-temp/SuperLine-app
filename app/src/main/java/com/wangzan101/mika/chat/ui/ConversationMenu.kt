@@ -278,7 +278,7 @@ private val MenuWidth = 220.dp
 private val MenuGap = 8.dp
 private const val LiftScale = 0.03f
 
-// Super-Line: Patient transcripts have their own rename and delete callbacks.
+// superline: Patient transcripts have their own rename and delete callbacks.
 @Composable
 internal fun XiaoyinConversationMenu(
     item: DrawerConversation,

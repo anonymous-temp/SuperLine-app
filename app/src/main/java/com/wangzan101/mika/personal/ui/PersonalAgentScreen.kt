@@ -70,7 +70,7 @@ import com.wangzan101.mika.personal.PersonalRuntime
 import com.wangzan101.mika.ui.components.ActivitySizedDialog
 import com.wangzan101.mika.ui.components.BarIconButton
 import com.wangzan101.mika.ui.components.MikaButton
-// Super-Line: The personal screen delegates its composer and reply actions to A7.
+// superline: The personal screen delegates its composer and reply actions to A7.
 import com.superline.app.composer.PersonalComposer
 import com.superline.app.composer.ReplyActions
 import com.superline.app.composer.ReplyPlayback
@@ -140,22 +140,22 @@ fun PersonalAgentScreen(
     memoryRuntime: MemoryRuntime,
     onModels: () -> Unit,
     onPickSpeech: () -> Unit,
-    // Super-Line: Managed installations open the server memory page from the profile.
+    // superline: Managed installations open the server memory page from the profile.
     onPatientMemory: (() -> Unit)? = null,
     showTaskHistory: Boolean = false,
     onTaskHistoryOpened: () -> Unit = {},
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
-    // Super-Line: Hand ordinary attachments to Mika's native conversation draft.
+    // superline: Hand ordinary attachments to Mika's native conversation draft.
     onNativeAttachment: (android.net.Uri, String) -> Boolean = { _, _ -> false },
-    // Super-Line: A photo shared in from the system is read as a lab report, like one picked from 相册.
+    // superline: A photo shared in from the system is read as a lab report, like one picked from 相册.
     sharedPhoto: com.superline.app.composer.SharedLabPhoto? = null,
     onSharedPhotoDone: (com.superline.app.composer.SharedLabPhoto) -> Unit = {},
-    // Super-Line: Live steps of a running handed-off task, shown after the latest message.
+    // superline: Live steps of a running handed-off task, shown after the latest message.
     taskProgress: (@Composable (PersonalTask) -> Unit)? = null,
-    // Super-Line: The floating small window already shows the background screen; the header thumbnail would repeat it.
+    // superline: The floating small window already shows the background screen; the header thumbnail would repeat it.
     livePipShown: Boolean = false,
-    // Super-Line: A request that could not start for want of phone control offers the setup, then a retry.
+    // superline: A request that could not start for want of phone control offers the setup, then a retry.
     phoneReady: Boolean = true,
     onSetupPhone: () -> Unit = {},
     onVoiceCall: (() -> Unit)? = null,
@@ -163,14 +163,14 @@ fun PersonalAgentScreen(
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
     val busy by runtime.busy.collectAsState()
-    // Super-Line: Preview and attachments belong to the in-flight reply until its atomic commit.
+    // superline: Preview and attachments belong to the in-flight reply until its atomic commit.
     val preview by runtime.preview.collectAsState()
     val pendingCards by runtime.pendingCards.collectAsState()
     val failedDraft by runtime.failedDraft.collectAsState()
     val c = MikaTheme.colors
     val reduceMotion = MikaTheme.reduceMotion
     val scope = rememberCoroutineScope()
-    // Super-Line: One playback session for the entire reply timeline.
+    // superline: One playback session for the entire reply timeline.
     val playback = rememberReplyPlayback()
     var draft by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(sharedText) {
@@ -195,13 +195,13 @@ fun PersonalAgentScreen(
     val messages = remember(state.messages) {
         state.messages.mapNotNull { message ->
             if (message.role == "task") null else message.conversationText().takeIf { it.isNotBlank() || message.cardIds.isNotEmpty() || message.cardId != null }?.let { raw ->
-                // Super-Line: The patient never reads ISO dates; stock Mika text is left as written.
+                // superline: The patient never reads ISO dates; stock Mika text is left as written.
                 val text = if (runtime.medical) com.superline.core.personal.PatientDates.plain(raw) else raw
                 if (text == message.text) message else message.copy(text = text)
             }
         }
     }
-    // Super-Line: Match old booking result cards to their original proposal using recorded booking IDs.
+    // superline: Match old booking result cards to their original proposal using recorded booking IDs.
     val bookingMatches = remember(messages) { if (runtime.medical) bookingCardMatches(messages) else emptyList() }
     val earlierCards = remember(messages, bookingMatches) {
         if (bookingMatches.isEmpty()) emptyMap() else buildMap {
@@ -213,9 +213,9 @@ fun PersonalAgentScreen(
             }
         }
     }
-    // Super-Line: The last measured item is always the bottom spacer.
+    // superline: The last measured item is always the bottom spacer.
     val list = rememberLazyListState(initialFirstVisibleItemIndex = messages.size)
-    // Super-Line: Only scrolling toward history detaches the reader from the live tail.
+    // superline: Only scrolling toward history detaches the reader from the live tail.
     val timelineGestures = remember(list) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -240,7 +240,7 @@ fun PersonalAgentScreen(
     val phonePreview = remember(runtime, activeIds, livePipShown) {
         if (livePipShown) kotlinx.coroutines.flow.flowOf(null) else runtime.phonePreview(activeIds)
     }
-    // Super-Line: The running handed-off task's live steps follow the latest message.
+    // superline: The running handed-off task's live steps follow the latest message.
     val runningTask = state.tasks.lastOrNull { !it.terminal }
     val managed = runtime.medical
     val managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled
@@ -248,12 +248,12 @@ fun PersonalAgentScreen(
     val dates = remember(messages, managed, zone) { messages.map { it.conversationDay(managed, zone) } }
     val dayFormat = personalDayFormat()
     val context = LocalContext.current
-    // Super-Line: Patient cards use the managed installation, independently of phone control.
+    // superline: Patient cards use the managed installation, independently of phone control.
     val installation = remember(context, managed) {
         if (managed)
             (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation else null
     }
-    // Super-Line: A confirmation card (booking, labs, trial) the patient has not answered reads as waiting, not thinking.
+    // superline: A confirmation card (booking, labs, trial) the patient has not answered reads as waiting, not thinking.
     val confirmPending = installation?.confirmation?.pending?.collectAsState()?.value != null
     val bookingStates = installation?.confirmation?.bookingStates?.collectAsState()?.value.orEmpty()
     val assistantStatus = XiaoyinStatus.resolve(
@@ -263,14 +263,14 @@ fun PersonalAgentScreen(
         busy = busy,
         confirming = confirmPending || (busy && bookingStates.values.any { it == com.superline.app.confirm.BookingStatus.Pending }),
     )
-    // Super-Line: Keep inbox delivery live and defer optional speech while composing a draft.
+    // superline: Keep inbox delivery live and defer optional speech while composing a draft.
     val drafting = draft.isNotBlank()
     androidx.lifecycle.compose.LifecycleStartEffect(runtime, drafting) {
         runtime.setInboxDraft(drafting)
         onStopOrDispose { runtime.setInboxDraft(false) }
     }
     val sendFailed = stringResource(R.string.personal_send_failed)
-    // Super-Line: Shortcut sends leave an unrelated draft available for editing.
+    // superline: Shortcut sends leave an unrelated draft available for editing.
     fun send(message: String, consumeDraft: Boolean) {
         val text = message.trim()
         if (text.isEmpty()) return
@@ -287,7 +287,7 @@ fun PersonalAgentScreen(
             }
         }
     }
-    // Super-Line: Follow the measured bottom anchor, including bubble, card and keyboard resizes.
+    // superline: Follow the measured bottom anchor, including bubble, card and keyboard resizes.
     LaunchedEffect(list, followLatest) {
         if (followLatest) snapshotFlow { list.layoutInfo }.collect { layout ->
             if (followLatest && layout.totalItemsCount > 0 && list.canScrollForward) {
@@ -316,7 +316,7 @@ fun PersonalAgentScreen(
                         Text(stringResource(R.string.personal_welcome_title), style = MikaType.LargeTitle, color = c.ink, textAlign = TextAlign.Center)
                         Text(stringResource(R.string.personal_welcome_body),
                             Modifier.padding(top = 12.dp), color = c.ink2, style = MikaType.Body, textAlign = TextAlign.Center)
-                        // Super-Line: The managed installation arrives with a model already configured.
+                        // superline: The managed installation arrives with a model already configured.
                         if (!com.superline.app.bootstrap.ManagedInstallation.enabled) {
                             TextButton(onClick = onModels, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.personal_view_model)) }
                         }
@@ -342,17 +342,17 @@ fun PersonalAgentScreen(
                         if (user) {
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
                         } else if (message.role == "system") {
-                            // Super-Line: Show lab receipts as local system notices.
+                            // superline: Show lab receipts as local system notices.
                             Text(message.displayText(context), Modifier.align(Alignment.CenterHorizontally), style = MikaType.Hint, color = c.ink2)
                         } else {
-                            // Super-Line: Identify assistant messages with the same portrait as the header.
+                            // superline: Identify assistant messages with the same portrait as the header.
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                                 if (managed) XiaoyinAvatar(32.dp)
                                 Column {
                                     PersonalReply(message.displayText(context), message.error, bubble, installation?.cards(), message.cardId,
                                         attachments = message.cardIds, messageId = message.id, playback = playback,
                                         bookingMatches = bookingMatches, olderCards = earlierCards[message.id].orEmpty())
-                                    // Super-Line: A failed task's own words stay as they are; a task that failed because
+                                    // superline: A failed task's own words stay as they are; a task that failed because
                                     // phone control is not set up (a typed outcome, not read from the words) gets the setup card.
                                     if (managedTasks && task?.status == "failed" && message.systemType == com.superline.app.personal.TASK_PHONE_NOT_READY) {
                                         com.superline.app.personal.PhoneNotReadyCard(
@@ -385,7 +385,7 @@ fun PersonalAgentScreen(
                 onClick = { followLatest = true },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).background(c.glass, CircleShape)) { Text(stringResource(R.string.personal_latest)) }
         }
-        // Super-Line: Use the personal voice/text composer and native lab confirmation flow.
+        // superline: Use the personal voice/text composer and native lab confirmation flow.
         PersonalComposer(
             text = draft,
             onText = { draft = it },
@@ -442,13 +442,13 @@ fun PersonalAgentScreen(
 @Composable
 internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modifier,
     cards: CardRepository? = null, attachedCard: String? = null, attachments: List<String> = emptyList(), pending: Boolean = false,
-    // Super-Line: Share playback across visible replies.
+    // superline: Share playback across visible replies.
     messageId: String = text, playback: ReplyPlayback? = null,
     bookingMatches: List<BookingCardMatch> = emptyList(),
     olderCards: List<String> = emptyList(),
 ) {
     val c = MikaTheme.colors
-    // Super-Line: Only runtime-owned IDs can cause card requests, including on old transcripts.
+    // superline: Only runtime-owned IDs can cause card requests, including on old transcripts.
     val parts = remember(text, attachedCard, attachments) {
         CardRefParser.parse(text, listOfNotNull(attachedCard) + attachments)
     }
@@ -463,7 +463,7 @@ internal fun PersonalReply(text: String, error: Boolean, bubble: Modifier = Modi
             if (hasCards && cards != null) CardReply(parts, cards, style, bubble, results, bookingStates, bookingMatches, olderCards, hiddenCards)
             else if (visible.isNotBlank()) MarkdownText(visible, style, bubble)
         }
-        // Super-Line: Use the rendered reply and loaded card summaries for actions on completed replies.
+        // superline: Use the rendered reply and loaded card summaries for actions on completed replies.
         if (!pending && parts.isNotEmpty()) {
             val plainText = if (hasCards) copyCardReply(parts, results, bookingStates, hiddenCards.keys)
                 else remember(visible) { MarkdownModel.toPlainText(visible).ifBlank { visible } }
@@ -484,12 +484,12 @@ internal fun PersonalProfileDialog(
     memoryRuntime: MemoryRuntime,
     onDismiss: () -> Unit,
     onTask: (PersonalTask) -> Unit,
-    // Super-Line: Managed memory uses the full-screen patient page.
+    // superline: Managed memory uses the full-screen patient page.
     onPatientMemory: (() -> Unit)? = null,
     medical: Boolean = false,
 ) {
     val c = MikaTheme.colors
-    // Super-Line: The medical switch also controls the assistant identity in the profile.
+    // superline: The medical switch also controls the assistant identity in the profile.
     val assistantName = Product.ASSISTANT
     var tab by rememberSaveable { mutableStateOf(PersonalProfileTab.Tasks) }
     val dismiss by rememberUpdatedState(onDismiss)
@@ -550,7 +550,7 @@ internal fun PersonalProfileDialog(
                     }
                 }
                 PersonalProfileTabs(tab, showIcons = showTabIcons, onSelect = { next ->
-                    // Super-Line: Selecting memory opens the same page as the drawer.
+                    // superline: Selecting memory opens the same page as the drawer.
                     if (next == PersonalProfileTab.Memory && onPatientMemory != null) {
                         onDismiss()
                         onPatientMemory()
@@ -686,7 +686,7 @@ internal fun PersonalHeader(
                     ) {
                         PersonalAssistantAvatar(52.dp, medical)
                     }
-                    // Super-Line: Restore the upstream title when the medical layer is disabled.
+                    // superline: Restore the upstream title when the medical layer is disabled.
                     if (medical) XiaoyinHeader(assistantStatus)
                     else Text(Product.ASSISTANT, Modifier.padding(top = 7.dp), style = MikaType.Title, color = c.ink)
                 }

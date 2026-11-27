@@ -480,7 +480,7 @@ class ChatViewModel(
     fun removeAttachment(uri: String) = attaching.removeAttachment(uri)
     fun dismissRejected() = attaching.dismissRejected()
 
-    // Super-Line: Stage a personal composer pick in the native attachment pipeline.
+    // superline: Stage a personal composer pick in the native attachment pipeline.
     internal fun openAttachmentDraft(uri: String, text: String): Boolean {
         if (!_ui.value.attachEnabled || !canSwitch()) return false
         newConversation()

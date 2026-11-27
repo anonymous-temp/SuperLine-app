@@ -17,13 +17,13 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PersonalIdentityTest {
     // The persona as the server provisions it (see the app's bootstrap fixtures): it opens with the assistant's identity.
-    private val persona = "你是小茵，Super-Line 里的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒。\n称呼患者周叔，用「你」。"
-    private val upstream = "你是小茵，是用户长期交流的个人助手。自然、简洁地接话，中文交流时用中文。"
+    private val persona = "你是 superline，用户的个人助手。你可以帮用户操作手机上的 App、上网查资料、处理文件、设置定时提醒。\n称呼患者周叔，用「你」。"
+    private val upstream = "你是superline，是用户长期交流的个人助手。自然、简洁地接话，中文交流时用中文。"
     private val rules = "自然、简洁地接话，中文交流时用中文。\n用户可以连续发消息、换话题。"
     private val time = OffsetDateTime.parse("2026-11-24T09:00:00+08:00")
 
     private fun context(medical: () -> Boolean, snapshot: PatientSnapshot? = null) =
-        PersonalPromptContext(persona, "周叔，我是小茵。", snapshot, medical) {
+        PersonalPromptContext(persona, "周叔，我是superline。", snapshot, medical) {
             PersonalServerTime(time.toLocalDate(), "本轮服务端日期：2026-11-24", time)
         }
 
@@ -39,7 +39,7 @@ class PersonalIdentityTest {
 
     private fun TestScope.managed(model: Script, context: PersonalPromptContext?) = PersonalAgent(
         LoopStore(), backgroundScope, { model }, LoopActions(), promptContext = context,
-        serverMemory = LoopMemory(), toolRegistry = LoopFixtures.offeredOnly, managedTasks = true, assistantName = "小茵")
+        serverMemory = LoopMemory(), toolRegistry = LoopFixtures.offeredOnly, managedTasks = true, assistantName = "superline")
 
     @Test fun aManagedPersonaIsTheOnlyIdentityAndFollowsTheOpeningSentence() = runTest {
         val prompt = promptOf { managed(it, context({ true }, PatientSnapshot { "下次打针 2026-12-01" })) }
@@ -61,7 +61,7 @@ class PersonalIdentityTest {
         for (prompt in prompts) {
             assertEquals(prompt, 1, identities(prompt))
             assertFalse(prompt, "Mika" in prompt)
-            assertTrue(prompt, prompt.trimStart().startsWith("你是小茵，是用户长期交流的个人助手。$rules"))
+            assertTrue(prompt, prompt.trimStart().startsWith("你是superline，是用户长期交流的个人助手。$rules"))
             assertFalse(prompt, persona in prompt)
             assertFalse(prompt, PersonalAgent.PERSONA_OPENING in prompt)
         }
@@ -73,7 +73,7 @@ class PersonalIdentityTest {
 
         assertEquals(prompt, 1, identities(prompt))
         assertFalse(prompt, "Mika" in prompt)
-        assertTrue(prompt, prompt.trimStart().startsWith("你是小茵，是用户长期交流的个人助手。$rules"))
+        assertTrue(prompt, prompt.trimStart().startsWith("你是superline，是用户长期交流的个人助手。$rules"))
     }
 
     @Test fun aStockChatNamesTheAssistantWithUpstreamsSentence() = runTest {

@@ -17,7 +17,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
-/** One conversation with 小茵. The transcript, its tasks and its inbox rows live in the conversation's own store. */
+/** One conversation with superline. The transcript, its tasks and its inbox rows live in the conversation's own store. */
 @Serializable
 data class PersonalConversationRecord(val id: String, val createdAt: Long, val title: String? = null)
 
@@ -34,7 +34,7 @@ interface PersonalTextRecord {
 }
 
 /**
- * The patient's conversations with 小茵: a list, each with its own [PersonalStore]. The first one is the single
+ * The patient's conversations with superline: a list, each with its own [PersonalStore]. The first one is the single
  * transcript that earlier builds kept under [MAIN]; it keeps its file and becomes the first entry, so nothing moves.
  * Memory (server side) is shared by all of them. This class decides only where things go: which conversation an
  * inbox push lands in (the most recent), which one a task reports back to (the one that started it), and what the

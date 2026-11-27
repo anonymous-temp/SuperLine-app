@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Super-Line: The managed voice interface uses fixed Chinese copy. -->
+    <!-- superline: The managed voice interface uses fixed Chinese copy. -->
     <string name="voice_company_engine" translatable="false">默认语音识别</string>
     <string name="voice_company_unavailable" translatable="false">语音暂时不可用</string>
     <string name="voice_company_debug" translatable="false">语音调试日志</string>

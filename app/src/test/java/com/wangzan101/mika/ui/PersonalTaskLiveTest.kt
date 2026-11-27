@@ -66,7 +66,7 @@ class PersonalTaskLiveTest {
         assertEquals(2, attached)
     }
 
-    /** The steps shown in 小茵's chat are the followed exchange's own: every step, a failed look at the screen included. */
+    /** The steps shown in superline's chat are the followed exchange's own: every step, a failed look at the screen included. */
     @Test fun theLiveStepsAreTheTaskChatsOwnSteps() {
         val running = TaskState.Running(step = 3, note = "", tool = "phone_tap", narration = "再点一次保存")
         val events = listOf(

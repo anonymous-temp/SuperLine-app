@@ -134,7 +134,7 @@ fun MarkdownText(markdown: String, style: TextStyle, modifier: Modifier = Modifi
 @Composable
 internal fun MarkdownDocument(markdown: String, streaming: Boolean = false, reportStyle: Boolean = false, content: @Composable (List<MdBlock>) -> Unit) {
     // 流式片段更新频繁，在后台解析；上一帧保留到新片段准备好，避免主线程卡顿和文字闪空。
-    // Super-Line: Historical replies can still contain a raw MCP function name.
+    // superline: Historical replies can still contain a raw MCP function name.
     val visible = remember(markdown, streaming) { com.superline.core.mcp.visibleToolText(markdown, streaming) }
     val colors = MikaTheme.colors
     val look = LocalMarkdownLook.current

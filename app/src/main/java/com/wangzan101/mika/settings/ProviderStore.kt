@@ -75,7 +75,7 @@ class ProviderStore(
     internal val proactiveCalls: () -> Long = { 0L },
     /** 角色和组以外仍拥有配置的外部引用；组合根只提供 id 集，不让设置层依赖聊天或界面。 */
     internal val externalConfigReferences: () -> Set<String> = { emptySet() },
-    // Super-Line: Managed routing cannot fall back to a user-entered endpoint.
+    // superline: Managed routing cannot fall back to a user-entered endpoint.
     internal val managedModel: (() -> TargetedModel?)? = null,
     /**
      * 建可调用的模型:配置、Key、服务商列表里给这个模型单独指定的接口(没有为 null,按配置的接口类型和地址)、请求头等。

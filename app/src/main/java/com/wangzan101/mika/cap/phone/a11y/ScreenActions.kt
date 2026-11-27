@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun systemCommand(command: String): SystemCommandResult? = withContext(Dispatchers.IO) {
-        // Super-Line: Raw shell commands cannot be scoped to the confirmation-free display.
+        // superline: Raw shell commands cannot be scoped to the confirmation-free display.
         if (com.superline.app.bootstrap.ManagedInstallation.enabled || !screen.hasDisplay) return@withContext null
         val result = screen.shell.runSystemCommand(screen.displayId, command)
         SystemCommandResult(result.getInt("exitCode", -1), result.getString("output").orEmpty())

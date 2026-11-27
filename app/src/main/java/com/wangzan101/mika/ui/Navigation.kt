@@ -104,7 +104,7 @@ class NavStack(initial: List<Route> = emptyList(), fromDrawer: Boolean = false, 
         stack = normalize(listOf(route))
     }
 
-    // Super-Line: All conversations, including ordinary chats and native reminders, can open from a link.
+    // superline: All conversations, including ordinary chats and native reminders, can open from a link.
     internal fun openConversationEntry(id: String, open: (String) -> Unit) {
         if (id == "personal-main") show(Route.Personal)
         else {

@@ -94,7 +94,7 @@ class OpenAiCompatModelTest {
         assertEquals("function", j["tools"]!!.jsonArray[0].jsonObject["type"]!!.jsonPrimitive.content)
     }
 
-    // Super-Line: A required-tool step says so on the wire, and only that step.
+    // superline: A required-tool step says so on the wire, and only that step.
     @Test fun requiredToolStepSendsToolChoiceRequired() = runTest {
         val tools = listOf(ToolSpec("no_action", "d", """{"type":"object"}"""))
         val called = """{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"no_action","arguments":"{}"}}]}}]}"""

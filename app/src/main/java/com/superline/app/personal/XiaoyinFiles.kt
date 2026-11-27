@@ -5,7 +5,7 @@ import com.superline.core.personal.PersonalConversations
 import com.superline.core.personal.PersonalTextRecord
 import java.io.File
 
-/** The list of the patient's conversations with 小茵, under `personal/`. */
+/** The list of the patient's conversations with superline, under `personal/`. */
 internal const val XIAOYIN_INDEX_FILE = "xiaoyin-index.json"
 private const val CONVERSATION_PREFIX = "xiaoyin-c-"
 

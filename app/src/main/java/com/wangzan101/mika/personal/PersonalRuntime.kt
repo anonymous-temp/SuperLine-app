@@ -74,7 +74,7 @@ internal data class PersonalPhonePreview(val conversationId: String, val frame: 
 /** Process-owned chat coordinator; execution/approvals/recovery remain with TaskService. */
 class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = false) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Super-Line: With the layer on the patient has a list of conversations with 小茵; otherwise there is one chat.
+    // superline: With the layer on the patient has a list of conversations with superline; otherwise there is one chat.
     internal val conversations = app.personalConversations(medical)
     override fun close() { scope.cancel() }
     private val replays by lazy { PersonalReplayStore(File(app.filesDir, "personal/replays")) }
@@ -83,7 +83,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             app.conversations.setTitle(conversationId, goal.take(50))
             TaskService.start(app, goal, conversationId)
         }
-        // Super-Line: Give the same short title to the drawer and the personal task card.
+        // superline: Give the same short title to the drawer and the personal task card.
         override fun start(conversationId: String, goal: String, title: String) {
             if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return start(conversationId, goal)
             app.conversations.setTitle(conversationId, title)
@@ -116,14 +116,14 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             return personalMemoryText(app.memory.store().items.value)
         }
     }
-    // Super-Line: Bind memory and the delivery queue to the same provisioned patient.
+    // superline: Bind memory and the delivery queue to the same provisioned patient.
     private val managed = app.managedInstallation.takeIf { medical }
     private val memorySettings by lazy { app.memory.settings().switches }
     private val serverMemory = managed?.let {
         ServerPersonalMemory({ memorySettings.value.useMemory }, { it.memoryOwner() }, it::internalCall)
     }
 
-    // Super-Line: Bind personal prompting to the provisioned persona and server clock.
+    // superline: Bind personal prompting to the provisioned persona and server clock.
     private val readTools = managed?.readTools
 
     /** One conversation with its own transcript store and agent; the agent's loop ends with [scope]. */
@@ -142,9 +142,9 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
             managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
             actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
-            // Super-Line: With no persona in force the managed chat still answers to the product's assistant name.
+            // superline: With no persona in force the managed chat still answers to the product's assistant name.
             assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },
-            // Super-Line: Fetch tool attachments as soon as their authenticated result arrives.
+            // superline: Fetch tool attachments as soon as their authenticated result arrives.
             onCard = { card -> managed?.cards()?.let { repository -> slotScope.launch { repository.get(card) } } },
             logTiming = { android.util.Log.d("SuperLineTurn", it) },
             turnOwner = {
@@ -154,7 +154,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             })
         agent.deferInbox(deferred.value)
         if (managed != null) slotScope.launch { agent.dateGreeting() }
-        // Super-Line: Resume durable turns after process death and pause on memory opt-out.
+        // superline: Resume durable turns after process death and pause on memory opt-out.
         managed?.let { installation ->
             installation.coordinator?.let { bootstrap ->
                 slotScope.launch {
@@ -175,7 +175,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     private fun current() = slot(_currentId.value)
     val agent: PersonalAgent get() = current().agent
 
-    // Super-Line: Inbox delivery uses the personal store and pauses optional replies while the patient is occupied.
+    // superline: Inbox delivery uses the personal store and pauses optional replies while the patient is occupied.
     private val inboxInteraction = if (readTools == null) null else
         com.superline.app.inbox.InboxInteraction(
             scope, app.taskState.runs,
@@ -186,7 +186,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
 
     internal fun setInboxDraft(active: Boolean) { inboxInteraction?.setDraft(active) }
-    // Super-Line: The cursor and reminder row share the same durable update; a push lands in the most recent conversation.
+    // superline: The cursor and reminder row share the same durable update; a push lands in the most recent conversation.
     internal suspend fun receiveInbox(patient: String, message: com.superline.core.inbox.InboxMessage,
         checkCurrent: () -> Unit, nativeAlert: Boolean, shouldNotify: () -> Boolean,
     ) = submit.withLock {
@@ -287,7 +287,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     init {
         // The other conversations are opened in the background: their queued turns, follow-ups and tasks go on.
         if (medical) scope.launch { conversations.ids.forEach { slot(it) } }
-        // Super-Line: Warm the managed catalogue independently of the first question.
+        // superline: Warm the managed catalogue independently of the first question.
         scope.launch { if (managed != null && com.superline.app.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
         scope.launch { if (managed?.config != null && com.superline.app.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
         scope.launch {
@@ -328,12 +328,12 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     private val submit = Mutex()
     suspend fun send(text: String) = app.sendPersonal(text)
 
-    // Super-Line: The process selects this runtime after revalidating the configuration.
+    // superline: The process selects this runtime after revalidating the configuration.
     internal suspend fun enqueue(text: String) = submit.withLock {
         scope.coroutineContext.ensureActive()
         agent.send(text)
     }
-    // Super-Line: Calls stay bound to their initiating conversation and current medical session.
+    // superline: Calls stay bound to their initiating conversation and current medical session.
     internal suspend fun callReply(conversationId: String, text: String): String? {
         val installation = managed ?: return null
         installation.refreshBeforeTurn()
@@ -352,7 +352,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         return answer?.conversationText()?.takeIf { installation.isMedicalSession(session) }
     }
 
-    // Super-Line: The lab receipt is context from the app, never a patient turn.
+    // superline: The lab receipt is context from the app, never a patient turn.
     internal suspend fun recordLabOutcome(proposal: String, written: Int?) {
         val installation = managed ?: return
         val session = installation.medicalSession() ?: return
@@ -374,10 +374,10 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
     }
 
-    // Super-Line: The names of the steps a task took, for the report of an interrupted task.
+    // superline: The names of the steps a task took, for the report of an interrupted task.
     private val stepLabels by lazy { com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools()) }
 
-    // Super-Line: A task reports back to the conversation that started it.
+    // superline: A task reports back to the conversation that started it.
     private suspend fun refresh() {
         for (slot in synchronized(slots) { slots.values.toList() }) refresh(slot.agent, slot.store.state.value.tasks)
     }
@@ -386,7 +386,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         tasks.filter { it.needsRefresh }.forEach { task ->
             val turns = app.conversations.turns(task.conversationId)
             val turn = turns.lastOrNull()
-            // Super-Line: A task whose process died is reported from its own run log, so what it had already done
+            // superline: A task whose process died is reported from its own run log, so what it had already done
             // (a timer that is running) is not reported as not done.
             if (medical && (turn == null || turn.status == "failed") && app.taskState.run(task.conversationId) == null) {
                 val persisted = app.runStore.all().lastOrNull { it.threadId == task.conversationId }
@@ -412,7 +412,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 val run = app.taskState.run(task.conversationId)
                 val current = run?.state?.value
                 val pair = when (current) {
-                    // Super-Line: Without the model's own words the status line names the step as the step list does.
+                    // superline: Without the model's own words the status line names the step as the step list does.
                     // A step with no words of its own leaves the line empty (the card then shows the task's title):
                     // a bare tool id such as phone_list_elements is not a status.
                     is TaskState.Running -> "running" to (current.narration ?: current.reason
@@ -463,6 +463,6 @@ internal fun personalMemoryText(items: List<MemoryItem>, max: Int = PERSONAL_MEM
 /** An identifier (letters, digits, `_`, `.`, `-`) rather than words to read. */
 private fun isToolId(text: String) = text.isNotEmpty() && text.all { it.isLetterOrDigit() && it.code < 128 || it in "_.-" }
 
-internal const val PERSONAL_INFERRED_MARK = "(小茵自己归纳的,不是用户说的)"
+internal const val PERSONAL_INFERRED_MARK = "(superline自己归纳的,不是用户说的)"
 private const val PERSONAL_MEMORY_ITEMS = 40
 private const val PERSONAL_MEMORY_CHARS = 6500

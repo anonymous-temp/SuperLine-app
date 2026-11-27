@@ -38,7 +38,7 @@ internal fun rememberAttachmentFlow(
     val context = LocalContext.current
     val enabled by MedicalLayer.observe(context).collectAsState()
     val medical = installation != null && enabled
-    // Super-Line: The recognition and its confirmation outlive the activity, so a dark/light switch or rotation
+    // superline: The recognition and its confirmation outlive the activity, so a dark/light switch or rotation
     // mid-confirmation keeps the open card instead of cancelling it.
     val scope = AttachmentSession.scope
     val status = AttachmentSession.status

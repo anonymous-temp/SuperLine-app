@@ -187,7 +187,7 @@ class AgentLoop(
     /** 这一轮用的人格(名字 · 修订号);只写进运行记录,不参与提示词拼装。没有人格为 null。 */
     internal val personaLabel: String? = null,
     internal val stages: TaskStages? = null,
-    // Super-Line: A supplied date changes the model context only.
+    // superline: A supplied date changes the model context only.
     internal val promptTime: (suspend () -> String)? = null,
 ) {
     init {
@@ -837,10 +837,10 @@ class AgentLoop(
     }
 
     companion object {
-        /** Super-Line: The name of the inline progress block, which a model sometimes calls as a tool. */
+        /** superline: The name of the inline progress block, which a model sometimes calls as a tool. */
         internal const val PROGRESS_PSEUDO_TOOL = "task_progress"
         internal const val PROGRESS_NOT_A_TOOL = "Progress noted. task_progress is not a tool: write the <task_progress> block in your reply text next to a real tool call, and call the next real tool now."
-        /** Super-Line: the closeout allows no more phone actions; the answer is what was already read. */
+        /** superline: the closeout allows no more phone actions; the answer is what was already read. */
         internal const val CLOSEOUT_ANSWER_NOW = "No more phone actions in this round. Answer now in text with everything you already read (quote it as shown), and say plainly what you could not get."
         const val STEER_MARKER = "<user_interjection>"
         const val DEFAULT_MAX_STEPS = 60

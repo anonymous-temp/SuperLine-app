@@ -208,7 +208,7 @@ internal fun PersonalComposer(
         focus.clearFocus()
         attachmentSheet = !attachmentSheet
     }
-    // Super-Line: A pill's corner radius grows with its height and cuts into the first character and the send
+    // superline: A pill's corner radius grows with its height and cuts into the first character and the send
     // button of the tall text box. The text box keeps the corner of the one-line bar.
     val shape = if (mode == ComposerLayout.Text) TextBoxShape else MikaShapes.Pill
     val voiceGesture = if (hold != null && mode == ComposerLayout.Voice && !attachments.busy) {

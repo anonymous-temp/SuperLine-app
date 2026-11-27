@@ -265,7 +265,7 @@ class RunRecoveryTest {
         assertTrue((rig.channel.sent.single() as Delivery.Notice).text.length < 100)
     }
 
-    // Super-Line: The interrupted turn opens the run's own record ("查看过程" showed "这次的记录已过期" in the r12rc2 walk);
+    // superline: The interrupted turn opens the run's own record ("查看过程" showed "这次的记录已过期" in the r12rc2 walk);
     // a run without a record keeps the notice id, and recovery still writes the turn only once.
     @Test fun interruptedTurnPointsAtTheRunRecord() = runTest(UnconfinedTestDispatcher()) {
         val rig = Rig(this)

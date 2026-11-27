@@ -38,7 +38,7 @@ class TaskReportViewModel(private val store: RunStore, val runId: String,
     private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
 ) {
     fun load(): TaskReport? {
-        // Super-Line: Keep the execution goal out of the user-facing report on a delegated task.
+        // superline: Keep the execution goal out of the user-facing report on a delegated task.
         val task = managedTask()
         val timeline = RunTimelineViewModel(store, runId, managedTask = { task }).load() as? TimelineUi.Ready ?: return null
         val events = store.events(runId)

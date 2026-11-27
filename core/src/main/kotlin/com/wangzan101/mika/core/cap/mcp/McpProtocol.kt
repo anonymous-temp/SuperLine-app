@@ -10,7 +10,7 @@ import kotlinx.serialization.json.longOrNull
 /** 服务端工具描述的统一解析;HTTP/SSE 两种传输共用同一套风险注解读取。 */
 internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
     val annotations = o["annotations"] as? JsonObject
-    // Super-Line: Keep legacy MCP risk parsing and expose malformed flags for strict managed reads.
+    // superline: Keep legacy MCP risk parsing and expose malformed flags for strict managed reads.
     val riskFields = listOf("readOnlyHint", "destructiveHint", "openWorldHint", "x-superline-confirm")
     fun strictFlag(key: String) =
         (annotations?.get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
@@ -19,7 +19,7 @@ internal fun mcpToolDescriptor(o: JsonObject): McpToolDescriptor {
         description = (o["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
         inputSchema = o["inputSchema"] as? JsonObject ?: JsonObject(emptyMap()),
         annotations = McpAnnotations(
-            // Super-Line: Only a JSON boolean can opt in to protected dispatch.
+            // superline: Only a JSON boolean can opt in to protected dispatch.
             superlineConfirm = strictFlag("x-superline-confirm"),
             readOnlyHint = (annotations?.get("readOnlyHint") as? JsonPrimitive)?.booleanOrNull,
             destructiveHint = (annotations?.get("destructiveHint") as? JsonPrimitive)?.booleanOrNull,
@@ -115,6 +115,6 @@ internal fun mcpToolResult(result: JsonObject): McpResult {
     val structured = result["structuredContent"]
     val full = if (text.isNotEmpty()) text else structured?.toString().orEmpty()
     val cost = (result["_meta"] as? JsonObject)?.get("costUnits")?.jsonPrimitive?.longOrNull ?: 0L
-    // Super-Line: Preserve the envelope when the human-readable content is different.
+    // superline: Preserve the envelope when the human-readable content is different.
     return McpResult(full, isError = isError, costUnits = cost, structuredContent = structured as? JsonObject)
 }

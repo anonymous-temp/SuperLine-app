@@ -109,7 +109,7 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <!-- Super-Line: Discover the Android text-to-speech engine for reply playback. -->
+        <!-- superline: Discover the Android text-to-speech engine for reply playback. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -164,7 +164,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Super-Line: Patient links open in an isolated navigation surface. -->
+        <!-- superline: Patient links open in an isolated navigation surface. -->
         <activity
             android:name="com.superline.app.pages.PatientPageActivity"
             android:exported="false" />
@@ -351,7 +351,7 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Super-Line: Managed inbox delivery while the app is in the background. -->
+        <!-- superline: Managed inbox delivery while the app is in the background. -->
         <service
             android:name="com.superline.app.inbox.InboxService"
             android:exported="false"
@@ -454,7 +454,7 @@
             android:name=".task.ExternalScheduleReceiver"
             android:exported="true">
             <intent-filter>
-                <!-- Super-Line: External scheduling uses the product action. -->
+                <!-- superline: External scheduling uses the product action. -->
                 <action android:name="${superlineScheduleAction}" />
             </intent-filter>
         </receiver>

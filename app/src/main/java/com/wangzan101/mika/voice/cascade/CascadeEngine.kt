@@ -97,7 +97,7 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         prior: List<Turn> = emptyList(),
         background: DeskBackground? = null,
         customBrain: DeskBrain? = null,
-        // Super-Line: A provisioned company recognizer accepts the same call audio as catalog services.
+        // superline: A provisioned company recognizer accepts the same call audio as catalog services.
         customListener: ((StreamingRecorder) -> SpeechSession)? = null,
     ): CascadeVoiceSession {
         blocker(use, customBrain != null, customListener != null)?.let {

@@ -106,7 +106,7 @@ object CapsuleCopy {
     val EXPAND: String get() = tr(R.string.capsule_expand)
     val TALK: String get() = tr(R.string.capsule_talk)
     val SWAP_SIDE: String get() = tr(R.string.capsule_swap_side)
-    // Super-Line: Share the installed assistant name across all capsule states.
+    // superline: Share the installed assistant name across all capsule states.
     val IDLE: String get() = Product.installedAssistant
 
     /** 读屏时一颗图标的说法:在做什么、要不要你处理、结果;好几件时的件数已在 [CapsuleView.Shown.text] 里。 */

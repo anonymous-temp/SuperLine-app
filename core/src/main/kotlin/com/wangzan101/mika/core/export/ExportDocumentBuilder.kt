@@ -114,7 +114,7 @@ class ExportDocumentBuilder(
             )
         }
 
-        val finalTitle = redact(title.trim().ifEmpty { turns.firstOrNull()?.userText?.take(80) ?: "Super-Line" }, content)
+        val finalTitle = redact(title.trim().ifEmpty { turns.firstOrNull()?.userText?.take(80) ?: "superline" }, content)
         return ExportDocument(
             meta = ExportMeta(
                 conversationId = conversationId,

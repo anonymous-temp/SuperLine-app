@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * 等手指离开再按那时的落点处理——停在取消上就丢掉,否则才交出去;这样不会在用户想取消时把字发出去。
  * 只在一个线程(主线程)上调。
  */
-// Super-Line: The personal composer keeps an early result cancellable until the finger is lifted.
+// superline: The personal composer keeps an early result cancellable until the finger is lifted.
 class HoldToTalk(
     private val clock: () -> Long,
     private val maxMs: Long = 60_000,
@@ -47,7 +47,7 @@ class HoldToTalk(
         data class Done(val text: String, val send: Boolean = false) : State
 
         /** null = 没听清(什么都没认出来,或按得太短)。 */
-        // Super-Line: Failed recognition can return an editable preview.
+        // superline: Failed recognition can return an editable preview.
         data class Problem(val why: SpeechFailure?, val preview: String = "") : State
     }
 
@@ -58,7 +58,7 @@ class HoldToTalk(
     private var startedAt = 0L
     /** 已经松开(或到点)交给会话收尾;之后再松开、再到点都不重复调。 */
     private var released = false
-    // Super-Line: Finite recorders can stop at the limit while the user's gesture is still active.
+    // superline: Finite recorders can stop at the limit while the user's gesture is still active.
     private var captureFinished = false
     /** 手还按着时会话已经给出的结果(Done 或 Problem(null)),等松开再交出去。 */
     private var pending: State? = null
@@ -151,7 +151,7 @@ class HoldToTalk(
             // 转文字以后服务商的引擎可能晚到一个音量:只在听的时候才认
             is SpeechEvent.Level -> if (now is State.Listening) _state.value = now.copy(level = e.value)
             is SpeechEvent.Partial -> if (now is State.Listening) _state.value = now.copy(stable = e.stable, tail = e.tail)
-            // Super-Line: Preserve the release target if a provider finishes on its own.
+            // superline: Preserve the release target if a provider finishes on its own.
             SpeechEvent.Converting -> if (!deferTerminalUntilRelease || released) _state.value = State.Converting
             is SpeechEvent.Final -> {
                 session = null
@@ -169,7 +169,7 @@ class HoldToTalk(
                 session = null
                 val result = State.Problem(e.why, e.preview)
                 // 出错不必等松开(再按着也不会有字了);只有手停在取消上时先留着,松开在取消上就不再提示
-                // Super-Line: Keep the editable preview subject to slide-to-cancel.
+                // superline: Keep the editable preview subject to slide-to-cancel.
                 if (!released && now is State.Listening && (now.cancelArmed || deferTerminalUntilRelease)) {
                     pending = result
                     _state.value = now.copy(level = 0f, ended = true)
@@ -182,7 +182,7 @@ class HoldToTalk(
 
     /** 离开页面、转屏、App 到后台:丢掉这一段,回到平时。可以重复调。 */
     fun dispose() {
-        // Super-Line: Once released, the company session owns socket cleanup through done or timeout.
+        // superline: Once released, the company session owns socket cleanup through done or timeout.
         val current = session
         if (!released || current?.finishShortCapture != true) current?.abandon()
         session = null

@@ -23,7 +23,7 @@ fun interface PersonalToolRegistry {
             "mem_recall", "mem_list", "news_search", "news_for_me", "trial_prescreen", "trial_match_result",
             "kb_literature", "kb_guideline", "kb_label", "kb_insurance", "today",
         )
-        // Super-Line: Patient record writes run in the conversation. Each call gets one request ID, so a
+        // superline: Patient record writes run in the conversation. Each call gets one request ID, so a
         // retry in the same patient turn reuses the same write identifier.
         private val writeNames = setOf(
             "checkin", "scale_submit", "ledger_add", "ledger_correct", "report_import", "booking_propose", "reminder_set",
@@ -74,7 +74,7 @@ fun interface PersonalToolRegistry {
                     return@ReadToolTurn unavailableRead()
                 }
                 if (!writes(name)) {
-                    val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("小茵查询本轮所需资料")))
+                    val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("superline查询本轮所需资料")))
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
@@ -85,7 +85,7 @@ fun interface PersonalToolRegistry {
                 val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
                 val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
                 val noted = if (name == "ledger_correct") business
-                    else JsonObject(business + ("reason" to JsonPrimitive("小茵按本人本轮的话办理")))
+                    else JsonObject(business + ("reason" to JsonPrimitive("superline按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
                 parseWriteResult(execute(serverId, name, clean))
             }

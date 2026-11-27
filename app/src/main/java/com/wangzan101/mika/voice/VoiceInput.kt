@@ -86,7 +86,7 @@ class VoiceInput internal constructor(
     override fun start(language: String?): SpeechSession =
         if (voiceModels.stt.migrated && settings.choice.value != SpeechChoice.Company) startMigrated(language) else startLegacy(language)
 
-    // Super-Line: Calls reuse the selected company recognizer with audio from the call recorder.
+    // superline: Calls reuse the selected company recognizer with audio from the call recorder.
     internal fun companyCallListener(): ((StreamingRecorder) -> SpeechSession)? {
         if (settings.choice.value != SpeechChoice.Company) return null
         val config = companyConfig() ?: return null
@@ -150,7 +150,7 @@ class VoiceInput internal constructor(
         }
         val tag = language ?: SystemSpeech.speechTag(AppLanguage.current(context))
         return when (spec) {
-            // Super-Line: The company service connects directly and takes no app credentials.
+            // superline: The company service connects directly and takes no app credentials.
             is SpeechEngineSpec.Company -> startCompany(spec.url, spec.finishTimeoutMs,
                 PcmRecorder(streaming = true, unbounded = true, finishInFlightRead = true))
             is SpeechEngineSpec.Doubao -> {

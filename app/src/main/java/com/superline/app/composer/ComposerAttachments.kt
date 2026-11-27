@@ -56,7 +56,7 @@ internal fun rememberComposerPickers(
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startCamera() else onError("要先在手机设置里允许 Super-Line 用相机。")
+        if (granted) startCamera() else onError("要先在手机设置里允许 superline 用相机。")
     }
     val album = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { pick(it, true, false) }

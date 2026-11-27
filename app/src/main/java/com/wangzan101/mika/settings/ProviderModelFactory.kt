@@ -84,7 +84,7 @@ fun ProviderStore.modelFor(
     session: ModelSession = ModelSession.fresh(),
     mainOverride: ModelChoice? = null,
 ): ChatModel? {
-    // Super-Line: Route managed calls to the pinned proxy before any local selection.
+    // superline: Route managed calls to the pinned proxy before any local selection.
     managedModel?.let { connect ->
         return connect()?.let { it.model.metered(it.target.usageSource(UsagePurpose.of(role)), usage) }
     }
@@ -189,7 +189,7 @@ fun ProviderStore.fallbackChain(
     session: ModelSession = ModelSession.fresh(),
     mainOverride: ModelChoice? = null,
 ): Pair<List<ChatModel>, List<String?>> {
-    // Super-Line: A provider retry must never leave the authenticated installation proxy.
+    // superline: A provider retry must never leave the authenticated installation proxy.
     if (managedModel != null) return emptyList<ChatModel>() to emptyList()
     val models = ArrayList<ChatModel>()
     val providerIds = ArrayList<String>()
@@ -255,7 +255,7 @@ internal fun ProviderStore.buildModel(cfg: ProviderConfig, apiKey: String?, endp
     val baseUrl = if (cfg.kind == ProviderConfig.Kind.Xai) {
         provider(cfg.providerId)?.baseUrl?.takeIf { it.isNotBlank() } ?: adapterBase
     } else adapterBase
-    // Super-Line: An installation credential must never follow a redirect.
+    // superline: An installation credential must never follow a redirect.
     val defaultHttp = if (cfg.providerId == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
         check(kind == ProviderConfig.Kind.OpenAiCompat && baseUrl == cfg.baseUrl)
         http.newBuilder().followRedirects(false).followSslRedirects(false).build()

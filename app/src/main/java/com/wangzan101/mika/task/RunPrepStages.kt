@@ -98,7 +98,7 @@ internal suspend fun TaskRun.assembleMemory(m: RunModels, ph: RunPhone): RunMemo
             learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills,
             autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember)
     }
-    // Super-Line: Managed conversations read their own server memory.
+    // superline: Managed conversations read their own server memory.
     val memory = if (switches.useMemory) withContext(Dispatchers.IO) { memoryRuntime.store() } else null
     val taskMemory = if (!medicalRun && switches.taskMemoryEnabled) withContext(Dispatchers.IO) { memoryRuntime.taskMemory() } else null
     val profileSnapshot = if (switches.useMemory && !medicalRun) withContext(Dispatchers.IO) {
@@ -112,7 +112,7 @@ internal suspend fun TaskRun.assembleMemory(m: RunModels, ph: RunPhone): RunMemo
     val plugins = app.plugins.skillsSnapshot()
     val catalog = GuideCatalog.withPersonal(
         skills, memoryRuntime.skills(), legacyNames()::rewrite,
-        // Super-Line: Apply the active installation's skill catalogue to managed tasks.
+        // superline: Apply the active installation's skill catalogue to managed tasks.
         plugins = if (medicalRun) app.managedInstallation.skills(plugins) else plugins,
     )
     return RunMemory(apps, speed, switches, memory, taskMemory, profileSnapshot, utterances, catalog)
@@ -200,7 +200,7 @@ internal suspend fun TaskRun.assemblePrompt(a: RunAssembly, priorTurns: List<Tur
     // 选项全默认、正文也为空时没有可拼的层。
     val personaLayer = persona?.let { PersonaPrompt.layer(it.name, it.prompt, it.style, assistant) }
     val appLang = AppLanguage.current(service)
-    // Super-Line: Medical tasks use the installed assistant identity and prompt clock.
+    // superline: Medical tasks use the installed assistant identity and prompt clock.
     val managedPrompt = (service.application as MikaApp).managedInstallation.promptContext()?.takeIf { medicalRun }
     val promptWithPersona = if (managedPrompt != null) {
         SystemPrompt.managedIdentity(managedPrompt.identity + "\n" + """

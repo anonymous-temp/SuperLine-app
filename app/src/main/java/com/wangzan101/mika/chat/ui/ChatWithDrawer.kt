@@ -115,7 +115,7 @@ fun ChatWithDrawer(
     onRegularChat: () -> Unit = {},
     /** 外部跳回对话页时变化:若之前因返回键留在展开的侧栏,当场收起侧栏。 */
     resetKey: Int = 0,
-    // Super-Line: The patient's own transcript list and scoped pages use the upstream drawer.
+    // superline: The patient's own transcript list and scoped pages use the upstream drawer.
     xiaoyin: XiaoyinDrawer? = null,
     onPersonalNew: (() -> Unit)? = null,
     patientPages: List<Pair<PatientPage, String>> = emptyList(),

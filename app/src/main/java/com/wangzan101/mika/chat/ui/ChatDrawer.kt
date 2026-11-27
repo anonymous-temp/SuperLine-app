@@ -144,7 +144,7 @@ fun ChatDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Super-Line: Use the app wordmark in the managed drawer.
+            // superline: Use the app wordmark in the managed drawer.
             val managed = com.superline.app.bootstrap.ManagedInstallation.enabled
             if (!managed) MikaLogo(32.dp, corner = 9.dp)
             Text(if (managed) com.superline.app.Product.ASSISTANT else "Mika", Modifier.weight(1f), style = MikaType.Title.copy(fontWeight = WordmarkWeight), color = c.ink)

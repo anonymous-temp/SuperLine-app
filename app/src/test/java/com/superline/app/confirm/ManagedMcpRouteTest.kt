@@ -23,7 +23,7 @@ class ManagedMcpRouteTest {
             server.start(InetAddress.getByName("127.0.0.1"), 0)
             val url = server.url("/mcp").toString()
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") }, managedUrl = { url })
-            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+            store.add(McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
                 trust = "trust-annotations"), "fake-device").getOrThrow()
             val hidden = listOf("booking_propose", "booking_submit", "trial_match_start", "doc_recognize", "new_consent_action")
             val descriptors = (hidden + "trial_match_result").joinToString(",") { name ->

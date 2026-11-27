@@ -159,7 +159,7 @@ class ChatViewModelTest {
         runCurrent()
     }
 
-    // Super-Line: Personal picks use the ordinary draft and never start a task on selection.
+    // superline: Personal picks use the ordinary draft and never start a task on selection.
     @Test fun personalAttachmentOpensAnUnsentNativeDraft() = runTest {
         val vm = ChatViewModel(backgroundScope, state, stage, actions, ConversationStore(tmp.newFolder()),
             sandboxReady = MutableStateFlow(true))

@@ -13,7 +13,7 @@ val gitHash: String = runCatching {
     providers.exec { commandLine("git", "rev-parse", "--short=7", "HEAD") }.standardOutput.asText.get().trim()
 }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "dev"
 
-// Super-Line: Only Gradle properties supply the managed install configuration.
+// superline: Only Gradle properties supply the managed install configuration.
 val baseProperty = "superlineBaseUrl"
 val tokenProperty = "superlineDeviceToken"
 val superlineBaseUrl = providers.gradleProperty("superlineBaseUrl").orNull.orEmpty()
@@ -51,7 +51,7 @@ tasks.matching { it.name == "generateReleaseBuildConfig" || it.name == "generate
 val validateReleaseSigning = tasks.register("validateSuperlineReleaseSigning") {
     doLast {
         if (!openEnrollment || releaseSigning == null) {
-            throw GradleException("Super-Line release requires open enrollment and SUPERLINE_RELEASE_SIGNING_FILE")
+            throw GradleException("superline release requires open enrollment and SUPERLINE_RELEASE_SIGNING_FILE")
         }
     }
 }
@@ -59,7 +59,7 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(valida
 
 val superlineApplicationId = if (openEnrollment || superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
 
-// Super-Line: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
+// superline: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
 val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-res")
 val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     from("src/main/res")
@@ -67,12 +67,6 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     val wordmark = Regex("(?i)Mika|米卡|мика|میکا")
     val webUrl = Regex("https?://[^\\s<]+")
     val stringElement = Regex("(<(?:string|item)\\b[^>]*>)([^<]*)(</(?:string|item)>)")
-    val assistantKeys = setOf(
-        "voicecall_title", "voicecall_status_speaking", "capsule_talk", "capsule_desc_running",
-        "capsule_desc_other", "capsule_asks", "card_back_to_mika", "card_zoom_hint",
-        "card_hint_answer", "task_notif_title", "notif_result_title", "notif_preparing",
-        "skill_learned", "gate_user_on_page", "chat_empty_prompt",
-    )
     filesMatching("values*/strings*.xml") {
         val usePlainChinese = path.startsWith("values-zh/") && name != "strings_calls.xml"
         val resourceName = Regex("name=\"([^\"]+)\"")
@@ -80,14 +74,13 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
             stringElement.replace(line) { element ->
                 val (start, content, end) = element.destructured
                 val key = resourceName.find(start)?.groupValues?.get(1)
-                val brand = if (key in assistantKeys || key?.startsWith("personal_") == true) "小茵" else "Super-Line"
                 val urls = webUrl.findAll(content).map { it.range }.toList()
                 val translated = wordmark.replace(content) { name ->
-                    if (urls.any { name.range.first in it }) name.value else brand
+                    if (urls.any { name.range.first in it }) name.value else "superline"
                 }
                 val copy = if (!usePlainChinese) translated else when (key) {
-                    "chat_empty_prompt" -> "想让小茵帮你做什么？"
-                    "drawer_personal" -> "和小茵聊天"
+                    "chat_empty_prompt" -> "想让superline帮你做什么？"
+                    "drawer_personal" -> "和superline聊天"
                     else -> translated.replace("您", "你").replace("演示", "示例")
                 }
                 start + copy + end
@@ -105,7 +98,7 @@ android {
     }
 
     defaultConfig {
-        // Super-Line: Use a separate install identity while retaining the component namespace.
+        // superline: Use a separate install identity while retaining the component namespace.
         applicationId = superlineApplicationId
         val scheduleAction = "$superlineApplicationId.SCHEDULE"
         manifestPlaceholders["superlineScheduleAction"] = scheduleAction
@@ -168,10 +161,10 @@ android {
             if (releaseSigning != null) signingConfig = signingConfigs.getByName("superlineRelease")
         }
         // 真机验收时并排安装,保留发行版和用户数据;默认构建标识不变。
-        // Super-Line: A provisioned debug APK always installs beside the release app.
+        // superline: A provisioned debug APK always installs beside the release app.
         if (providers.gradleProperty("devInstall").isPresent || superlineBaseUrl.isNotEmpty()) getByName("debug") {
             applicationIdSuffix = ".dev"
-            resValue("string", "app_name", "Super-Line")
+            resValue("string", "app_name", "superline")
         }
         // 看流畅度用的包:和发布版一样不可调试(调试包不做预先编译,界面慢好几倍,手感不作数),
         // 用本机调试签名,能直接覆盖调试包、保留数据;可被性能工具采样。./gradlew :app:assemblePerf
@@ -183,7 +176,7 @@ android {
             // 真机比较滑动手感也用优化包,仍覆盖 .dev 测试版并保留它的数据。
             if (providers.gradleProperty("devInstall").isPresent) {
                 applicationIdSuffix = ".dev"
-                resValue("string", "app_name", "Super-Line")
+                resValue("string", "app_name", "superline")
             }
         }
         // 本地日志检查包：并排安装，允许 adb run-as，首次启动即记录详细 Trace。
@@ -193,7 +186,7 @@ android {
             versionNameSuffix = "-logs"
             isDebuggable = true
             isProfileable = false
-            resValue("string", "app_name", "Super-Line")
+            resValue("string", "app_name", "superline")
             buildConfigField("boolean", "ADB_LOGS", "true")
             matchingFallbacks += "release"
         }

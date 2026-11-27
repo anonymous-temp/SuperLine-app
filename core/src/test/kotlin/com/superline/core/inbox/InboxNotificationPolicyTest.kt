@@ -7,7 +7,7 @@ import org.junit.Test
 
 class InboxNotificationPolicyTest {
     private val patient = "P000043"
-    private val event = InboxMessage(77, 10, "news", "小茵收到了一条新消息。", "", null)
+    private val event = InboxMessage(77, 10, "news", "superline收到了一条新消息。", "", null)
 
     @Test fun queuesOnlyNewVisibleBackgroundMessagesInTheDeliveryTransaction() {
         val background = PersonalState().acceptInbox(patient, event, notify = true)

@@ -20,7 +20,7 @@ sealed interface SpeechEvent {
     data object Converting : SpeechEvent
 
     /** 最终文字;空串 = 没听清。 */
-    // Super-Line: Preserve the company service’s final text and retain editable previews on failure.
+    // superline: Preserve the company service’s final text and retain editable previews on failure.
     data class Final(val text: String, val verbatim: Boolean = false) : SpeechEvent
 
     data class Failed(val why: SpeechFailure, val preview: String = "") : SpeechEvent
@@ -61,7 +61,7 @@ interface SpeechSession {
      */
     val unlimited: Boolean get() = false
 
-    // Super-Line: Even a quick release after capture begins must send the tail and stop.
+    // superline: Even a quick release after capture begins must send the tail and stop.
     val finishShortCapture: Boolean get() = false
 
     /** 松开:收尾并给 Final。 */

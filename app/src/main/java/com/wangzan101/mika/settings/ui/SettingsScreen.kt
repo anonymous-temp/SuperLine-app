@@ -31,7 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.R
-// Super-Line: account and recovery page.
+// superline: account and recovery page.
 import com.superline.app.bootstrap.AccountSettings
 import com.wangzan101.mika.cap.phone.a11y.ScreenAccessibility
 import com.wangzan101.mika.cap.sandbox.SandboxState
@@ -147,7 +147,7 @@ fun SettingsScreen(
     /** 别处的「去暂停页」(如助手已暂停的提示)直接打开「暂停 Mika」页。 */
     openPause: Boolean = false,
     onPauseOpened: () -> Unit = {},
-    // Super-Line: Managed installs expose the local medical layer preference.
+    // superline: Managed installs expose the local medical layer preference.
     medicalEnabled: Boolean? = null,
     onMedicalEnabled: (Boolean) -> Unit = {},
     serverAllowsMedical: Boolean = true,
@@ -194,7 +194,7 @@ fun SettingsScreen(
 
     // 并行任务的上限只在实验开关 parallelTasks 打开时出现;设备能力按此刻算,第二块屏建失败过就按失败算
     val context = LocalContext.current
-    // Super-Line: the installation's account (recovery code, deletion) when the server supports it.
+    // superline: the installation's account (recovery code, deletion) when the server supports it.
     val account = remember {
         (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation.account?.takeIf { it.supported }
     }
@@ -272,7 +272,7 @@ fun SettingsScreen(
     val showDeveloper = com.wangzan101.mika.record.DetailedTraces.supportedBuild
     val toHome = { page = SettingsPage.Home }
     val toAdvanced = { page = SettingsPage.Advanced }
-    // Super-Line: Capability screens opened from Advanced return to the same section.
+    // superline: Capability screens opened from Advanced return to the same section.
     val capabilityBack = if (medicalEnabled == true) toAdvanced else toHome
     val back = {
         page = when (page) {

@@ -348,8 +348,8 @@ class TaskRun(
     @Volatile internal var wakeHandoff: WakeLockPort? = null
     /** shell 进程没了,虚拟屏和上面的 App 一起没了;任务没法接着做。 */
     @Volatile var shellDied = false
-    // Super-Line: The run could not reach the phone because phone control is not set up (the helper or accessibility is off).
-    // Super-Line: Stop repeated attempts to connect an unconfigured phone.
+    // superline: The run could not reach the phone because phone control is not set up (the helper or accessibility is off).
+    // superline: Stop repeated attempts to connect an unconfigured phone.
     @Volatile private var phoneMisses = 0
     internal fun notePhoneMiss() {
         if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return
@@ -711,7 +711,7 @@ class TaskRun(
     internal var medicalRun = false
         private set
 
-    // Super-Line: Revocation cancels setup, the active model request and managed tool dispatch.
+    // superline: Revocation cancels setup, the active model request and managed tool dispatch.
     suspend fun execute(priorTurns: List<Turn>): TaskState = kotlinx.coroutines.coroutineScope {
         val medical = com.superline.app.MedicalLayer.observe(service)
         medicalRun = medical.value
@@ -769,7 +769,7 @@ class TaskRun(
             val agent = assembleAgent(a, m, ph, taskGate, mem, rec, pr, web, t, priorTurns)
             assembleTakeover(a, agent, ph, t)
             val end = withContext(a.tally) {
-                // Super-Line: Only attended local tasks may request a native medical confirmation.
+                // superline: Only attended local tasks may request a native medical confirmation.
                 if (medicalRun && provenance.origin == RunOrigin.Ui && provenance.attendance != Attendance.Unattended) {
                     com.superline.core.mcp.withConfirmRun(com.superline.core.mcp.ConfirmRun(key, conversationId)) {
                         agent.run(pr.runSpec, inbox)
@@ -819,8 +819,8 @@ class TaskRun(
     @Volatile internal var noticeTainted = false
 
     suspend fun learnAfter(end: TaskState, outcome: RunOutcome?, conversations: ConversationStore) {
-        // Super-Line: Never allow managed transcripts to train the generic local memory store.
-        // Super-Line: A managed budget stop must not trigger a background model call.
+        // superline: Never allow managed transcripts to train the generic local memory store.
+        // superline: A managed budget stop must not trigger a background model call.
         if ((end as? TaskState.Failed)?.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted) return
         if (!medicalRun) runTeardown.learnAfter(end, outcome, conversations)
     }

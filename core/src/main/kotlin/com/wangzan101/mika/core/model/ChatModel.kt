@@ -9,7 +9,7 @@ interface ChatModel {
     /** 失败时抛 [ModelError]。 */
     suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply
 
-    // Super-Line: One generation in which the model has to call one of [tools] (`tool_choice: "required"`). An adapter
+    // superline: One generation in which the model has to call one of [tools] (`tool_choice: "required"`). An adapter
     // without the option answers as usual, so the caller checks what came back.
     suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
         complete(system, messages, tools)

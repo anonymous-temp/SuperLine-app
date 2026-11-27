@@ -32,7 +32,7 @@ class PcmRecorder(
     private val unbounded: Boolean = false,
     internal val inputSource: Int = MediaRecorder.AudioSource.MIC,
     chunkMs: Int = 50,
-    // Super-Line: Publish the current read and any remaining samples before closing the stream.
+    // superline: Publish the current read and any remaining samples before closing the stream.
     private val finishInFlightRead: Boolean = false,
 ) : StreamingRecorder {
     internal val chunkSamples: Int = Wav.RATE * chunkMs / 1000

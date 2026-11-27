@@ -229,7 +229,7 @@ class ConfirmCoordinatorTest {
             val url = server.url("/mcp").toString()
             val store = McpServerStore(tmp.newFolder(), AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                 managedUrl = { url }, managedConfirm = coordinator::await)
-            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+            store.add(McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
                 trust = "trust-annotations"), "fake-device").getOrThrow()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {
@@ -408,7 +408,7 @@ class ConfirmCoordinatorTest {
             val url = server.url("/mcp").toString()
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                 managedUrl = { url }, managedConfirm = coordinator::await)
-            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+            store.add(McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
                 trust = "trust-annotations"), "fake-device").getOrThrow()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             enqueueCatalogue()
@@ -482,7 +482,7 @@ class ConfirmCoordinatorTest {
             val url = server.url("/mcp").toString()
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                 managedUrl = { url }, managedConfirm = coordinator::await)
-            store.add(McpServerConfig(id = "superline", name = "Super-Line", url = url, allowLocalHttp = true,
+            store.add(McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
                 trust = "trust-annotations"), "fake-device").getOrThrow()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             enqueueCatalogue()

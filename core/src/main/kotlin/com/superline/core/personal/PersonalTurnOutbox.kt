@@ -67,7 +67,7 @@ fun managedTurnBatch(messages: List<PersonalMessage>): List<PersonalMessage> {
 fun completePersonalTurn(
     state: PersonalState, users: List<PersonalMessage>, answer: PersonalMessage?, owner: String?,
     requireServerTime: Boolean = false,
-    // Super-Line: A turn that forgot or changed a memory is not material for automatic learning.
+    // superline: A turn that forgot or changed a memory is not material for automatic learning.
     memoryEdit: Boolean = false,
 ): PersonalState {
     val ids = users.mapTo(mutableSetOf()) { it.id }

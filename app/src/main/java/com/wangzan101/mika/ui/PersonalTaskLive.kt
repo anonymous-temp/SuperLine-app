@@ -29,12 +29,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 /*
- * Super-Line: A phone or web task that 小茵 hands off runs in its own task conversation. Its live steps and the small window
- * with the background screen are shown in 小茵's chat as well, the way Mika shows them in a task chat. The chat model follows
+ * superline: A phone or web task that superline hands off runs in its own task conversation. Its live steps and the small window
+ * with the background screen are shown in superline's chat as well, the way Mika shows them in a task chat. The chat model follows
  * the running task in the background; nothing here starts or changes work.
  */
 
-/** The delegated task whose progress 小茵's chat shows: the latest one still running. */
+/** The delegated task whose progress superline's chat shows: the latest one still running. */
 internal fun liveDelegatedTask(tasks: List<PersonalTask>): PersonalTask? = tasks.lastOrNull { !it.terminal }
 
 /** Keep the chat model on the running delegated task, so its steps and small window are ready to show. */
@@ -82,7 +82,7 @@ internal fun liveTaskParts(ex: Exchange): LiveTaskParts {
     return LiveTaskParts(steps = !(ex.status == ExchangeStatus.Working && draft != null), draft = draft)
 }
 
-/** The running task under 小茵's handoff message: the same steps block and live answer as in a task chat. */
+/** The running task under superline's handoff message: the same steps block and live answer as in a task chat. */
 @Composable
 internal fun DelegatedTaskSteps(chat: ChatViewModel, task: PersonalTask, reduceMotion: Boolean, openRun: (String) -> Unit) {
     val ui by chat.ui.collectAsState()
@@ -91,13 +91,13 @@ internal fun DelegatedTaskSteps(chat: ChatViewModel, task: PersonalTask, reduceM
     Column {
         if (parts.steps) WorkBlock(ex, emptyList(), reduceMotion, backgroundNote = ui.pip.visible, openRun = openRun)
         parts.draft?.let { DraftText(it, ex.waitingForModel) }
-        // Super-Line: Show the input, takeover and approval cards for this same delegated run.
+        // superline: Show the input, takeover and approval cards for this same delegated run.
         StatusCard(ex.status, ui.takeoverStage, chat, ex.runId, task.id, task.conversationId)
     }
 }
 
 /**
- * The small window over 小茵's chat, showing the background screen of the delegated task the chat model follows. Tap to
+ * The small window over superline's chat, showing the background screen of the delegated task the chat model follows. Tap to
  * enlarge, as in a task chat. After the task ends it stays for its closing seconds with the check mark, then hides.
  */
 @Composable
@@ -130,7 +130,7 @@ internal fun DelegatedTaskPip(
     val target = tasks.lastOrNull { it.conversationId == ui.conversationId } ?: return
     val frame = live ?: lastFrame.takeIf { ui.pip.visible && ui.pip.mode == PipMode.Done }
     val density = LocalDensity.current
-    // 小茵's header (portrait and status line) and the composer stay uncovered.
+    // superline's header (portrait and status line) and the composer stay uncovered.
     val top = WindowInsets.statusBars.getTop(density) + with(density) { HEADER_HEIGHT.toPx() }
     val bottom = WindowInsets.navigationBars.getBottom(density) + with(density) { COMPOSER_HEIGHT.toPx() }
     AgentPip(

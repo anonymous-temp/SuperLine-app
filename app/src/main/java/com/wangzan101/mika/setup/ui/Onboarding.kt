@@ -46,7 +46,7 @@ class OnboardingState(context: Context) {
 
     fun markModelSetupDone(durable: Boolean = false) {
         val edit = prefs.edit().putBoolean(MODEL_DONE, true)
-        // Super-Line: Commit onboarding before recording a complete managed installation.
+        // superline: Commit onboarding before recording a complete managed installation.
         if (durable) check(edit.commit()) else edit.apply()
     }
 

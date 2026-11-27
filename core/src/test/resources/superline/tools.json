@@ -496,7 +496,7 @@
    "name": "booking_propose",
    "title": "提出预约",
    "group": "schedule",
-   "description": "在临江医院锁定时段并生成待确认的预约方案。不会提交；提交要他在 Super-Line 里点确认。",
+   "description": "在临江医院锁定时段并生成待确认的预约方案。不会提交；提交要他在 superline 里点确认。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -591,7 +591,7 @@
    "name": "reminder_set",
    "title": "设提醒",
    "group": "schedule",
-   "description": "设一个提醒，到点由 Super-Line 提醒他（比如前一晚 10 点后禁食）。",
+   "description": "设一个提醒，到点由 superline 提醒他（比如前一晚 10 点后禁食）。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -866,7 +866,7 @@
    "name": "trial_match_start",
    "title": "发起逐条核对",
    "group": "trials",
-   "description": "他同意后，对一个试验逐条核对入选和排除标准（在平台上进行，要几分钟）。需要他在 Super-Line 里确认。",
+   "description": "他同意后，对一个试验逐条核对入选和排除标准（在平台上进行，要几分钟）。需要他在 superline 里确认。",
    "inputSchema": {
     "type": "object",
     "properties": {

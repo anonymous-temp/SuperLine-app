@@ -386,7 +386,7 @@ class VoiceCallController(
             session.end(EndReason.Hangup)
             return
         }
-        // Super-Line: Revoking the medical layer also ends its active audio capture.
+        // superline: Revoking the medical layer also ends its active audio capture.
         if (personal != null) callScope.launch {
             com.superline.app.MedicalLayer.observe(deps.context).first { !it }
             session.end(EndReason.Hangup)
@@ -468,7 +468,7 @@ class VoiceCallDeps(
     val companyListener: () -> ((StreamingRecorder) -> SpeechSession)? = { null },
 )
 
-// Super-Line: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.
+// superline: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.
 class PersonalCallBrain(
     val conversationId: String,
     private val replyText: suspend (String) -> String?,

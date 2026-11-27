@@ -554,7 +554,7 @@ class AndroidScreen(
         val w = spill.armSpillWatch()
         val changed = withEventClock { clock ->
             clock.mark()
-            // Super-Line: Recheck at the Android input boundary, including pending retries.
+            // superline: Recheck at the Android input boundary, including pending retries.
             if (blocksConsentInput()) return@withEventClock false
             if (action()) {
                 val retry: (suspend () -> Boolean)? = if (backup != null) {
@@ -898,7 +898,7 @@ class AndroidScreen(
         return !blocksConsentInput() && a11y.gesture(displayId, pathOf(stroke.points.map { it.x.roundToInt() to it.y.roundToInt() }), stroke.durationMs)
     }
 
-    // Super-Line: The task display may never press a native confirmation on the system display.
+    // superline: The task display may never press a native confirmation on the system display.
     internal fun blocksConsentInput() = displayId == Display.DEFAULT_DISPLAY &&
         com.superline.core.mcp.ConfirmInputGuard.showing
 
@@ -1133,7 +1133,7 @@ class AndroidScreen(
             "but new text containing it appeared on the screen after typing (e.g. suggestions), so the app seems to have received it. Observe to check before submitting."
         const val HINT_SHARE_PICKER = "The system is asking which of the app's share screens to use (the screen lists them). " +
             "Tap the one the task needs (for a message, the one that sends to a contact or chat); do not share again."
-        const val HINT_COLD_IGNORED = "coldIgnored: app has a task outside Super-Line's screen, so it was not restarted (that would wipe the user's state there). It was opened as-is; navigate back to its start screen yourself if needed."
+        const val HINT_COLD_IGNORED = "coldIgnored: app has a task outside superline's screen, so it was not restarted (that would wipe the user's state there). It was opened as-is; navigate back to its start screen yourself if needed."
         const val MAX_ANCESTORS = 8
 
         // 悬停、触摸探索、手势识别、无障碍焦点这些不是界面内容的变化

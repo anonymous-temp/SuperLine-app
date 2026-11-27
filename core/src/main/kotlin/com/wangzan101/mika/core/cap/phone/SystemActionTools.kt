@@ -58,7 +58,7 @@ internal object SetAlarm : PhoneTool {
         "hour" to int("Hour of day, 0-23 (24-hour clock).", 0, 23),
         "minute" to int("Minute, 0-59.", 0, 59),
         "label" to str("Optional label shown with the alarm."),
-        // Super-Line: Preserve the calendar day on a one-time request.
+        // superline: Preserve the calendar day on a one-time request.
         "date" to str("One-time local date (YYYY-MM-DD)."),
         "days" to strArray("Optional repeat days: MON, TUE, WED, THU, FRI, SAT, SUN. Omit for a one-time alarm.", 7),
         "vibrate" to bool("Optional: vibrate when it rings."),
@@ -71,7 +71,7 @@ internal object SetAlarm : PhoneTool {
             WEEKDAYS.indexOf(d.trim().uppercase().take(3)).takeIf { it >= 0 }?.plus(1)
                 ?: throw ArgError("days", "items must be MON, TUE, WED, THU, FRI, SAT or SUN")
         }?.distinct()?.sorted().orEmpty()
-        // Super-Line: ACTION_SET_ALARM accepts a clock time or repeat days, but no calendar date.
+        // superline: ACTION_SET_ALARM accepts a clock time or repeat days, but no calendar date.
         val date = a.str("date")?.let {
             runCatching { LocalDate.parse(it) }.getOrNull() ?: throw ArgError("date", "use YYYY-MM-DD")
         }

@@ -46,7 +46,7 @@ fun ProviderStore.connect(
     managedId: String? = null,
 ): Provider {
     return synchronized(this) {
-        // Super-Line: Provisioning has a durable provider identity across retries.
+        // superline: Provisioning has a durable provider identity across retries.
         val found = if (managedId == null) findOrAddProvider(name, kind, baseUrl, signIn)
         else provider(managedId) ?: Provider(managedId, name, kind, baseUrl).also {
             _providers.value = _providers.value + it

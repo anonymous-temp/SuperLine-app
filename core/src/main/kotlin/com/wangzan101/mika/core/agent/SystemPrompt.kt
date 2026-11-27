@@ -74,7 +74,7 @@ object SystemPrompt {
         return if (directive.isBlank()) base else "$base\n\n$directive"
     }
 
-    // Super-Line: Use the managed identity while retaining upstream execution guidelines.
+    // superline: Use the managed identity while retaining upstream execution guidelines.
     fun managedIdentity(managed: String): String {
         val stock = identity()
         return managed + "\n\n" + stock.substringAfter("\n\n")

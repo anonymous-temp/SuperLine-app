@@ -58,7 +58,7 @@ object TriggerRuntime {
         return Scheduled(granted, notified)
     }
 
-    // Super-Line: A replay repairs an interrupted enqueue without replacing its native plan.
+    // superline: A replay repairs an interrupted enqueue without replacing its native plan.
     @Synchronized internal fun scheduleManagedReminder(context: Context, definition: TriggerDefinition) {
         require(definition.reminderText != null && definition.id == definition.threadId)
         if (store(context).get(definition.id) != null) {
@@ -69,7 +69,7 @@ object TriggerRuntime {
         schedule(context, definition)
     }
 
-    // Super-Line: A durable plan or saved delivery is required before dropping an inbox copy.
+    // superline: A durable plan or saved delivery is required before dropping an inbox copy.
     @Synchronized internal fun ownsManagedReminder(context: Context, id: String): Boolean {
         val native = store(context)
         return native.get(id)?.let { it.enabled && !it.slotTaken(native.windows()) } == true ||
@@ -283,7 +283,7 @@ object TriggerRuntime {
     private fun deliverReminder(context: Context, store: FileTriggerStore, trigger: TriggerDefinition, key: String) {
         val text = trigger.reminderText ?: return
         val conversations = ConversationStore.shared(context)
-        // Super-Line: A server reminder has one delivery identity across automatic and manual claims.
+        // superline: A server reminder has one delivery identity across automatic and manual claims.
         val managed = trigger.id.startsWith("sl-reminder-") && trigger.id == trigger.threadId
         val app = context.applicationContext as MikaApp
         val installation = app.managedInstallation
@@ -305,7 +305,7 @@ object TriggerRuntime {
         if (messageId != null) {
             val dueAt = if (managed) trigger.nextAtMs else key.substringAfterLast(':').toLong()
             app.personalConversations.reminderTarget(trigger.threadId, messageId).update { state ->
-                // Super-Line: A visible inbox row can still be waiting for its native alert.
+                // superline: A visible inbox row can still be waiting for its native alert.
                 inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType !in setOf("local_reminder", "pending_native_reminder") }
                 state.recordPersonalReminder(messageId, text, dueAt, System.currentTimeMillis())
             }

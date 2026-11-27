@@ -4,13 +4,13 @@ import com.superline.core.personal.PersonalConversationRow
 import com.wangzan101.mika.chat.ui.DrawerConversation
 import com.wangzan101.mika.chat.ui.conversationTime
 
-/** Drawer rows for the conversations with 小茵 carry this prefix on their id, so the drawer's shared callbacks can tell them apart. */
+/** Drawer rows for the conversations with superline carry this prefix on their id, so the drawer's shared callbacks can tell them apart. */
 internal const val XIAOYIN_ROW_PREFIX = "xy:"
 
 internal fun xiaoyinConversationId(rowId: String): String? =
     rowId.takeIf { it.startsWith(XIAOYIN_ROW_PREFIX) }?.removePrefix(XIAOYIN_ROW_PREFIX)
 
-/** What the drawer needs to list, open, rename and delete the patient's conversations with 小茵. */
+/** What the drawer needs to list, open, rename and delete the patient's conversations with superline. */
 class XiaoyinDrawer(
     val rows: List<PersonalConversationRow>,
     /** The conversation on screen; null while a task view is shown. */

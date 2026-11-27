@@ -226,7 +226,7 @@ internal object VoiceCopy {
 
     /** 卡片顶上的小标签:用的是哪个转文字。 */
     fun engine(spec: SpeechEngineSpec): String = when (spec) {
-        // Super-Line: Show the managed engine and its localized failures.
+        // superline: Show the managed engine and its localized failures.
         is SpeechEngineSpec.Company -> tr(R.string.voice_company_engine)
         is SpeechEngineSpec.Doubao -> tr(R.string.speech_doubao_model)
         is SpeechEngineSpec.FunAsr -> tr(R.string.speech_funasr_model)
@@ -289,7 +289,7 @@ private object MicPermission {
  * 开会话、转事件、收尾都交给 [hold]。
  */
 @Stable
-// Super-Line: The personal bar can defer terminal events until its release gesture.
+// superline: The personal bar can defer terminal events until its release gesture.
 internal class VoiceHold(
     private val voice: VoiceSource,
     private val scope: CoroutineScope,
@@ -320,7 +320,7 @@ internal class VoiceHold(
     internal var ensureMic: () -> Boolean = { true }
     internal var haptic: () -> Unit = {}
     private var collector: Job? = null
-    // Super-Line: Capture the composer selection at microphone start and display whole-text updates.
+    // superline: Capture the composer selection at microphone start and display whole-text updates.
     internal var onBegin: () -> Unit = {}
     var companySession by mutableStateOf(false)
         private set
@@ -409,7 +409,7 @@ internal fun rememberVoiceHold(
     onText: (String) -> Unit,
     onSend: ((String) -> Unit)? = null,
     onBegin: () -> Unit = {},
-    // Super-Line: Use the same recognizer and permission handling in both composers.
+    // superline: Use the same recognizer and permission handling in both composers.
     deferTerminalUntilRelease: Boolean = false,
 ): VoiceHold? {
     val off = remember(voice) {

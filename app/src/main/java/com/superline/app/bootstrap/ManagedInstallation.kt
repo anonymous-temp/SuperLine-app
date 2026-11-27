@@ -229,7 +229,7 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
-    // Super-Line: Personal reads use the provisioned MCP identity and the memory setting.
+    // superline: Personal reads use the provisioned MCP identity and the memory setting.
     internal val readTools by lazy {
         if (!enabled) null else com.superline.app.personal.ManagedReadTools(managedScope, app.mcpServers,
             { config?.mcp?.takeIf { medicalEnabled.value && it.trustReadonly }?.url }, token, ::medicalSession) {

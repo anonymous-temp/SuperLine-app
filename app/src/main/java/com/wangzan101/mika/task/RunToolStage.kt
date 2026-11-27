@@ -212,7 +212,7 @@ internal suspend fun TaskRun.assembleTools(a: RunAssembly, m: RunModels, ph: Run
         webSearch = com.wangzan101.mika.settings.WebSearchSettings.get(service).service(),
         // 已 root 的手机上用户打开了「允许 Mika 执行 root 命令」才登记 root 工具(子任务、条件检查不给)
         root = phoneServices.shellManager.root.takeIf {
-            // Super-Line: Root commands must not bypass the managed confirmation surface.
+            // superline: Root commands must not bypass the managed confirmation surface.
             !com.superline.app.bootstrap.ManagedInstallation.enabled && !conditionCheck && it.commandsAllowed()
         }
             ?.let { r -> RootCommands(RootShell::su, r::commandsAllowed) { a -> if (a == null) r.suGone() else r.commandsDenied(a) } },

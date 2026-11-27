@@ -13,9 +13,9 @@ import org.junit.Test
 import java.time.ZoneId
 
 /**
- * R14: the drawer lists every conversation, a task 小茵 handed off included.
+ * R14: the drawer lists every conversation, a task superline handed off included.
  * R16: with the medical layer on there is one assistant: no entry leads to Mika's own chat; the pencil starts a
- * conversation with 小茵, and the conversation list is headed by hers.
+ * conversation with superline, and the conversation list is headed by hers.
  */
 class MedicalChatAccessTest {
     @get:Rule val texts = ChineseTexts()
@@ -29,7 +29,7 @@ class MedicalChatAccessTest {
             ConversationSummary("handed-done", "查看安卓版本", 20L),
             ConversationSummary("pinned", "明天的高铁票", 10L, pinnedAt = 5L),
         )
-        // 小茵's chat follows its running task, so that conversation is the current one when the drawer opens from her chat.
+        // superline's chat follows its running task, so that conversation is the current one when the drawer opens from her chat.
         val current = CurrentConversation("handed-running", running = true, title = "存联系人", subtitle = "点击 · 通讯录")
         val sections = drawerSections(all, current, others = emptyList(), otherTitle = { null }, canSwitch = true, now = 100L, zone = zone)
         assertEquals(listOf("handed-running"), sections.running.map { it.id })
@@ -57,7 +57,7 @@ class MedicalChatAccessTest {
         for (word in listOf("taskOnly", "taskDetail", "answerOnly", "forceSteer")) assertFalse(word, word in screen)
         // R16: no pill leads back to or out of an ordinary chat any more.
         assertFalse("return-to-personal" in screen)
-        assertFalse("回到小茵" in screen)
+        assertFalse("回到superline" in screen)
         assertFalse("forceSteer" in ui.resolve("../chat/ui/ChatViewModel.kt").readText())
         val main = ui.resolve("MainActivity.kt").readText()
         for (word in listOf("taskDetail", "delegatedTaskIds")) assertFalse(word, word in main)
@@ -68,12 +68,12 @@ class MedicalChatAccessTest {
         val ui = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/ui")
         val main = ui.resolve("MainActivity.kt").readText()
         assertFalse("onReturnToPersonal" in main)
-        // The pencil of the drawer and of a task view start a conversation with 小茵.
+        // The pencil of the drawer and of a task view start a conversation with superline.
         assertTrue("onNewConversation = if (medical && personalRuntime != null)" in main)
         assertTrue("onPersonalNew = personalRuntime?.takeIf { medical }" in main)
-        // 「和小茵聊天」 is the layer-off entry; with the layer on the list replaces it.
+        // 「和superline聊天」 is the layer-off entry; with the layer on the list replaces it.
         assertTrue("xiaoyin = personalRuntime?.takeIf { medical }" in main)
-        // A task view is headed 小茵, never the product's name as an assistant.
+        // A task view is headed superline, never the product's name as an assistant.
         val screen = ui.resolve("../chat/ui/ChatScreen.kt").readText()
         assertTrue("if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE" in screen)
         // Settings › 记忆 opens the one memory page; what Mika keeps beside it is the skills page.

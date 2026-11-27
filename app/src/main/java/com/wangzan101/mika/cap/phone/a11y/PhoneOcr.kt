@@ -29,7 +29,7 @@ internal object PhoneOcr {
     }
 
     suspend fun read(bitmap: Bitmap): List<VisibleTextLine> {
-        // Super-Line: Recognition is off where its native code is known to abort the whole app (see OcrGuard). While it
+        // superline: Recognition is off where its native code is known to abort the whole app (see OcrGuard). While it
         // runs, the guard's marker stays until both recognizers have finished, even if the caller stopped waiting.
         if (!com.superline.app.phone.OcrGuard.begin()) {
             bitmap.recycle()

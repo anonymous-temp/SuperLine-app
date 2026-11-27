@@ -35,7 +35,7 @@ object NoticeFilter {
     val DROPPED_CATEGORIES = setOf("progress", "transport", "service", "call", "alarm", "navigation", "stopwatch")
 
     /** Mika 自己的包:正式版、.dev、.dev.test 等等都算。 */
-    // Super-Line: Compare the actual host package when the Android caller supplies it.
+    // superline: Compare the actual host package when the Android caller supplies it.
     fun isSelf(packageName: String, hostPackage: String? = null): Boolean =
         if (hostPackage != null) packageName == hostPackage else packageName.startsWith(SELF_PREFIX)
 

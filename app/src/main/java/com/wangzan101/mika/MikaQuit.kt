@@ -54,7 +54,7 @@ object MikaQuit {
         runCatching { app.stopService(Intent(app, WechatService::class.java)) }
         runCatching { app.stopService(Intent(app, SandboxService::class.java)) }
         runCatching { app.stopService(Intent(app, ChatGptSignInService::class.java)) }
-        // Super-Line: Explicit exit also stops managed inbox delivery.
+        // superline: Explicit exit also stops managed inbox delivery.
         runCatching { app.stopService(Intent(app, com.superline.app.inbox.InboxService::class.java)) }
         (context as? Activity)?.finishAndRemoveTask()
         runCatching { app.getSystemService(NotificationManager::class.java)?.cancelAll() }

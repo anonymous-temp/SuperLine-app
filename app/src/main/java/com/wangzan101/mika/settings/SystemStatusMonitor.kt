@@ -41,7 +41,7 @@ private const val OP_RESTRICTED_SETTINGS = "android:access_restricted_settings"
 class SystemStatusMonitor(context: Context, private val shell: BuiltinShellControl) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    // Super-Line: Some devices finish binding after the activity returns from system settings.
+    // superline: Some devices finish binding after the activity returns from system settings.
     private val accessibilityManager = app.getSystemService(AccessibilityManager::class.java)
     private val servicesListener = if (Build.VERSION.SDK_INT >= 33)
         AccessibilityManager.AccessibilityServicesStateChangeListener { refresh() } else null
@@ -135,7 +135,7 @@ class SystemStatusMonitor(context: Context, private val shell: BuiltinShellContr
     }
 
     private fun accessibilityState(): AccessibilityState {
-        // Super-Line: Query Android's bound services as well as this process's connection callback.
+        // superline: Query Android's bound services as well as this process's connection callback.
         val connected = ScreenAccessibility.instance.value != null
         val bound = if (connected) emptyList() else accessibilityManager
             .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).mapNotNull { it.id }

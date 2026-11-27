@@ -9,7 +9,7 @@ import com.wangzan101.mika.settings.Provider
  * 设置 › 模型 里「语音转文字」用到的纯逻辑:选择页怎么给服务商分组、用途卡片右边写什么。
  * 不碰界面和网络,所以能直接单测。
  */
-// Super-Line: Include the managed voice service in the engine summary.
+// superline: Include the managed voice service in the engine summary.
 object SpeechOptions {
     /**
      * 选择页里的一组:[models] 只放像语音模型的。每组下面都另有一个手填入口(界面负责):

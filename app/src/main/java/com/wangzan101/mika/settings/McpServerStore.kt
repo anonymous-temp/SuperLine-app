@@ -108,9 +108,9 @@ class McpServerStore(
     ),
     /** stdio server 只能由沙箱启动;为 null 时 stdio 配置会报不可用。 */
     private val stdio: McpStdioLauncher? = null,
-    // Super-Line: Verify the provisioned destination before loading its bearer.
+    // superline: Verify the provisioned destination before loading its bearer.
     private val managedUrl: (() -> String?)? = null,
-    // Super-Line: Only this factory can access the unwrapped managed transport.
+    // superline: Only this factory can access the unwrapped managed transport.
     private val managedLayerEnabled: () -> Boolean = { true },
     private val managedReminder: suspend (String, com.wangzan101.mika.core.cap.mcp.McpResult) -> Unit = { _, _ -> },
     private val managedSession: (() -> Long?)? = null,
@@ -118,7 +118,7 @@ class McpServerStore(
     private val managedBearer: () -> String = { "" },
     private val managedWrite: () -> Unit = {},
     private val managedConfirm: suspend (ConfirmRun, ConfirmOperation) -> ConfirmGrant =
-        // Super-Line: Tell the model when the native confirmation surface is unavailable.
+        // superline: Tell the model when the native confirmation surface is unavailable.
         { _, _ -> ConfirmGrant.Blocked(com.superline.core.mcp.ConfirmFeedback.NoCard) },
     /** 内置预设目录;测试注入临时目录,App 资产加载在别处接线。UI 用同一份实例取目录。 */
     val catalog: McpCatalog = McpCatalog.Empty,
@@ -364,10 +364,10 @@ class McpServerStore(
         resultStore: com.wangzan101.mika.core.cap.mcp.McpResultStore? = null,
         workspace: String = SETTINGS_WORKSPACE,
         budgetMs: Long = CONNECT_BUDGET_MS,
-        // Super-Line: Bind managed tools to the layer state captured at the beginning of the run.
+        // superline: Bind managed tools to the layer state captured at the beginning of the run.
         includeManaged: Boolean = true,
     ): McpConnections = owner.acquire(Dispatchers.IO, { c: McpConnections -> c.close() }) {
-        // Super-Line: TaskRun owns this connection and has no personal medical card host.
+        // superline: TaskRun owns this connection and has no personal medical card host.
         connections(resultStore, workspace, budgetMs, includeManaged, taskChat = true)
     }
 
@@ -382,7 +382,7 @@ class McpServerStore(
         includeManaged: Boolean = true,
         taskChat: Boolean = false,
     ): McpConnections {
-        // Super-Line: An inactive medical layer never opens the provisioned MCP route.
+        // superline: An inactive medical layer never opens the provisioned MCP route.
         val enabled = enabledServers().filter { includeManaged || !isManagedServer(it) }
         val done = ConcurrentHashMap<String, Result<McpConnection>>()
         try {
@@ -436,7 +436,7 @@ class McpServerStore(
                 previewChars = config.previewChars,
                 trust = if (config.trust == "trust-annotations") McpTrust.TrustAnnotations else McpTrust.Restricted,
                 allowedTools = config.allowedTools?.toSet(),
-                // Super-Line: Only the authenticated catalogue supplies patient-facing titles.
+                // superline: Only the authenticated catalogue supplies patient-facing titles.
                 onToolTitle = if (managedUrl != null && config.id == com.superline.app.bootstrap.ManagedSettings.MCP_ID)
                     com.superline.app.progress.PatientToolTitles.managed::register else null,
                 displayName = config.name,
@@ -451,7 +451,7 @@ class McpServerStore(
         return connection
     }
 
-    // Super-Line: Internal memory and trial recovery share the protected transport.
+    // superline: Internal memory and trial recovery share the protected transport.
     internal suspend fun managedInternalCall(name: String, arguments: JsonObject): com.wangzan101.mika.core.cap.mcp.McpResult {
         check(managedLayerEnabled())
         require(name in setOf("mem_open", "mem_remember", "mem_recall", "mem_forget", "mem_update", "trial_match_result", "today", "doc_recognize"))
@@ -462,7 +462,7 @@ class McpServerStore(
         finally { (endpoint as? Closeable)?.close() }
     }
 
-    // Super-Line: Open only the authenticated managed server for personal reads.
+    // superline: Open only the authenticated managed server for personal reads.
     @Synchronized internal fun managedReadConfig(url: String?, expectedToken: String): McpServerConfig? {
         val id = com.superline.app.bootstrap.ManagedSettings.MCP_ID
         val config = servers.value.singleOrNull { it.id == id } ?: return null
@@ -493,22 +493,22 @@ class McpServerStore(
         patientRecordWrites: Boolean = false,
         taskChat: Boolean = false,
     ): Result<com.wangzan101.mika.core.cap.mcp.McpEndpoint> = try {
-        // Super-Line: Match the authenticated destination even under a different settings ID.
+        // superline: Match the authenticated destination even under a different settings ID.
         if (isManagedServer(config)) {
-            // Super-Line: An endpoint opened under an old effective state cannot resume after re-enabling.
+            // superline: An endpoint opened under an old effective state cannot resume after re-enabling.
             val session = managedSession?.invoke()
             check(managedLayerEnabled() && (managedSession == null || session != null) && config.url == managedUrl?.invoke())
             check(config.transport == "streamable-http" && config.auth == "token")
             HttpMcpEndpoint.connect(
                 serverId = config.id, url = config.url, headers = headers, timeoutSec = config.timeoutSec,
-                // Super-Line: Share the model transport pool. Replay belongs to the managed caller.
+                // superline: Share the model transport pool. Replay belongs to the managed caller.
                 http = com.superline.app.net.SuperlineClient.managedHttp,
                 clientName = com.superline.app.Product.NAME, clientVersion = BuildConfig.VERSION_NAME,
             ).map { endpoint ->
                 GuardedMcpEndpoint(endpoint, allowTool = { name ->
                     managedLayerEnabled() && (managedSession == null || managedSession.invoke() == session) &&
                         (internalMemory || config.allowedTools == null || name in config.allowedTools) &&
-                        // Super-Line: Stock chats have no patient confirmation card host.
+                        // superline: Stock chats have no patient confirmation card host.
                         (patientRecordWrites || name !in setOf("checkin", "ledger_add", "report_import")) &&
                         (!taskChat || com.superline.app.confirm.availableInTaskChat(name,
                             endpoint.tools().firstOrNull { it.name == name }?.annotations?.superlineConfirm)) &&
@@ -557,7 +557,7 @@ class McpServerStore(
 
     private suspend fun authHeaders(config: McpServerConfig): Map<String, String> {
         if (config.transport == "stdio") return emptyMap()
-        // Super-Line: The managed bearer is scoped to the single provisioned URL.
+        // superline: The managed bearer is scoped to the single provisioned URL.
         if (isManagedServer(config)) {
             check(managedLayerEnabled() && config.url == managedUrl?.invoke() && config.auth == "token" &&
                 config.transport == "streamable-http" && config.headers.isEmpty())
@@ -648,9 +648,9 @@ class McpServerStore(
         McpHealth(false, e.message ?: e.javaClass.simpleName, emptyList(), System.currentTimeMillis())
 
     private fun oauthPage(ok: Boolean): String = if (ok) {
-        "<html><body><h3>Super-Line: 登录成功</h3><p>Sign-in complete. You can return to Super-Line.</p></body></html>"
+        "<html><body><h3>superline: 登录成功</h3><p>Sign-in complete. You can return to superline.</p></body></html>"
     } else {
-        "<html><body><h3>Super-Line: 登录失败</h3><p>Sign-in failed. Return to Super-Line and try again.</p></body></html>"
+        "<html><body><h3>superline: 登录失败</h3><p>Sign-in failed. Return to superline and try again.</p></body></html>"
     }
 
     private fun loadServers(): List<McpServerConfig> = runCatching {

@@ -200,6 +200,6 @@ internal class ServerPersonalMemory(
 
     private companion object {
         const val unavailable = "这会儿想不起来，等会儿再问我。"
-        const val disabled = "你关了「让小茵记住聊过的事」，在「我的记忆」页底下能打开。"
+        const val disabled = "你关了「让superline记住聊过的事」，在「我的记忆」页底下能打开。"
     }
 }

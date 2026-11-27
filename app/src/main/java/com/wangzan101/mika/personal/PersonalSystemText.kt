@@ -39,7 +39,7 @@ fun personalStopErrorText(context: Context, error: Throwable): String =
 
 fun PersonalMessage.displayText(context: Context): String = personalSystemText(context, systemType, text)
 
-// Super-Line: Saved tasks from before managed titles were introduced use the same display rules.
+// superline: Saved tasks from before managed titles were introduced use the same display rules.
 fun PersonalTask.displayTitle(): String =
     if (com.superline.app.bootstrap.ManagedInstallation.enabled) com.superline.core.personal.managedTaskTitle(title)
     else title

@@ -132,7 +132,7 @@ fun AboutScreen(
     PageScaffold(AboutCopy.TITLE, onBack) {
         Hero(versionName, build, beta)
 
-        // Super-Line: Upstream support, social links and updates keep their original stock-app routes.
+        // superline: Upstream support, social links and updates keep their original stock-app routes.
         if (Product.UPSTREAM_UPDATES) {
             GroupCard {
                 val v = AboutCopy.checkValue(update)

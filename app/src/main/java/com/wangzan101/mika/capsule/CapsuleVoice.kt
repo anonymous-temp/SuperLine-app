@@ -181,7 +181,7 @@ internal class CapsuleTalk(
     var title by mutableStateOf("")
     var engine by mutableStateOf("")
         private set
-    // Super-Line: Keep the company preview visible until the final frame arrives.
+    // superline: Keep the company preview visible until the final frame arrives.
     var insertion: VoiceDraft? by mutableStateOf(null)
         private set
     var preview by mutableStateOf("")
@@ -222,7 +222,7 @@ internal class CapsuleTalk(
         insertion = draft.takeIf { spec is SpeechEngineSpec.Company }
         preview = ""
         waitMs = when (spec) {
-            // Super-Line: Company recognition already has a bootstrap-configured finish timeout.
+            // superline: Company recognition already has a bootstrap-configured finish timeout.
             is SpeechEngineSpec.Company -> null
             is SpeechEngineSpec.System -> WAIT_SYSTEM_MS
             is SpeechEngineSpec.Provider -> WAIT_PROVIDER_MS

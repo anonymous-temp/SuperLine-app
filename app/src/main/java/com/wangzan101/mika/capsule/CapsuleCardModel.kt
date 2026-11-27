@@ -212,7 +212,7 @@ object CapsuleCards {
         CapsuleKind.Cancelled -> tr(R.string.capsule_stopped)
         CapsuleKind.KeptPage -> tr(R.string.kept_capsule)
         CapsuleKind.Notice -> tr(R.string.notice_hint_title)
-        // Super-Line: Keep the card and its collapsed capsule on the same assistant name.
+        // superline: Keep the card and its collapsed capsule on the same assistant name.
         CapsuleKind.Idle -> CapsuleCopy.IDLE
     }
 

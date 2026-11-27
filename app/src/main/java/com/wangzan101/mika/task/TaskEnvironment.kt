@@ -67,7 +67,7 @@ class TaskEnvironment {
                 conversationChoice = mainOverride,
             )
         }
-        // Super-Line: The managed task path keeps the installation proxy and omits local fallback routes.
+        // superline: The managed task path keeps the installation proxy and omits local fallback routes.
         if (ManagedInstallation.enabled) {
             return TaskModelSnapshot(main = (context.applicationContext as MikaApp).managedInstallation.model(),
                 light = null, vision = null)

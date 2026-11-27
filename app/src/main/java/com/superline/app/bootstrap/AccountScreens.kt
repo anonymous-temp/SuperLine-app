@@ -115,7 +115,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                 when {
                     account.deletionPending -> "删除账号数据"
                     recovering -> "用恢复码找回"
-                    else -> "你好，我是小茵"
+                    else -> "你好，我是superline"
                 },
                 style = MikaType.Title,
                 color = MikaTheme.colors.ink,
@@ -218,7 +218,7 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     if (confirm) MikaDialog(
         onDismissRequest = { confirm = false },
         title = { Text("删除我的全部数据？") },
-        text = { Text("账号、记录和本机应用数据将被删除，无法恢复。删除后可重新打开 Super-Line。") },
+        text = { Text("账号、记录和本机应用数据将被删除，无法恢复。删除后可重新打开 superline。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = {
             TextButton({

@@ -159,7 +159,7 @@ internal object CallPolicy {
             ?: "default".takeIf { modes.isEmpty() && noOverride }
     }
 
-    private const val IDENTITY_GREETING = "您好，我是小茵，AI 电话助手。"
+    private const val IDENTITY_GREETING = "您好，我是superline，AI 电话助手。"
     /** Earlier default greetings, matched only to migrate a stored default; they are never spoken. */
     private val LEGACY_IDENTITY_GREETINGS = listOf("您好，我是 Mika 的 AI 电话助手。", "您好，我是 Mika AI 电话助手。")
     private const val INCOMING_GREETING = "请问有什么需要我转告？"

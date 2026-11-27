@@ -168,7 +168,7 @@ internal suspend fun AgentLoop.finalTurn(
             if (keepFinished(history, inbox)) return@repeat
         }
         if (call == null) {
-            // Super-Line: Refuse extra actions after completion and ask for the findings already gathered.
+            // superline: Refuse extra actions after completion and ask for the findings already gathered.
             if (closeout != Closeout.StepLimit && attempt < 2 && reply.stopReason != StopReason.MaxTokens &&
                 (calls.action != null || text.isEmpty())) {
                 val instruction = "Finish in text with what you already read, and say what you could not get."

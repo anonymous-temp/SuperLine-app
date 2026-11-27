@@ -39,7 +39,7 @@ class FeatureFlags(private val prefs: SharedPreferences) {
 
     fun setPersonalStart(on: Boolean, durable: Boolean = false) {
         val edit = prefs.edit().putBoolean(PERSONAL_START, on)
-        // Super-Line: Persist the route before recording a complete managed installation.
+        // superline: Persist the route before recording a complete managed installation.
         if (durable) check(edit.commit()) else edit.apply()
     }
 

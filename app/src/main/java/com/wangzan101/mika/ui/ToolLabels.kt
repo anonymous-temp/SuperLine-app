@@ -14,7 +14,7 @@ import com.wangzan101.mika.core.tool.ToolIndex
 class ToolLabels(
     private val tools: ToolIndex,
     private val legacy: LegacyNames = legacyNames(),
-    // Super-Line: Only the managed server catalogue supplies custom patient-facing tool titles.
+    // superline: Only the managed server catalogue supplies custom patient-facing tool titles.
     private val serverTitles: PatientToolTitles = PatientToolTitles.managed,
 ) {
     fun label(tool: String): String {

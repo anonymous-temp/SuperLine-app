@@ -175,13 +175,13 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             managedUrl = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
                 { managedInstallation.mcpUrl }
             } else null,
-            // Super-Line: A device-scoped native decision supplies a one-use credential.
+            // superline: A device-scoped native decision supplies a one-use credential.
             managedLayerEnabled = { managedInstallation.medicalEnabled.value },
-            // Super-Line: Scope retained tool endpoints to the active medical state.
+            // superline: Scope retained tool endpoints to the active medical state.
             managedSession = { managedInstallation.medicalSession() },
             managedReminder = { name, result -> managedInstallation.scheduleReminder(name, result) },
             managedMemoryEnabled = { memory.settings().switches.value.useMemory },
-            // Super-Line: Background writes also invalidate the next personal snapshot.
+            // superline: Background writes also invalidate the next personal snapshot.
             managedBearer = { managedInstallation.token },
             managedWrite = { managedInstallation.snapshot?.invalidate() },
             managedConfirm = { run, operation ->
@@ -233,10 +233,10 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
 
     /** 模型配置与 Key;建出的模型都套上计量,记到 [usage]。 */
     override val providers: ProviderStore by lazy {
-        ProviderStore.create(this, usage, "Super-Line/${BuildConfig.VERSION_NAME}", usage::providerTokensToday,
+        ProviderStore.create(this, usage, "superline/${BuildConfig.VERSION_NAME}", usage::providerTokensToday,
             proactiveUsage = usage::proactiveTokensToday, proactiveLimit = { FeatureFlags.get(this).proactiveDailyTokenBudget() },
             proactiveCalls = usage::proactiveCallsToday, externalConfigReferences = conversations::referencedModelConfigIds,
-            // Super-Line: The authenticated installation owns model routing on managed builds.
+            // superline: The authenticated installation owns model routing on managed builds.
             managedModel = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
                 { managedInstallation.models.connect() }
             } else null,
@@ -252,7 +252,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val speech: com.wangzan101.mika.voice.SpeechSettings by lazy { com.wangzan101.mika.voice.SpeechSettings.get(this) }
 
     /** 语音输入的入口,输入框和悬浮胶囊共用。 */
-    // Super-Line: Resolve the company endpoint from the active managed installation.
+    // superline: Resolve the company endpoint from the active managed installation.
     val voice: com.wangzan101.mika.voice.VoiceInput by lazy {
         com.wangzan101.mika.voice.VoiceInput(this, speech, providers, companyConfig = { managedInstallation.companyVoice() })
     }
@@ -436,10 +436,10 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val taskState = TaskCenterState()
 
     /** 长期个人主会话与其独立任务，由进程持有。 */
-    // Super-Line: One coordinator guards startup for the whole process.
+    // superline: One coordinator guards startup for the whole process.
     val managedInstallation by lazy { com.superline.app.bootstrap.ManagedInstallation(this) }
 
-    // Super-Line: The patient's conversations with 小茵 (the first is the transcript earlier builds kept in main-v1.json).
+    // superline: The patient's conversations with superline (the first is the transcript earlier builds kept in main-v1.json).
     internal val personalConversations by lazy {
         val dir = java.io.File(filesDir, "personal")
         com.superline.core.personal.PersonalConversations(
@@ -449,7 +449,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             discover = { com.superline.app.personal.discoverPersonalConversations(dir) },
         )
     }
-    // Super-Line: Keep medical transcripts and queued work out of the native personal conversation.
+    // superline: Keep medical transcripts and queued work out of the native personal conversation.
     private val nativePersonalStore by lazy {
         com.wangzan101.mika.personal.FilePersonalStore(java.io.File(filesDir, "personal/native-v1.json"))
     }
@@ -462,7 +462,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             else personalConversations.store(com.superline.core.personal.PersonalConversations.MAIN),
         )
 
-    // Super-Line: Old delegated conversations still carry their original execution goals on disk.
+    // superline: Old delegated conversations still carry their original execution goals on disk.
     internal fun managedPersonalTask(conversationId: String?): com.wangzan101.mika.core.personal.PersonalTask? =
         if (!com.superline.app.bootstrap.ManagedInstallation.enabled || conversationId == null) null
         else personalConversations.task(conversationId)
@@ -474,7 +474,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         return com.superline.core.personal.managedTaskTitle(task.title)
     }
 
-    // Super-Line: Resolve the same display title when opening a saved execution record.
+    // superline: Resolve the same display title when opening a saved execution record.
     internal fun managedRunTask(runId: String): com.wangzan101.mika.core.personal.PersonalTask? {
         if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return null
         val threadId = taskState.runs.value.firstOrNull { it.runId.value == runId }?.conversationId
@@ -482,14 +482,14 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         return managedPersonalTask(threadId)
     }
 
-    // Super-Line: Switch live runtimes while keeping each transcript in its own store.
+    // superline: Switch live runtimes while keeping each transcript in its own store.
     private val personalRuntimes = com.superline.app.PersonalRuntimeSlot(
         enabled = { managedInstallation.medicalEnabled.value },
         create = { medical -> com.wangzan101.mika.personal.PersonalRuntime(this, medical) },
     )
     val personal: com.wangzan101.mika.personal.PersonalRuntime get() = personalRuntimes.current()
 
-    // Super-Line: Keep an explicit send alive if refreshing bootstrap replaces the visible composer.
+    // superline: Keep an explicit send alive if refreshing bootstrap replaces the visible composer.
     internal suspend fun sendPersonal(text: String) {
         scope.async(Dispatchers.IO) {
             managedInstallation.refreshBeforeTurn()
@@ -768,7 +768,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         )
     }
 
-    // Super-Line: A build with a newer content epoch starts without the chats and tasks of earlier builds. This is the
+    // superline: A build with a newer content epoch starts without the chats and tasks of earlier builds. This is the
     // first code of the process that has a Context: the providers and onCreate come after it, and every store above
     // is created on first use, so none of them has read the files that are removed here.
     override fun attachBaseContext(base: android.content.Context) {
@@ -797,9 +797,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         // 用户点了「完全退出」:进程可能被无障碍服务重新拉起。胶囊照样接线(开关按退出算关着,见 CapsuleController),
         // 但运行环境准备和没结束的运行的善后先不做,免得刚退出就冒出一条通知;用户下次打开 Mika 时补上(见 [resumeAfterQuit])。
         val quit = flags.quitRequested()
-        // Super-Line: Decide before any screen read whether on-device text recognition may run here (see OcrGuard).
+        // superline: Decide before any screen read whether on-device text recognition may run here (see OcrGuard).
         com.superline.app.phone.OcrGuard.install(this)
-        // Super-Line: Keep the effective medical configuration current for the resident process.
+        // superline: Keep the effective medical configuration current for the resident process.
         managedInstallation.start()
         // 设置 › 网络代理:Mika 自己的连接从第一个请求起就按它走;SOCKS 代理的账号密码经全进程的认证器给
         com.wangzan101.mika.settings.NetProxyStore.get(this)

@@ -6,7 +6,7 @@
     <string name="install_skills">同步技能脚本</string>
     <string name="install_interrupted">安装被中断,可以重试</string>
     <string name="install_checksum">文件校验不符</string>
-    <string name="install_unpack_failed">运行环境解包失败,请重新安装 Mika:%1$s</string>
+    <string name="install_unpack_failed">运行环境解包失败,请重新安装 superline:%1$s</string>
     <string name="install_unsupported">此设备不支持(需要 arm64)</string>
     <string name="install_no_space">可用空间不足 %1$d MB(剩 %2$d MB)</string>
     <string name="install_cannot_start">运行环境无法启动:%1$s</string>

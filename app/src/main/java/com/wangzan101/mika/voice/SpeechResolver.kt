@@ -20,7 +20,7 @@ sealed interface SpeechEngineSpec {
     data class Bailian(val model: String, val region: BailianRegion, val workspace: String = "", val language: AsrLanguage = AsrLanguage.Auto) : SpeechEngineSpec
     /** A vendor's own recognition API (upload per utterance). */
     data class Vendor(val model: String) : SpeechEngineSpec
-    // Super-Line: A resolved company endpoint always comes from bootstrap.
+    // superline: A resolved company endpoint always comes from bootstrap.
     data class Company(val url: String, val finishTimeoutMs: Long) : SpeechEngineSpec
     data class Unavailable(val why: Why) : SpeechEngineSpec
     /**

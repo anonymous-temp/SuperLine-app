@@ -335,7 +335,7 @@ class CapsuleController(
             else combine(all.map { r ->
                 // 此刻在操作画面:有自己的虚拟屏,或正在用内置浏览器(卡片据此选任务卡片还是对话卡片)
                 combine(r.state, r.takeoverStage, r.activities, r.displayId, r.webOpen) { s, st, acts, display, web ->
-                    // Super-Line: Use the public task label in the floating view.
+                    // superline: Use the public task label in the floating view.
                     val task = (context.applicationContext as MikaApp).managedPersonalTask(r.conversationId)
                     val goal = task?.let { com.superline.core.personal.managedTaskTitle(it.title) } ?: r.goal
                     CapsuleRun(

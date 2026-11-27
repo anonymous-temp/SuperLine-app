@@ -115,7 +115,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
     followUp: QueuedFollowUp? = null, triggerCondition: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, workflowAttemptId: String? = null,
     brief: String? = null) {
-    // Super-Line: Credential-shaped strings are removed before a task or queue item is stored.
+    // superline: Credential-shaped strings are removed before a task or queue item is stored.
     val newGoal = safeConfirmationText(rawGoal)
     if (pausedBlocks()) {
         finishPausedStart(provenance, triggerKey, mcpExternalId, workflowAttemptId, channelPeer, channelMessageId, followUp)
