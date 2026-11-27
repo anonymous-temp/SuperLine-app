@@ -2,6 +2,7 @@ package com.wangzan101.mika.ui
 
 import com.superline.app.Product
 import com.superline.app.bootstrap.BootstrapFailure
+import com.superline.app.bootstrap.AccountEntry
 import com.superline.app.bootstrap.BootstrapScreen
 import com.superline.app.bootstrap.BootstrapState
 import com.superline.app.bootstrap.ManagedInstallation
@@ -230,6 +231,13 @@ class MainActivity : ComponentActivity() {
                     val installation = (application as MikaApp).managedInstallation
                     val medical by MedicalLayer.observe(this@MainActivity).collectAsState()
                     if (ManagedInstallation.enabled) {
+                        installation.account?.let { account ->
+                            val ready by account.ready.collectAsState()
+                            if (!ready) {
+                                AccountEntry(account)
+                                return@KeyboardDismissArea
+                            }
+                        }
                         val coordinator = installation.coordinator
                         val retryScope = rememberCoroutineScope()
                         if (coordinator == null) {

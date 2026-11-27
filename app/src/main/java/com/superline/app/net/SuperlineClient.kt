@@ -239,6 +239,9 @@ class SuperlineClient(
         }
     }
 
+    internal suspend fun accountRecoveryCode(): String =
+        apiHttp.newCall(request("/app/v1/account/recovery-code").build()).read(::jsonBody).string("recovery_code")
+
     internal suspend fun post(path: String, body: JsonObject): JsonObject =
         apiHttp.newCall(jsonPost(path, body)).read(::jsonBody)
 

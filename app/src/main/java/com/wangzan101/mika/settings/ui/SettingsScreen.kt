@@ -31,6 +31,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.R
+// Super-Line: account and recovery page.
+import com.superline.app.bootstrap.AccountSettings
 import com.wangzan101.mika.cap.phone.a11y.ScreenAccessibility
 import com.wangzan101.mika.cap.sandbox.SandboxState
 import com.wangzan101.mika.cap.web.WebProxy
@@ -107,7 +109,7 @@ import com.wangzan101.mika.workflow.ui.WorkflowsScreen
 private const val SHIZUKU_SETUP_GUIDE_URL = "https://shizuku.rikka.app/guide/setup/"
 
 /** 设置里能进入的子页面;[Home] 是设置首页,[Advanced] 集中放置连接、维护和工程能力。 */
-internal enum class SettingsPage { Home, Advanced, AppAccess, SmsLogin, PhoneOps, Calls, Wechat, DuringWork, AppPace, Capsule, Language, Notifications, Recommendations, Checklists, Workflows, Sandbox, Plugins, EnvVars, Recovery, SelfCheck, ComputerAccess, McpServers, Root, Developer, DeviceDirectories, RunStats, Proactive, Backup, Pause }
+internal enum class SettingsPage { Home, SuperlineAccount, Advanced, AppAccess, SmsLogin, PhoneOps, Calls, Wechat, DuringWork, AppPace, Capsule, Language, Notifications, Recommendations, Checklists, Workflows, Sandbox, Plugins, EnvVars, Recovery, SelfCheck, ComputerAccess, McpServers, Root, Developer, DeviceDirectories, RunStats, Proactive, Backup, Pause }
 
 /**
  * 设置页:总状态卡 + 常用 / 我的数据 / 其他。高级与其他只增加一层,各子页返回来时的页面。
@@ -192,6 +194,10 @@ fun SettingsScreen(
 
     // 并行任务的上限只在实验开关 parallelTasks 打开时出现;设备能力按此刻算,第二块屏建失败过就按失败算
     val context = LocalContext.current
+    // Super-Line: the installation's account (recovery code, deletion) when the server supports it.
+    val account = remember {
+        (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation.account?.takeIf { it.supported }
+    }
     val recommendedTasks = remember { (context.applicationContext as com.wangzan101.mika.MikaApp).recommendedTasks }
     val savedChecklists = remember { (context.applicationContext as com.wangzan101.mika.MikaApp).savedChecklists }
     val workflows = remember { (context.applicationContext as com.wangzan101.mika.MikaApp).workflows }
@@ -339,6 +345,7 @@ fun SettingsScreen(
             autoArchiveDays = autoArchiveDays,
             onOpenAutoArchive = { editingAutoArchive = true },
             onOpenMemory = onOpenMemory,
+            onOpenAccount = account?.let { { page = SettingsPage.SuperlineAccount } },
             onOpenSkills = onOpenSkills,
             onOpenBackup = { page = SettingsPage.Backup },
             onOpenPause = { page = SettingsPage.Pause },
@@ -355,6 +362,7 @@ fun SettingsScreen(
             searchAvailable = searchAvailable, onOpenSearchResult = openSearchResult,
             scrollState = pageScrolls.of(SettingsPage.Home),
         )
+        SettingsPage.SuperlineAccount -> account?.let { AccountSettings(it, onBack = toHome) }
         SettingsPage.Advanced -> AdvancedSettingsContent(
             proxy = proxy, proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
             webSearch = webSearch, onOpenWebSearch = { editingSearch = true },
@@ -577,6 +585,7 @@ internal fun SettingsContent(
     language: AppLanguage = AppLanguage.System,
     onOpenLanguage: () -> Unit = {},
     onOpenMemory: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
     onOpenSkills: (() -> Unit)? = null,
     onOpenBackup: (() -> Unit)? = null,
     /** 「暂停 Mika」页的入口;暂停着时首页这一行写「已暂停」。 */
@@ -692,19 +701,22 @@ internal fun SettingsContent(
 
         GroupLabel(stringResource(R.string.settings_data))
         GroupCard {
+            onOpenAccount?.let {
+                ListRow(MikaIcons.Shield, "账号与恢复", first = true, onClick = it) { RowChevron() }
+            }
             onOpenMemory?.let {
-                ListRow(MikaIcons.Heart, stringResource(R.string.memory_and_skills), first = true, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Heart, stringResource(R.string.memory_and_skills), first = onOpenAccount == null, onClick = it) { RowChevron() }
             }
             onOpenBackup?.let {
-                ListRow(MikaIcons.Archive, stringResource(R.string.backup_title), first = onOpenMemory == null, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Archive, stringResource(R.string.backup_title), first = onOpenAccount == null && onOpenMemory == null, onClick = it) { RowChevron() }
             }
             onOpenSkills?.takeIf { patientHome }?.let {
-                ListRow(MikaIcons.Spark, "技能", null, first = onOpenMemory == null, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Spark, "技能", null, first = onOpenAccount == null && onOpenMemory == null, onClick = it) { RowChevron() }
             }
             ListRow(
                 MikaIcons.Archive,
                 stringResource(R.string.settings_auto_archive),
-                first = onOpenMemory == null && onOpenBackup == null,
+                first = onOpenAccount == null && onOpenMemory == null && onOpenBackup == null,
                 onClick = onOpenAutoArchive,
             ) {
                 RowValue(

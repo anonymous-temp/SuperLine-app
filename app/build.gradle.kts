@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -16,6 +18,11 @@ val baseProperty = "superlineBaseUrl"
 val tokenProperty = "superlineDeviceToken"
 val superlineBaseUrl = providers.gradleProperty("superlineBaseUrl").orNull.orEmpty()
 val superlineDeviceToken = providers.gradleProperty("superlineDeviceToken").orNull.orEmpty()
+val openEnrollment = providers.gradleProperty("superlineOpenEnrollment").orNull == "true"
+val signingFile = providers.environmentVariable("SUPERLINE_RELEASE_SIGNING_FILE").orNull
+val releaseSigning = signingFile?.let { path ->
+    Properties().apply { file(path).inputStream().use(::load) }
+}
 
 fun javaString(value: String, property: String): String {
     if (value.any { it.isISOControl() }) throw GradleException(property)
@@ -24,10 +31,12 @@ fun javaString(value: String, property: String): String {
 
 fun requireManagedConfig() {
     if (superlineBaseUrl.isBlank()) throw GradleException(baseProperty)
-    if (superlineDeviceToken.isBlank()) throw GradleException(tokenProperty)
+    if (!openEnrollment && superlineDeviceToken.isBlank()) throw GradleException(tokenProperty)
+    if (openEnrollment && superlineDeviceToken.isNotEmpty()) throw GradleException(tokenProperty)
+    if (openEnrollment && !superlineBaseUrl.startsWith("https://")) throw GradleException(baseProperty)
 }
 
-if (providers.gradleProperty(baseProperty).isPresent || providers.gradleProperty(tokenProperty).isPresent) {
+if (openEnrollment || providers.gradleProperty(baseProperty).isPresent || providers.gradleProperty(tokenProperty).isPresent) {
     requireManagedConfig()
 }
 
@@ -39,7 +48,16 @@ tasks.matching { it.name == "generateReleaseBuildConfig" || it.name == "generate
     dependsOn(validateManagedConfig)
 }
 
-val superlineApplicationId = if (superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
+val validateReleaseSigning = tasks.register("validateSuperlineReleaseSigning") {
+    doLast {
+        if (!openEnrollment || releaseSigning == null) {
+            throw GradleException("Super-Line release requires open enrollment and SUPERLINE_RELEASE_SIGNING_FILE")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(validateReleaseSigning) }
+
+val superlineApplicationId = if (openEnrollment || superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
 
 // Super-Line: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
 val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-res")
@@ -94,14 +112,15 @@ android {
         buildConfigField("String", "SUPERLINE_SCHEDULE_ACTION", "\"$scheduleAction\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 53
-        versionName = "0.1.52"
+        versionCode = 100
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false
         buildConfigField("String", "SUPERLINE_BASE_URL", javaString(superlineBaseUrl, baseProperty))
         buildConfigField("String", "SUPERLINE_DEVICE_TOKEN", javaString(superlineDeviceToken, tokenProperty))
-        buildConfigField("boolean", "BETA", "true")
+        buildConfigField("boolean", "SUPERLINE_OPEN_ENROLLMENT", openEnrollment.toString())
+        buildConfigField("boolean", "BETA", (!openEnrollment).toString())
         buildConfigField("boolean", "ADB_LOGS", "false")
     }
 
@@ -132,7 +151,22 @@ android {
     // 评测任务集(仓库根目录 eval/tasks)打进测试包的 assets,真机评测跑器从那里读题
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("eval/tasks"))
 
+    if (releaseSigning != null) {
+        signingConfigs.create("superlineRelease") {
+            storeFile = file(releaseSigning.getProperty("storeFile"))
+            storePassword = releaseSigning.getProperty("storePassword")
+            keyAlias = releaseSigning.getProperty("keyAlias")
+            keyPassword = releaseSigning.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
+        getByName("release") {
+            // Mika's release uses the Android plugin defaults for both settings.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (releaseSigning != null) signingConfig = signingConfigs.getByName("superlineRelease")
+        }
         // 真机验收时并排安装,保留发行版和用户数据;默认构建标识不变。
         // Super-Line: A provisioned debug APK always installs beside the release app.
         if (providers.gradleProperty("devInstall").isPresent || superlineBaseUrl.isNotEmpty()) getByName("debug") {
