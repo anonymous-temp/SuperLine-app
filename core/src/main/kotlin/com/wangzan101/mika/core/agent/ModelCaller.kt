@@ -151,6 +151,8 @@ internal class ModelCaller(
         } catch (e: ModelError.TaskBudgetExceeded) {
             // 整个运行共用一份预算；轻量失败后不能再改问主模型。
             throw e
+        } catch (e: ModelError.ManagedDailyBudgetExhausted) {
+            throw e
         } catch (e: Exception) {
             // Key、额度、模型名、请求本身不对,重试也没用:本任务余下的步都用主模型
             if (e is ModelError.Auth || e is ModelError.IllegalHeader || e is ModelError.QuotaExceeded || e is ModelError.DailyBudgetExceeded || e is ModelError.ModelNotFound ||
@@ -203,6 +205,8 @@ internal class ModelCaller(
                 val result = complete(viewFor(history, current), specs, current.asPool(), retry, step, onText)
                 lastMainUsed = result.second
                 return result
+            } catch (e: ModelError.ManagedDailyBudgetExhausted) {
+                throw e
             } catch (e: ModelError) {
                 if (trialLog.none { it.first == chainIndex }) trialLog += chainIndex to e
                 if (chainIndex == 0 && headError == null) headError = e

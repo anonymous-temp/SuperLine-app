@@ -1,5 +1,6 @@
 package com.wangzan101.mika.settings.ui
 
+import com.superline.app.Product
 import com.wangzan101.mika.ui.components.MikaDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,7 +82,7 @@ internal fun RelayControls(config: RelayConfig, state: RelayState, busy: Boolean
         GroupCard {
             ListRow(MikaIcons.Link, stringResource(R.string.relay_pair_title), note = stringResource(R.string.relay_pair_sub), first = true)
             InputRow(stringResource(R.string.relay_gateway), gateway, { if (!busy) gateway = it.take(2048) },
-                "https://mika.example.com", keyboard = KeyboardType.Uri, modifier = Modifier.testTag("relay-gateway"))
+                if (Product.UPSTREAM_UPDATES) "https://mika.example.com" else "https://relay.example.com", keyboard = KeyboardType.Uri, modifier = Modifier.testTag("relay-gateway"))
             InputRow(stringResource(R.string.relay_code), code, { if (!busy) code = it.take(64) },
                 stringResource(R.string.relay_code_hint), secret = true, keyboard = KeyboardType.Password, modifier = Modifier.testTag("relay-code"))
             RowActions {
@@ -120,7 +121,11 @@ internal fun RelayControls(config: RelayConfig, state: RelayState, busy: Boolean
             }
         }
         if (!mcp) CommandText("mika connect --url ${config.gateway!!.removeSuffix("/")} --token-file /path/to/token")
-        FooterNote(stringResource(if (mcp) R.string.relay_client_help else R.string.relay_cli_help))
+        FooterNote(stringResource(when {
+            mcp -> R.string.relay_client_help
+            Product.UPSTREAM_UPDATES -> R.string.relay_cli_help
+            else -> R.string.superline_relay_cli_help
+        }))
     }
     FooterNote(stringResource(R.string.relay_intro))
     if (failed) FooterNote(stringResource(R.string.relay_failed))

@@ -50,6 +50,26 @@ class PersonalAgentTest {
     private fun call(id: String, name: String, args: String) = ModelReply(listOf(Part.ToolCall(id, name, args)), StopReason.ToolUse, null)
     private fun flatten(messages: List<Message>) = messages.flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
 
+    @Test fun managedDailyBudgetIsAnOrdinaryAssistantReply() = runTest {
+        val store = Store()
+        val notice = "今天的使用额度已用完，明天会自动恢复。"
+        var calls = 0
+        val model = Model {
+            calls++
+            throw ModelError.ManagedDailyBudgetExhausted(notice)
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, Actions())
+        agent.send("你好")
+        runCurrent()
+
+        val messages = store.state.value.messages
+        assertEquals(1, calls)
+        assertEquals(listOf("user", "assistant"), messages.map { it.role })
+        assertEquals(notice, messages.last().text)
+        assertFalse(messages.last().error)
+        assertTrue(messages.first().handled)
+    }
+
     @Test fun managedChatAnswersOnlyTheMatchingPendingQuestionWithVerbatimUserText() = runTest {
         val task = PersonalTask("task", "run", "设置闹钟", "设置闹钟", "source", 0,
             status = "needs_you", detail = "请先关闭时钟。", inputRequestId = "live-question")

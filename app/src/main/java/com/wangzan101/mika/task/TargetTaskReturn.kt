@@ -1,5 +1,6 @@
 package com.wangzan101.mika.task
 
+import com.superline.app.Product
 import android.view.Display
 import com.wangzan101.mika.cap.phone.a11y.AndroidScreen.TargetApp
 import com.wangzan101.mika.core.safety.gate.TargetAppRestoreFailed
@@ -50,6 +51,6 @@ internal suspend fun restoreTargetApp(
     ) return true
     val reason = (result as? ActionResult.Failed)?.reason?.let { " ($it)" }.orEmpty()
     throw TargetAppRestoreFailed(
-        app.packageName, "Couldn't reopen ${app.packageName} on Mika's screen$reason. Open it before continuing or choose another way.",
+        app.packageName, "Couldn't reopen ${app.packageName} on ${Product.installedName}'s screen$reason. Open it before continuing or choose another way.",
     )
 }

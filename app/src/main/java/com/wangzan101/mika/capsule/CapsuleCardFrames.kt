@@ -1,5 +1,6 @@
 package com.wangzan101.mika.capsule
 
+import com.superline.app.Product
 import kotlinx.coroutines.delay
 
 import androidx.compose.runtime.produceState
@@ -164,7 +165,7 @@ internal fun Detail(
     val r = card.run
     val sub = listOfNotNull(CapsuleCards.status(r.kind), elapsed(r.startedAt)).joinToString(" · ")
     CardFrame(height, fixed = false) {
-        Header(ScreenCopy.plain(r.run.goal).ifBlank { "Mika" }, sub, actions, handle)
+        Header(ScreenCopy.plain(r.run.goal).ifBlank { Product.installedAssistant }, sub, actions, handle)
         val screen = preview?.takeIf { CapsuleCards.showsScreen(card.content) }
         // 步骤那段的高度上限 = 小画面的高;还没有画面时按主屏的宽高比算同样的高,画面来了不跳
         val config = LocalConfiguration.current

@@ -1,5 +1,6 @@
 package com.wangzan101.mika.mcp.ui
 
+import com.superline.app.Product
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -156,7 +157,7 @@ internal fun ComputerAccessPage(
         when {
             transport == 2 -> relayGuide?.invoke(client == 1)
             transport == 1 -> NetworkGuide(ui, mcp = client == 1, onNetworkEnabled, onCopy)
-            client == 0 -> GuideStep(stringResource(R.string.mcp_cli_connect), stringResource(R.string.mcp_cli_connect_sub),
+            client == 0 -> GuideStep(stringResource(R.string.mcp_cli_connect), stringResource(if (Product.UPSTREAM_UPDATES) R.string.mcp_cli_connect_sub else R.string.superline_cli_connect_sub),
                 stringResource(R.string.mcp_copy_command), { onCopy("mika connect") }, command = "mika connect")
             else -> McpUsbGuide(ui, onCopy)
         }
@@ -260,7 +261,8 @@ private fun ConnectionStatus(ui: ComputerAccessUi) {
 
 @Composable
 private fun CliInstallGuide(onCopy: (String) -> Unit) {
-    val install = stringResource(R.string.mcp_cli_install_prompt)
+    val install = if (Product.UPSTREAM_UPDATES) stringResource(R.string.mcp_cli_install_prompt)
+    else stringResource(R.string.superline_cli_install_prompt, "mika connect")
     GuideStep(stringResource(R.string.mcp_cli_install), stringResource(R.string.mcp_cli_install_sub),
         stringResource(R.string.mcp_copy_install), { onCopy(install) })
 }
@@ -272,7 +274,7 @@ private fun McpUsbGuide(ui: ComputerAccessUi, onCopy: (String) -> Unit) {
     val forward = McpUsb.forward(ui.port)
     GuideStep(stringResource(R.string.mcp_usb_forward), stringResource(R.string.mcp_usb_forward_sub),
         stringResource(R.string.mcp_copy_command), { onCopy(forward) }, command = forward)
-    val instructions = stringResource(R.string.mcp_usb_client_instructions, ui.port)
+    val instructions = stringResource(if (Product.UPSTREAM_UPDATES) R.string.mcp_usb_client_instructions else R.string.superline_usb_client_instructions, ui.port)
     GuideStep(stringResource(R.string.mcp_usb_client), stringResource(R.string.mcp_usb_client_sub),
         stringResource(R.string.mcp_copy_instructions), { onCopy(instructions) })
 }
@@ -299,7 +301,7 @@ private fun NetworkGuide(ui: ComputerAccessUi, mcp: Boolean, onNetworkEnabled: (
     if (!mcp) {
         val command = address?.let { "mika connect --url http://$it:${ui.port} --token-file /path/to/token" }
         GroupCard {
-            ListRow(MikaIcons.Code, stringResource(R.string.mcp_cli_connect), note = stringResource(R.string.mcp_cli_network_sub), first = true)
+            ListRow(MikaIcons.Code, stringResource(R.string.mcp_cli_connect), note = stringResource(if (Product.UPSTREAM_UPDATES) R.string.mcp_cli_network_sub else R.string.superline_cli_network_sub), first = true)
             command?.let { CommandText(it) }
             RowActions {
                 MikaButton(stringResource(R.string.mcp_copy_command), { command?.let(onCopy) }, size = ButtonSize.Small,

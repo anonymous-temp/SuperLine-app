@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -18,7 +20,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -29,6 +33,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.superline.app.net.SuperlineHttpError
 import com.superline.app.personal.XiaoyinAvatar
+import com.superline.app.release.ConsentCheckbox
+import com.superline.app.release.LegalDocument
+import com.superline.app.release.LegalViewer
+import com.superline.app.release.PublicRelease
+import com.superline.app.release.consentAllowsConnection
 import com.wangzan101.mika.ui.components.ButtonKind
 import com.wangzan101.mika.ui.components.MikaButton
 import com.wangzan101.mika.ui.components.MikaDialog
@@ -41,21 +50,41 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AccountEntry(account: InstallationAccount) {
+internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) {
     val scope = rememberCoroutineScope()
     var recovering by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    var version by remember { mutableStateOf<String?>(null) }
+    var checked by rememberSaveable(version) { mutableStateOf(false) }
+    var document by rememberSaveable { mutableStateOf<LegalDocument?>(null) }
+    var legalFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    val agreed = consentAllowsConnection(version, checked)
+    val canConnect = consentAllowsConnection(version, checked, recovering, code)
+
+    LaunchedEffect(release, retry) {
+        if (account.deletionPending) return@LaunchedEffect
+        legalFailed = false
+        try {
+            version = release.currentLegalVersion()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            legalFailed = true
+        }
+    }
+
     fun submit(fromCode: Boolean) {
-        if (busy) return
+        if (busy || (!account.deletionPending && !canConnect)) return
         busy = true
         error = null
         scope.launch {
             try {
                 if (account.deletionPending) account.delete()
-                else account.connect(code.takeIf { fromCode })
+                else account.connect(version, checked, code.takeIf { fromCode })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -77,7 +106,7 @@ internal fun AccountEntry(account: InstallationAccount) {
     }
     PageBackground {
         Column(
-            Modifier.fillMaxSize().systemBarsPadding().padding(MikaSpace.Page),
+            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(MikaSpace.Page),
             verticalArrangement = Arrangement.spacedBy(MikaSpace.S16, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -99,6 +128,10 @@ internal fun AccountEntry(account: InstallationAccount) {
                     label = { Text("恢复码") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 )
             }
+            if (!account.deletionPending) {
+                ConsentCheckbox(checked, { checked = it }, { document = it }, enabled = !busy && version != null)
+                if (legalFailed) TextButton({ retry++ }) { Text("无法获取协议版本，重试") }
+            }
             error?.let { Text(it, color = MikaTheme.colors.ink) }
             if (busy) PatientLoadingDots()
             else MikaButton(
@@ -108,7 +141,7 @@ internal fun AccountEntry(account: InstallationAccount) {
                     else -> "开始使用"
                 },
                 { submit(recovering) },
-                enabled = !recovering || code.isNotBlank(),
+                enabled = account.deletionPending || canConnect,
             )
             if (!account.deletionPending && !busy) {
                 MikaButton(
@@ -119,10 +152,12 @@ internal fun AccountEntry(account: InstallationAccount) {
                         error = null
                     },
                     kind = ButtonKind.Text,
+                    enabled = recovering || agreed,
                 )
             }
         }
     }
+    document?.let { LegalViewer(release, it) { document = null } }
 }
 
 @Composable

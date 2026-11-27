@@ -139,6 +139,8 @@ internal suspend fun AgentLoop.finalTurn(
             return StopRules.modelFailed(e)
         } catch (e: ModelError.DailyBudgetExceeded) {
             return StopRules.modelFailed(e)
+        } catch (e: ModelError.ManagedDailyBudgetExhausted) {
+            return StopRules.modelFailed(e)
         } catch (e: Exception) {
             return StopRules.closeoutFailed(closeout, maxSteps)
         }

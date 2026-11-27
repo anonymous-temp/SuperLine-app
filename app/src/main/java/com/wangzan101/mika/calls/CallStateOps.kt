@@ -1,5 +1,6 @@
 package com.wangzan101.mika.calls
 
+import com.superline.app.Product
 import android.Manifest
 import android.content.pm.PackageManager
 import android.provider.ContactsContract.PhoneLookup
@@ -89,7 +90,7 @@ internal fun CallRuntime.publish() {
         number = current?.number ?: active?.requestedNumber,
         aiActive = active?.aiActive == true,
         voiceStage = active?.takeIf { it.aiActive }?.voiceStage,
-        detail = if (enabled && unobservedManagedCall && current == null) "Android 正在通话，但 Mika 尚未收到该通话的回调" else detail,
+        detail = if (enabled && unobservedManagedCall && current == null) "Android 正在通话，但 ${Product.installedName} 尚未收到该通话的回调" else detail,
         pendingAutoAnswer = pending,
         autoAnswerStage = autoStage,
         autoAnswerRemainingSeconds = countdown,

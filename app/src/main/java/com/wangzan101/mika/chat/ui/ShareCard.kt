@@ -1,5 +1,7 @@
 package com.wangzan101.mika.chat.ui
 
+import com.superline.app.Product
+import androidx.core.graphics.drawable.toBitmap
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -70,7 +72,7 @@ fun ShareCardContent(goal: String, answer: String, logo: ImageBitmap, modifier: 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(logo, null, Modifier.size(40.dp).clip(MikaShapes.Chip), contentScale = ContentScale.Crop)
             Spacer(Modifier.width(10.dp))
-            Text(if (com.superline.app.bootstrap.ManagedInstallation.enabled) com.superline.app.Product.NAME else "Mika", style = MikaType.Title.copy(fontWeight = FontWeight.Bold), color = ink)
+            Text(Product.installedName, style = MikaType.Title.copy(fontWeight = FontWeight.Bold), color = ink)
         }
         Spacer(Modifier.height(20.dp))
         Text(stringResource(R.string.share_card_question), style = MikaType.Hint.copy(fontWeight = FontWeight.SemiBold), color = LightColors.accent)
@@ -85,7 +87,10 @@ fun ShareCardContent(goal: String, answer: String, logo: ImageBitmap, modifier: 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.share_card_made_by), style = MikaType.Hint, color = ink3, modifier = Modifier.weight(1f))
-            Text(MikaLinks.REPO_LABEL, style = MikaType.Hint.copy(fontWeight = FontWeight.SemiBold), color = ink2)
+            // Super-Line: The share card carries the app brand and omits the upstream project promotion.
+            if (Product.UPSTREAM_UPDATES) {
+                Text(MikaLinks.REPO_LABEL, style = MikaType.Hint.copy(fontWeight = FontWeight.SemiBold), color = ink2)
+            }
         }
     }
 }
@@ -100,7 +105,11 @@ fun ShareCardHost(request: ShareRequest?, onDone: () -> Unit) {
     val graphicsLayer = rememberGraphicsLayer()
     val logo = remember {
         val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-        BitmapFactory.decodeResource(context.resources, R.drawable.mika_launcher_art, opts).asImageBitmap()
+        if (Product.UPSTREAM_UPDATES) {
+            BitmapFactory.decodeResource(context.resources, R.drawable.mika_launcher_art, opts).asImageBitmap()
+        } else {
+            checkNotNull(context.getDrawable(R.drawable.superline_launcher)).toBitmap(120, 120).asImageBitmap()
+        }
     }
     if (request != null) {
         Box(
@@ -141,7 +150,7 @@ fun ShareCardHost(request: ShareRequest?, onDone: () -> Unit) {
 /** 把卡片位图写成 PNG 放进 cache/report-share/,返回交给分享面板的只读 content:// 地址;失败为 null。 */
 private fun saveShareCard(context: Context, bitmap: Bitmap): Uri? = runCatching {
     val dir = File(context.cacheDir, "report-share").apply { mkdirs() }
-    val file = File(dir, "mika-share-${System.currentTimeMillis()}.png")
+    val file = File(dir, "${Product.installedName.lowercase(java.util.Locale.ROOT)}-share-${System.currentTimeMillis()}.png")
     file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     FileProvider.getUriForFile(context, "${context.packageName}.reportfiles", file)
 }.getOrNull()

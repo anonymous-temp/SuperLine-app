@@ -1,5 +1,6 @@
 package com.wangzan101.mika.voice.ui
 
+import com.superline.app.Product
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -170,7 +171,7 @@ internal fun VoiceModelContent(store: ProviderStore, settings: VoiceSettings, on
                         player.play(
                             tts,
                             TtsRequest(
-                                "你好，我是 Mika。这是一段声音测试。",
+                                "你好，我是 ${Product.installedAssistant}。这是一段声音测试。",
                                 choice.voice.ifBlank { null },
                                 choice.speed,
                                 "wav",
@@ -342,7 +343,7 @@ private fun MigratedVoiceModelContent(
                         player.play(
                             model,
                             TtsRequest(
-                                "你好，我是 Mika。这是一段声音测试。",
+                                "你好，我是 ${Product.installedAssistant}。这是一段声音测试。",
                                 state.voice.ifBlank { null },
                                 state.speed,
                                 "wav",

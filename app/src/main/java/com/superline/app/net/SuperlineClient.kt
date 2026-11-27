@@ -66,8 +66,12 @@ class SuperlineClient(
             // The upstream error body may quote prompt or credential data.
             if (response.isSuccessful) response
             else {
-                // Retain only a fixed protocol hint. Raw error details must never reach model traces.
-                val hint = if (response.code == 400) streamCompatibilityHint(response.peekBody(8192).string()) else ""
+                // Keep only a recognized protocol hint or the explicit managed budget notice.
+                val hint = when (response.code) {
+                    400 -> streamCompatibilityHint(response.peekBody(8192).string())
+                    429 -> managedDailyBudget(429, response.peekBody(8192).string())?.proxyBody().orEmpty()
+                    else -> ""
+                }
                 response.body?.close()
                 response.newBuilder().body(hint.toResponseBody()).build()
             }
@@ -212,6 +216,7 @@ class SuperlineClient(
 
     fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
         endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
+        managedError = ::managedDailyBudget,
     ))
 
     suspend fun listModels(main: String): ModelListResult {
@@ -237,6 +242,33 @@ class SuperlineClient(
                 kotlinx.coroutines.delay(400L * attempt)
             }
         }
+    }
+
+    internal suspend fun releaseManifest() = publicRequest("/app/v1/version", "application/json").read(::jsonBody)
+
+    internal suspend fun legalVersion() =
+        publicRequest("/legal/version", "application/json").read(::jsonBody).string("version")
+
+    internal suspend fun legalHtml(path: String): String {
+        require(path == "/legal/terms" || path == "/legal/privacy")
+        return publicRequest(path, "text/html").read { responseText(it, 512 * 1024L) }
+    }
+
+    internal suspend fun sendFeedback(body: JsonObject) {
+        apiHttp.newCall(jsonPost("/app/v1/feedback", body)).read { Unit }
+    }
+
+    internal fun downloadUrl(raw: String): String {
+        val url = origin.resolve(raw) ?: error("Invalid release URL")
+        require(url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty())
+        require(url.isHttps || (url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port))
+        return url.toString()
+    }
+
+    private fun publicRequest(path: String, accept: String): Call {
+        val url = origin.resolve(path) ?: error("Invalid public route")
+        check(allows(url, path))
+        return apiHttp.newCall(Request.Builder().url(url).header("Accept", accept).build())
     }
 
     internal suspend fun accountRecoveryCode(): String =

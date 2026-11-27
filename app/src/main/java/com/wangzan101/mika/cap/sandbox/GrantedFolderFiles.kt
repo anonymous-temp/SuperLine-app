@@ -1,5 +1,6 @@
 package com.wangzan101.mika.cap.sandbox
 
+import com.superline.app.Product
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
@@ -307,7 +308,7 @@ class GrantedFolderFiles(private val context: Context) : FolderFiles {
     private fun resolveGrant(path: String, write: Boolean = false): Pair<Uri, List<String>> {
         val parts = FolderFiles.parts(path)
         val permission = permissions().firstOrNull { rootPath(it.uri) == "/folders/${parts.first()}" }
-            ?: fail("folder_access_denied", "Folder access was removed. Ask the user to choose the folder again in Mika settings.")
+            ?: fail("folder_access_denied", "Folder access was removed. Ask the user to choose the folder again in ${Product.installedName} settings.")
         if (!permission.isReadPermission || (write && !permission.isWritePermission))
             fail("folder_access_denied", "The folder is not authorized for this operation.")
         return permission.uri to parts.drop(1)

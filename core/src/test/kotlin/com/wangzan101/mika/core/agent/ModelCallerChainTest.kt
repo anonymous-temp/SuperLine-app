@@ -62,6 +62,21 @@ class ModelCallerChainTest {
         assertEquals(0, backup.calls)
     }
 
+    @Test fun managedDailyBudgetStopsWithoutRetryingOrSwitching() = runTest {
+        val notice = "今天的使用额度已用完，明天会自动恢复。"
+        val stop = ModelError.ManagedDailyBudgetExhausted(notice)
+        val main = Scripted("managed", stop)
+        val backup = Scripted("backup", null)
+        val caller = ModelCaller(main, toolDispatcher(FakeScreen()), null, SpeedFlags.OFF, RetryPolicy(), {}, { 0 },
+            fallbacks = listOf(backup)).also { it.reset("") }
+
+        val thrown = runCatching { caller.ask(history, emptyList(), step = 1) }.exceptionOrNull()
+        assertSame(stop, thrown)
+        assertEquals(1, main.calls)
+        assertEquals(0, backup.calls)
+        assertEquals(notice, StopRules.modelFailed(stop).reason)
+    }
+
     @Test fun noFallbackBehavesLikeBefore() = runTest {
         val main = Scripted("main", ModelError.QuotaExceeded())
         val caller = caller(main, emptyList())

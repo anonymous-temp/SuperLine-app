@@ -11,4 +11,9 @@
     <string translatable="false" name="superline_medical_layer_sub">我的轨迹、我的记忆、约检查、化验单和小茵的消息</string>
     <string translatable="false" name="superline_medical_layer_server_off">医学助手现在没开通，请找工作人员</string>
     <string name="superline_about_data_note" translatable="false">Super-Line 使用本机授权，经服务端转发模型请求。此版本的对话记忆保存在本机。</string>
+    <string name="superline_cli_install_prompt" translatable="false">请准备 Super-Line 电脑端连接工具。USB 使用已授权的 ADB，Wi-Fi 或私有 VPN 使用页面上的地址和私有令牌文件。用 %1$s 验证连接，请勿在对话中粘贴令牌。</string>
+    <string name="superline_cli_connect_sub" translatable="false">在电脑上运行下方命令，验证与 Super-Line 的连接。</string>
+    <string name="superline_cli_network_sub" translatable="false">把 Super-Line 的访问令牌存入电脑上的私有文件，将命令中的 /path/to/token 换成该文件路径。</string>
+    <string name="superline_relay_cli_help" translatable="false">将 Super-Line 的访问令牌保存到电脑上的私有文件，再运行上方命令。</string>
+    <string name="superline_usb_client_instructions" translatable="false">在电脑的 MCP 客户端添加 Streamable HTTP 服务器，地址为 http://127.0.0.1:%1$d/mcp。使用 Super-Line 在电脑上输出的令牌进行 Bearer 认证，请勿将令牌贴回对话。连接后确认手机上的最近请求时间已更新。</string>
 </resources>

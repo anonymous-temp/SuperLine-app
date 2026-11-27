@@ -820,6 +820,8 @@ class TaskRun(
 
     suspend fun learnAfter(end: TaskState, outcome: RunOutcome?, conversations: ConversationStore) {
         // Super-Line: Never allow managed transcripts to train the generic local memory store.
+        // Super-Line: A managed budget stop must not trigger a background model call.
+        if ((end as? TaskState.Failed)?.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted) return
         if (!medicalRun) runTeardown.learnAfter(end, outcome, conversations)
     }
 

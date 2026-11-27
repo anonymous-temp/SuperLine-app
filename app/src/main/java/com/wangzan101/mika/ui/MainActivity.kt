@@ -3,6 +3,11 @@ package com.wangzan101.mika.ui
 import com.superline.app.Product
 import com.superline.app.bootstrap.BootstrapFailure
 import com.superline.app.bootstrap.AccountEntry
+import com.superline.app.release.FeedbackScreen
+import com.superline.app.release.LegalDocument
+import com.superline.app.release.LegalViewer
+import com.superline.app.release.ReleaseNotices
+import com.superline.app.release.UpdateNeed
 import com.superline.app.bootstrap.BootstrapScreen
 import com.superline.app.bootstrap.BootstrapState
 import com.superline.app.bootstrap.ManagedInstallation
@@ -225,18 +230,17 @@ class MainActivity : ComponentActivity() {
             val dark = appearanceDark()
             LaunchedEffect(dark) { systemBarsFor(dark) }
             MikaTheme(dark = dark, reduceMotion = animationsOff(this)) {
+                val installation = (application as MikaApp).managedInstallation
+                val account = installation.account
+                val accountReady = account?.ready?.collectAsState()?.value ?: false
                 // 在输入框外面点一下或拖动就收起键盘,全 App 统一
                 KeyboardDismissArea(Modifier.fillMaxSize()) {
                     // Super-Line: Resolve provisioned settings before the first navigation read.
-                    val installation = (application as MikaApp).managedInstallation
                     val medical by MedicalLayer.observe(this@MainActivity).collectAsState()
                     if (ManagedInstallation.enabled) {
-                        installation.account?.let { account ->
-                            val ready by account.ready.collectAsState()
-                            if (!ready) {
-                                AccountEntry(account)
-                                return@KeyboardDismissArea
-                            }
+                        if (account != null && !accountReady) {
+                            AccountEntry(account, checkNotNull(installation.publicRelease))
+                            return@KeyboardDismissArea
                         }
                         val coordinator = installation.coordinator
                         val retryScope = rememberCoroutineScope()
@@ -293,6 +297,7 @@ class MainActivity : ComponentActivity() {
                         onCallStandbyOpened = { requestedCallStandby = false },
                     )
                 }
+                installation.publicRelease?.let { ReleaseNotices(it, accountReady) }
             }
         }
     }
@@ -381,6 +386,18 @@ class MainActivity : ComponentActivity() {
             updateWatch = lifecycleScope.launch {
                 check.join()
                 app.automaticUpdates.watch(app.updates.state)
+            }
+        } else {
+            app.managedInstallation.publicRelease?.let { release ->
+                lifecycleScope.launch {
+                    try {
+                        release.check()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The manual check in About reports connection failures.
+                    }
+                }
             }
         }
         // 电脑连接开着、服务却不在(被系统停过、从后台没能起来):界面在前台时补起来
@@ -590,6 +607,10 @@ private fun MikaRoot(
     val app = context.applicationContext as MikaApp
     val managed = ManagedInstallation.enabled
     val installation = app.managedInstallation
+    val publicRelease = installation.publicRelease
+    val checkingRelease = publicRelease?.checking?.collectAsState()?.value ?: false
+    val releaseScope = rememberCoroutineScope()
+    var legalDocument by rememberSaveable { mutableStateOf<LegalDocument?>(null) }
     val medical by MedicalLayer.observe(context).collectAsState()
     var focusedCallHistoryId by remember { mutableStateOf<String?>(null) }
     val personalStart = remember { FeatureFlags.get(context).personalStart() }
@@ -861,6 +882,9 @@ private fun MikaRoot(
     // 全局换页套滑动推入过渡;页内一律用 route 不用 nav.current:过渡动画期间旧页还在渲染,读实时状态会瞬间变脸
     NavSlide(nav.stack, depth = { it.size }) { stack ->
     val route = stack.last()
+    legalDocument?.let { document ->
+        publicRelease?.let { LegalViewer(it, document) { legalDocument = null } }
+    }
     when (route) {
         Route.PhoneSetup -> PhoneSetupScreen(status, setupRepair, onFix, onboarding = onboarding == OnboardingStep.Phone) {
             phoneSetup.markGuideSeen()
@@ -1067,6 +1091,26 @@ private fun MikaRoot(
                 )
             },
             onCheck = app.updates::checkInBackground,
+            checkingManagedUpdate = checkingRelease,
+            onManagedCheck = {
+                publicRelease?.let { release ->
+                    releaseScope.launch {
+                        try {
+                            val manifest = release.check(manual = true)
+                            if (manifest?.updateFor(BuildConfig.VERSION_CODE) == UpdateNeed.Current) {
+                                Toast.makeText(context, "已是最新版本。", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "检查更新失败，请稍后重试。", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onManagedTerms = { legalDocument = LegalDocument.Terms },
+            onManagedPrivacy = { legalDocument = LegalDocument.Privacy },
+            onManagedFeedback = { nav.push(Route.Feedback) },
             autoUpdate = autoUpdate,
             onAutoUpdate = app.automaticUpdates::setEnabled,
             mirrorEnabled = mirrorEnabled,
@@ -1086,6 +1130,7 @@ private fun MikaRoot(
                 Diagnostics.render(DiagnosticsCollector.collect(context, status))
             },
         ) }
+        Route.Feedback -> publicRelease?.let { FeedbackScreen(it, back) } ?: Unit
         Route.UpdateMirrors -> com.wangzan101.mika.ui.components.PlainListTheme { UpdateMirrorsScreen(app.updateMirrors, onBack = back) }
         Route.License -> com.wangzan101.mika.ui.components.PlainListTheme { LicensesScreen(onBack = back) }
         Route.Browser -> com.wangzan101.mika.ui.components.PlainListTheme { BrowserScreen(remember { UserBrowser.of(context) }, onBack = { browserReturn = false; back() }, returnOnClose = browserReturn, allowAgentChat = !medical) }

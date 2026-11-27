@@ -23,6 +23,8 @@ sealed class ModelError(message: String, cause: Throwable? = null) : Exception(m
      * 只会出现在主动能力的后台调用里,调用方应安静停下,不当作用户任务的失败去提示。见 [com.wangzan101.mika.core.model.usage.ProactiveBudget]。
      */
     class ProactiveBudgetExceeded(val limit: Long, val used: Long, val byCalls: Boolean = false) : ModelError("主动能力今日的预算已用完")
+    /** Super-Line: The installation budget is shared by all managed models. */
+    class ManagedDailyBudgetExhausted(val userMessage: String) : ModelError("Managed daily budget exhausted")
     class RateLimited(val retryAfterMs: Long?) : ModelError("请求太频繁,请稍后再试")
     class ContextTooLong : ModelError("对话内容超出模型上下文长度")
     /**

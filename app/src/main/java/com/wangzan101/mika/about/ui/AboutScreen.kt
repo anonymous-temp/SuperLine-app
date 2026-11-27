@@ -104,6 +104,11 @@ fun AboutScreen(
     mirrorCount: Int = 0,
     onMirrorEnabled: (Boolean) -> Unit = {},
     onOpenMirrors: () -> Unit = {},
+    checkingManagedUpdate: Boolean = false,
+    onManagedCheck: () -> Unit = {},
+    onManagedTerms: () -> Unit = {},
+    onManagedPrivacy: () -> Unit = {},
+    onManagedFeedback: () -> Unit = {},
 ) {
     val c = MikaTheme.colors
     val context = LocalContext.current
@@ -177,6 +182,18 @@ fun AboutScreen(
                 ListRow(MikaIcons.Code, AboutCopy.REPO, first = true, onClick = { onOpenUrl(MikaLinks.REPO) }) { RowChevron() }
                 ListRow(MikaIcons.Book, AboutCopy.GUIDE, onClick = { onOpenUrl(MikaLinks.README) }) { RowChevron() }
             }
+        } else {
+            GroupCard {
+                ListRow(MikaIcons.Refresh, AboutCopy.CHECK, first = true, onClick = {
+                    if (!checkingManagedUpdate) onManagedCheck()
+                }) {
+                    if (checkingManagedUpdate) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else RowChevron()
+                }
+                ListRow(MikaIcons.Book, "用户协议", onClick = onManagedTerms) { RowChevron() }
+                ListRow(MikaIcons.Shield, "隐私政策", onClick = onManagedPrivacy) { RowChevron() }
+                ListRow(MikaIcons.Chats, "意见反馈", onClick = onManagedFeedback) { RowChevron() }
+            }
         }
 
         Row(
@@ -231,7 +248,7 @@ private fun Hero(versionName: String, build: String, beta: Boolean) {
             painterResource(if (Product.UPSTREAM_UPDATES) R.drawable.mika_launcher_art else R.drawable.superline_launcher), contentDescription = null,
             Modifier.size(72.dp).clip(RoundedCornerShape(MikaRadius.Bubble)),
         )
-        Text("Mika", Modifier.padding(top = 12.dp), style = MikaType.Title, fontWeight = FontWeight.Bold, color = c.ink)
+        Text(Product.installedName, Modifier.padding(top = 12.dp), style = MikaType.Title, fontWeight = FontWeight.Bold, color = c.ink)
         Text(AboutCopy.TAGLINE, Modifier.padding(top = 4.dp), style = MikaType.Caption, color = c.ink2, textAlign = TextAlign.Center)
         Row(Modifier.padding(top = 10.dp).testTag("about-version"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(AboutCopy.version(versionName), style = MikaType.Hint, color = c.ink3)

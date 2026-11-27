@@ -4,6 +4,7 @@ import com.superline.app.bootstrap.FAKE_TOKEN
 import com.superline.app.bootstrap.bootstrap
 import com.superline.app.bootstrap.localServer
 import com.superline.app.bootstrap.loopbackUrl
+import com.wangzan101.mika.core.model.ModelError
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.ToolSpec
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalTransportTest {
+    @Test fun managedDailyBudgetMapsFromBothModelTransportsWithoutRetry() = runBlocking {
+        localServer().use { server ->
+            val model = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).model("deepseek-flash")
+            val notice = "今天的使用额度已用完，明天会自动恢复。"
+            val exhausted = """{"error":{"code":"daily_budget_exhausted","message":"$notice","detail":"private trace"}}"""
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(429).setBody(exhausted)) }
+            server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"code":"busy","message":"private trace"}}"""))
+
+            val streamed = runCatching { model.completeStreaming("test", emptyList(), emptyList()) {} }.exceptionOrNull()
+            val task = runCatching { model.complete("test", emptyList(), emptyList()) }.exceptionOrNull()
+            val busy = runCatching { model.complete("test", emptyList(), emptyList()) }.exceptionOrNull()
+            assertEquals(notice, (streamed as? ModelError.ManagedDailyBudgetExhausted)?.userMessage)
+            assertEquals(notice, (task as? ModelError.ManagedDailyBudgetExhausted)?.userMessage)
+            assertTrue(busy is ModelError.RateLimited)
+            assertEquals(3, server.requestCount)
+            assertNull(managedDailyBudget(400, exhausted))
+        }
+    }
+
     @Test fun chatAndTaskReuseConnectionAndLeaveThinkingToTheProvider() = runBlocking {
         localServer().use { server ->
             val client = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN })

@@ -1,5 +1,6 @@
 package com.wangzan101.mika.calls
 
+import com.superline.app.Product
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -90,7 +91,7 @@ internal suspend fun CallRuntime.runWork(w: Work) {
         if (w.automatic) waitAutoAnswerDelay(w)
         prerequisite(ignoreWork = true)?.let { throw CallProblem(it) }
         validateTarget(w)
-        val helper = shell ?: throw CallProblem("Mika 内置助手未连接")
+        val helper = shell ?: throw CallProblem("${Product.installedName} 内置助手未连接")
         val migrated = realtimeController.migrated
         val standard = standardCalls
         // 标准通话:所属任务的状态每轮作为尾随附注给电话前台,系统提示保持字节不变

@@ -603,12 +603,16 @@ class PersonalAgent(
                         withTimeoutOrNull(ACT_CHECK_MS) {
                             try {
                                 client.completeWithRequiredTool(prompt, asked, offered)
+                            } catch (e: ModelError.ManagedDailyBudgetExhausted) {
+                                throw e
                             } catch (_: ModelError) {
                                 // An endpoint that refuses the required choice is asked once more with the model's own.
                                 client.complete(prompt, asked, offered)
                             }
                         }
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ModelError.ManagedDailyBudgetExhausted) {
                         throw e
                     } catch (_: Exception) {
                         null
@@ -685,6 +689,13 @@ class PersonalAgent(
                 error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value, replyTo = attemptedIds.toSet())) }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ModelError.ManagedDailyBudgetExhausted) {
+            // Super-Line: Deliver the server notice as an ordinary assistant reply, including after a tool step.
+            store.update { state ->
+                val notice = entry("assistant", e.userMessage, serverTime = serverTime)
+                    .copy(cardIds = _pendingCards.value, replyTo = attemptedIds.toSet())
+                state.copy(messages = state.messages + notice)
+            }
         } catch (e: Exception) {
             if (completed && !acted) return
             val managedFailure = promptContext != null && (e is ModelError || e is PersonalSystemException && e.systemType == "no_model")
