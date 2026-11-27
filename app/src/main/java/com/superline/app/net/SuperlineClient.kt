@@ -104,7 +104,6 @@ class SuperlineClient(
                 else -> null
             }
         }.filter(::modelId)
-        require(main in options)
         val mcp = root.obj("mcp")
         require(mcp.string("bearer") == token())
         val lan = mcp.flag("allow_lan_http")
