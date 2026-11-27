@@ -108,9 +108,12 @@ internal suspend fun TaskRun.assembleMemory(m: RunModels, ph: RunPhone): RunMemo
     val utterances = UserUtterances()
     // 改名前沉淀的个人技能:里面的旧工具名载入时换成现在的
     // 插件技能取任务开始时的快照:任务中途启停插件,下一次任务才生效
+    val app = service.application as MikaApp
+    val plugins = app.plugins.skillsSnapshot()
     val catalog = GuideCatalog.withPersonal(
         skills, memoryRuntime.skills(), legacyNames()::rewrite,
-        plugins = (service.application as MikaApp).plugins.skillsSnapshot(),
+        // Super-Line: Apply the active installation's skill catalogue to managed tasks.
+        plugins = if (medicalRun) app.managedInstallation.skills(plugins) else plugins,
     )
     return RunMemory(apps, speed, switches, memory, taskMemory, profileSnapshot, utterances, catalog)
 }
