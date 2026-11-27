@@ -169,9 +169,10 @@ internal suspend fun AgentLoop.finalTurn(
             // Super-Line: Refuse extra actions after completion and ask for the findings already gathered.
             if (closeout != Closeout.StepLimit && attempt < 2 && reply.stopReason != StopReason.MaxTokens &&
                 (calls.action != null || text.isEmpty())) {
-                if (!calls.isEmpty) history += calls.results()
-                history += ctx.notice(Feedback["closeout_source"],
-                    "Finish in text with what you already read, and say what you could not get.")
+                val instruction = "Finish in text with what you already read, and say what you could not get."
+                if (!calls.isEmpty) {
+                    history += calls.results(skippedError = "closeout_no_more_actions", skippedMessage = instruction)
+                } else history += ctx.notice(Feedback["closeout_source"], instruction)
                 return@repeat
             }
             if (calls.action == null && !calls.isEmpty && text.isEmpty()) {

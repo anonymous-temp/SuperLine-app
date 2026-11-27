@@ -29,13 +29,17 @@ internal class ReplyCalls(parts: List<Part>, accept: (CompletionPlanBlock.Extrac
         }.toString(), isError = !ok)
     }
 
-    fun results(executed: Part.ToolResult? = null): Message {
+    fun results(
+        executed: Part.ToolResult? = null,
+        skippedError: String = "parallel_tool_call_skipped",
+        skippedMessage: String = Feedback["parallel_call_skipped"],
+    ): Message {
         val results = calls.map { call ->
             if (executed != null && call.id == executed.callId) executed
             else reports[call.id] ?: Part.ToolResult(call.id, buildJsonObject {
                 put("ok", false)
-                put("error", "parallel_tool_call_skipped")
-                put("message", Feedback["parallel_call_skipped"])
+                put("error", skippedError)
+                put("message", skippedMessage)
             }.toString(), isError = true)
         }
         return Message(Role.Tool, results, Author.Mika)

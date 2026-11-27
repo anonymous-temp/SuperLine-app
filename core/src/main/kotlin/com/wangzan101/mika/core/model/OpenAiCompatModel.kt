@@ -64,15 +64,15 @@ class OpenAiCompatModel(
     }
 
     override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-        completeOnce(system, messages, tools)
+        completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
 
     // Super-Line: The patient agent can require a structured tool in its next step.
     override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-        completeOnce(system, messages, tools, requireTool = true)
+        completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools, requireTool = true)
 
-    private suspend fun completeOnce(system: String, messages: List<Message>, tools: List<ToolSpec>, requireTool: Boolean = false): ModelReply {
+    private suspend fun completeOnce(wire: JsonArray, tools: List<ToolSpec>, requireTool: Boolean = false): ModelReply {
         val response = requestWithKeyRotation(::resolveKey, onKeyRejected) { key ->
-            HttpSupport.execute(http, request(system, messages, tools, stream = false, key = key, requireTool = requireTool))
+            HttpSupport.execute(http, request(wire, tools, stream = false, key = key, requireTool = requireTool))
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
@@ -86,21 +86,22 @@ class OpenAiCompatModel(
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply {
+        val wire = wireMessages(system, messages, tools.isNotEmpty())
         var stream = OpenAiStream(onText, ::parseUsage, ::thinking)
         val response = requestWithKeyRotation(::resolveKey, onKeyRejected) { key ->
             stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-            var raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, key = key), stream::accept)
+            var raw = HttpSupport.stream(http, request(wire, tools, stream = true, key = key), stream::accept)
             if (raw.status == 400 && raw.body.contains("stream_options")) {
                 // 一些兼容端点能流式生成，却没有用量选项。
                 stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-                raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, includeUsage = false, key = key), stream::accept)
+                raw = HttpSupport.stream(http, request(wire, tools, stream = true, includeUsage = false, key = key), stream::accept)
             }
             raw
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) {
             // 不支持流式传输的兼容端点仍可按原接口完成任务。
-            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(system, messages, tools).also {
+            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(wire, tools).also {
                 it.parts.filterIsInstance<Part.Text>().joinToString("") { part -> part.text }.takeIf(String::isNotEmpty)?.let(onText)
             }
             throw mapError(status, retryAfter, text)
@@ -111,20 +112,21 @@ class OpenAiCompatModel(
         return stream.finish()
     }
 
-    private suspend fun request(system: String, messages: List<Message>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true, key: String? = resolveKey(), requireTool: Boolean = false): Request {
+    private fun wireMessages(system: String, messages: List<Message>, replayReasoning: Boolean): JsonArray {
+        // Super-Line: Repair a replay once and reuse the same wire history on provider retries.
+        val stable = messages.size - messages.takeLastWhile { it.uncached }.size
+        val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
+            messages.take(stable).flatMap { serialize(it, replayReasoning) }
+        val tail = messages.drop(stable).flatMap { serialize(it, replayReasoning) }
+        val prefix = if (replayReasoning) repairToolSequence(wire) else wire
+        return JsonArray((if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(prefix) else prefix) + tail)
+    }
+
+    private suspend fun request(wire: JsonArray, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true, key: String? = resolveKey(), requireTool: Boolean = false): Request {
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
-            // 思考只在带工具的请求里回传(工具调用一步接一步时要接着想);不带工具的旁路调用不需要
-            val replayReasoning = tools.isNotEmpty()
-            // 末尾每次都变的 uncached 消息不参与标记:移动的缓存标记落在它们前面
-            val stable = messages.size - messages.takeLastWhile { it.uncached }.size
-            val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
-                messages.take(stable).flatMap { serialize(it, replayReasoning) }
-            val tail = messages.drop(stable).flatMap { serialize(it, replayReasoning) }
-            // Super-Line: Keep tool calls and their results paired in replayed patient transcripts.
-            val prefix = if (replayReasoning) repairToolSequence(wire) else wire
-            put("messages", JsonArray((if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(prefix) else prefix) + tail))
+            put("messages", wire)
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
             // Super-Line: The caller asked for a step that ends in a tool call.
             if (requireTool && tools.isNotEmpty()) put("tool_choice", "required")
