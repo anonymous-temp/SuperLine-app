@@ -3,6 +3,7 @@ package com.superline.app.confirm
 import com.superline.core.mcp.confirmationToken
 import com.wangzan101.mika.cap.sandbox.JVM_GATE
 import com.wangzan101.mika.cap.sandbox.SandboxDirs
+import com.wangzan101.mika.cap.sandbox.WorkspaceKey
 import com.wangzan101.mika.chat.ConversationStore
 import com.wangzan101.mika.core.agent.Turn
 import com.wangzan101.mika.core.export.ExportRedactor
@@ -60,7 +61,7 @@ class R2ProbeTaskPrivacyTest {
         val dirs = SandboxDirs(tmp.newFolder(), tmp.newFolder(), tmp.newFolder(), JVM_GATE, SandboxTree())
         val content = "结果".repeat(300) + marker
         val result = ConversationMcpResultStore(dirs, "conversation").save("superline", "tool", content)
-        val file = File(dirs.workspace("conversation"), result.removePrefix("${SandboxPaths.WORKSPACE}/"))
+        val file = File(dirs.workspace(WorkspaceKey.Conversation("conversation")), result.removePrefix("${SandboxPaths.WORKSPACE}/"))
         assertEquals("结果".repeat(300) + "[已隐藏]", file.readText())
     }
 }

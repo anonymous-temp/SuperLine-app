@@ -1,5 +1,6 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.progress.PatientToolTitles
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.core.assembly.legacyNames
@@ -10,11 +11,17 @@ import com.wangzan101.mika.core.tool.ToolIndex
  * 工具在界面上的说法:工具声明里的 label(中文)按界面语言换成对应的资源;没有 label 的原样显示工具名。
  * 改名前的运行记录里的旧名按 [legacy] 认成现在的工具。
  */
-class ToolLabels(private val tools: ToolIndex, private val legacy: LegacyNames = legacyNames()) {
+class ToolLabels(
+    private val tools: ToolIndex,
+    private val legacy: LegacyNames = legacyNames(),
+    // Super-Line: Only the managed server catalogue supplies custom patient-facing tool titles.
+    private val serverTitles: PatientToolTitles = PatientToolTitles.managed,
+) {
     fun label(tool: String): String {
         // 没声明 label 的工具用工具名兜底查表(查不到仍显示工具名),声明了的照旧按声明文案查。
-        val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label ?: tool
-        return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
+        val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
+        if (declared != null) return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
+        return TOOL_LABELS[tool]?.let { tr(it) } ?: serverTitles.label(tool) ?: tool
     }
 
     companion object {
