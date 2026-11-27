@@ -13,7 +13,7 @@ The merge uses Mika upstream commit `0a4ceeaf` and Super-Line `1836fad1` (fork p
 | Reply playback | Patient reply actions use the selected upstream TTS model and player when configured. Installations with no selected model retain device speech. |
 | Settings and sidebar | The upstream settings search remains available. The sidebar uses the upstream layout with sections for the patient's scoped transcripts and accessible patient pages. |
 
-The voice catalog configures the listen and speak engines for standard calls. The patient call uses the same managed turn and native confirmation path as typing into the patient conversation. This is a product choice for preserving the patient model, tools and memory scope.
+The voice catalog configures the listen and speak engines for standard calls. A patient call can also listen through the installation's company speech-recognition service when it is selected. The patient call uses the same managed turn and native confirmation path as typing into the patient conversation. This preserves the patient model, tools and memory scope.
 
 ## Installation and delivery
 

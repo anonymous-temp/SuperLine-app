@@ -86,6 +86,22 @@ class VoiceInput internal constructor(
     override fun start(language: String?): SpeechSession =
         if (voiceModels.stt.migrated && settings.choice.value != SpeechChoice.Company) startMigrated(language) else startLegacy(language)
 
+    // Super-Line: Calls reuse the selected company recognizer with audio from the call recorder.
+    internal fun companyCallListener(): ((StreamingRecorder) -> SpeechSession)? {
+        if (settings.choice.value != SpeechChoice.Company) return null
+        val config = companyConfig() ?: return null
+        return { recorder -> startCompany(config.url, config.finishTimeoutMs, recorder) }
+    }
+
+    private fun startCompany(url: String, finishTimeoutMs: Long, recorder: StreamingRecorder): SpeechSession {
+        val debug: ((String) -> Unit)? = if (settings.companyVoiceDebug) {
+            { message -> Log.d("SuperlineVoice", message) }
+        } else null
+        return LiveSpeech(recorder, CompanyVoiceProtocol(finishTimeoutMs, debug), {
+            LiveAsrTransport().connect(url, debug = debug)
+        })
+    }
+
     private fun startMigrated(language: String?): SpeechSession {
         val spec = try {
             migratedSpec()
@@ -135,16 +151,8 @@ class VoiceInput internal constructor(
         val tag = language ?: SystemSpeech.speechTag(AppLanguage.current(context))
         return when (spec) {
             // Super-Line: The company service connects directly and takes no app credentials.
-            is SpeechEngineSpec.Company -> {
-                val debug: ((String) -> Unit)? = if (settings.companyVoiceDebug) {
-                    { message -> Log.d("SuperlineVoice", message) }
-                } else null
-                LiveSpeech(
-                    PcmRecorder(streaming = true, unbounded = true, finishInFlightRead = true),
-                    CompanyVoiceProtocol(spec.finishTimeoutMs, debug),
-                    { LiveAsrTransport().connect(spec.url, debug = debug) },
-                )
-            }
+            is SpeechEngineSpec.Company -> startCompany(spec.url, spec.finishTimeoutMs,
+                PcmRecorder(streaming = true, unbounded = true, finishInFlightRead = true))
             is SpeechEngineSpec.Doubao -> {
                 val credentials = settings.doubaoCredentials()
                     ?: return FailedSession(SpeechFailure.Unavailable(SpeechEngineSpec.Why.DoubaoNotConfigured))

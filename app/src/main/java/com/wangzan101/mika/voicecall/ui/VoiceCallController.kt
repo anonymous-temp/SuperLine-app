@@ -41,6 +41,8 @@ import com.wangzan101.mika.core.frontdesk.opening
 import com.wangzan101.mika.frontdesk.DeskRegistry
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.browser.ui.findActivity
+import com.wangzan101.mika.voice.SpeechSession
+import com.wangzan101.mika.voice.StreamingRecorder
 import com.wangzan101.mika.voice.cascade.CallUse
 import com.wangzan101.mika.voice.cascade.CascadeEngine
 import com.wangzan101.mika.voice.model.CallEngine
@@ -167,7 +169,8 @@ class VoiceCallController(
             return
         }
         if (standard()) {
-            if (cascade.blocker(CallUse.InApp, deps.personalCall() != null) != null) {
+            val personal = deps.personalCall() != null
+            if (cascade.blocker(CallUse.InApp, personal, personal && deps.companyListener() != null) != null) {
                 stage = VoiceCallStage.Gate(VoiceCallGateStage.NeedListenSpeak)
                 return
             }
@@ -315,6 +318,7 @@ class VoiceCallController(
                             prior = if (personal == null) deps.turns(conversation) else emptyList(),
                             background = if (personal == null) deps.desks.background(conversation) else null,
                             customBrain = personal,
+                            customListener = if (personal == null) null else deps.companyListener(),
                         ).also { currentRealtime = it }
                     } catch (e: VoiceModelError) {
                         throw VolcRealtimeException(VolcRealtimeException.Kind.AUTH)
@@ -461,6 +465,7 @@ class VoiceCallDeps(
     /** 这件任务(会话编号)那块屏的实时画面;没有在跑的为 null。 */
     val frames: (String) -> StateFlow<Bitmap?>? = { null },
     val personalCall: () -> PersonalCallBrain? = { null },
+    val companyListener: () -> ((StreamingRecorder) -> SpeechSession)? = { null },
 )
 
 // Super-Line: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.

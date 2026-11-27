@@ -666,6 +666,7 @@ private fun MikaRoot(
             foregroundResumed = voiceCallResumed,
             desks = app.desks,
             personalCall = { personalCall },
+            companyListener = app.voice::companyCallListener,
             conversationId = { app.chat.ui.value.conversationId },
             newConversation = { app.chat.claimConversation() },
             deskParent = { ConversationStore.shared(context).deskParent(it) },

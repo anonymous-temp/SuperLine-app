@@ -3,6 +3,7 @@ package com.wangzan101.mika.voice
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import com.superline.app.voice.CompanyVoiceConfig
 import com.wangzan101.mika.settings.AesGcmKeyCipher
 import com.wangzan101.mika.settings.FeatureFlagsCapsuleTest.MemoryPrefs
 import com.wangzan101.mika.settings.ProviderStore
@@ -44,6 +45,8 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +88,7 @@ class VoiceInputUnifiedTest {
         settings: SpeechSettings = SpeechSettings(MemoryPrefs()),
         capability: SystemCapability = SystemCapability(available = true, onDevice = true),
         providers: FakeVoiceProviderAccountSource = FakeVoiceProviderAccountSource(voiceTestProvider()),
+        companyConfig: () -> CompanyVoiceConfig? = { null },
     ) = VoiceInput(
         context = context,
         settings = settings,
@@ -92,6 +96,7 @@ class VoiceInputUnifiedTest {
         voiceModels = voiceTestEnvironment(catalog, providers, FakeVoiceOwnedAccountSource(), registry),
         systemCapability = { capability },
         systemCompatibility = { false },
+        companyConfig = companyConfig,
     )
 
     @Test fun `legacy gate keeps the saved legacy system choice instead of the catalog choice`() {
@@ -101,6 +106,19 @@ class VoiceInputUnifiedTest {
         val voice = input(catalog, VoiceAdapterRegistry(), settings)
 
         assertEquals(SpeechEngineSpec.System(onDevice = true), voice.spec())
+    }
+
+    @Test fun `patient call can listen through the selected company service after migration`() {
+        val catalog = VoiceCatalogStore(MemoryVoiceCatalogBackend(), migrated = true)
+        val settings = SpeechSettings(MemoryPrefs()).apply { set(SpeechChoice.Company) }
+        var config: CompanyVoiceConfig? = null
+        val voice = input(catalog, VoiceAdapterRegistry(), settings, companyConfig = { config })
+
+        assertNull(voice.companyCallListener())
+        config = CompanyVoiceConfig("wss://voice.example/inputbase/voice-input/realtime", 1_000)
+        assertNotNull(voice.companyCallListener())
+        settings.set(SpeechChoice.System)
+        assertNull(voice.companyCallListener())
     }
 
     @Test fun `migrated auto system and off preserve system health and never substitute a cloud model`() {

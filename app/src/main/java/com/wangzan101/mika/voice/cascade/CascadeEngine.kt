@@ -13,6 +13,8 @@ import com.wangzan101.mika.core.model.TtsRequest
 import com.wangzan101.mika.frontdesk.deskModel
 import com.wangzan101.mika.settings.VoiceSettings
 import com.wangzan101.mika.voice.Pcm16
+import com.wangzan101.mika.voice.SpeechSession
+import com.wangzan101.mika.voice.StreamingRecorder
 import com.wangzan101.mika.voice.model.CallEngine
 import com.wangzan101.mika.voice.model.SttSelection
 import com.wangzan101.mika.voice.model.SttSelectionController
@@ -63,9 +65,11 @@ class CascadeEngine(private val context: Context, private val environment: Voice
     private fun thinkModel(): ChatModel? = deskModel(context)
 
     /** The first thing missing, or null when a standard call can start. Reads no secrets. */
-    fun blocker(use: CallUse, customBrain: Boolean = false): StandardBlocker? {
-        val listen = listenRef(use) ?: return StandardBlocker.NoListenModel
-        if (!configured(listen)) return StandardBlocker.ListenNotConfigured
+    fun blocker(use: CallUse, customBrain: Boolean = false, customListener: Boolean = false): StandardBlocker? {
+        if (!customListener) {
+            val listen = listenRef(use) ?: return StandardBlocker.NoListenModel
+            if (!configured(listen)) return StandardBlocker.ListenNotConfigured
+        }
         val speak = speakRef(use) ?: return StandardBlocker.NoSpeakModel
         if (!configured(speak)) return StandardBlocker.SpeakNotConfigured
         if (!customBrain && thinkModel() == null) return StandardBlocker.NoThinkModel
@@ -93,9 +97,15 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         prior: List<Turn> = emptyList(),
         background: DeskBackground? = null,
         customBrain: DeskBrain? = null,
+        // Super-Line: A provisioned company recognizer accepts the same call audio as catalog services.
+        customListener: ((StreamingRecorder) -> SpeechSession)? = null,
     ): CascadeVoiceSession {
-        blocker(use, customBrain != null)?.let { throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it") }
-        val listen = listenRef(use)!!
+        blocker(use, customBrain != null, customListener != null)?.let {
+            throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it")
+        }
+        val listen = customListener ?: listenRef(use)!!.let { ref ->
+            { feed: StreamingRecorder -> environment.stt.start(context, ref, language, SttHooks(recorder = feed)) }
+        }
         val speakRef = speakRef(use)!!
         val tts = environment.tts.createTts(context, speakRef, TtsCapabilities())
         val voice = voice(use)
@@ -110,7 +120,7 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         val s = selections
         return CascadeVoiceSession(
             brain = brain,
-            listen = { feed -> environment.stt.start(context, listen, language, SttHooks(recorder = feed)) },
+            listen = listen,
             speak = { text ->
                 val response = tts.synthesize(TtsRequest(text, voice = voice, speed = speed, format = "wav"))
                 val wav = Pcm16.parseWav(response.bytes)
