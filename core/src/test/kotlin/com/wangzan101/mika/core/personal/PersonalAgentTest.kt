@@ -27,12 +27,17 @@ class PersonalAgentTest {
         val started = mutableListOf<Pair<String, String>>()
         val titles = mutableListOf<String>()
         val revised = mutableListOf<Pair<String, String>>()
+        val answers = mutableListOf<Triple<String, String, String>>()
         override fun start(conversationId: String, goal: String) { started += conversationId to goal }
         override fun start(conversationId: String, goal: String, title: String) {
             titles += title
             start(conversationId, goal)
         }
         override fun revise(conversationId: String, instruction: String): String { revised += conversationId to instruction; return "已补充" }
+        override suspend fun answer(conversationId: String, requestId: String, text: String): Boolean {
+            answers += Triple(conversationId, requestId, text)
+            return true
+        }
         override fun cancel(conversationId: String) = "已请求停止"
         override fun remember(text: String, quote: String) = "已记住"
         override fun memory() = ""
@@ -44,6 +49,28 @@ class PersonalAgentTest {
     private fun text(value: String) = ModelReply(listOf(Part.Text(value)), StopReason.EndTurn, null)
     private fun call(id: String, name: String, args: String) = ModelReply(listOf(Part.ToolCall(id, name, args)), StopReason.ToolUse, null)
     private fun flatten(messages: List<Message>) = messages.flatMap { it.parts }.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+
+    @Test fun managedChatAnswersOnlyTheMatchingPendingQuestionWithVerbatimUserText() = runTest {
+        val task = PersonalTask("task", "run", "设置闹钟", "设置闹钟", "source", 0,
+            status = "needs_you", detail = "请先关闭时钟。", inputRequestId = "live-question")
+        val store = Store(PersonalState(tasks = listOf(task)))
+        val actions = Actions()
+        var request = "expired-question"
+        val model = Model { history ->
+            if (history.last().role == Role.User) call("answer", "answer_task", """{"task_id":"task","request_id":"$request"}""")
+            else text("收到。")
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, actions, managedTasks = true)
+        agent.send("我关掉了。")
+        runCurrent()
+        assertTrue(actions.answers.isEmpty())
+
+        request = "live-question"
+        agent.send("闹钟 App 我关掉了，你再设一下。")
+        runCurrent()
+        assertEquals(listOf(Triple("run", request, "闹钟 App 我关掉了，你再设一下。")), actions.answers)
+        assertTrue(actions.revised.isEmpty())
+    }
 
     // Super-Line: Drive the overview through a real personal turn with a v2 catalogue and JSON text result.
     @Test fun overviewUsesOneReadWithoutOpeningMemoryAndAttachesOnlyResultCards() = runTest {

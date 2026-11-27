@@ -23,10 +23,11 @@ class OcrStatusTest {
         val ocr: suspend () -> List<VisibleTextLine>?,
         val changing: Boolean = false,
         val unreadableApp: String? = null,
+        val hasWindow: Boolean = true,
     ) : ScreenPort by FakeScreen() {
         // 一个没名字的节点:App 自己画界面
         override suspend fun snapshot() = ScreenSnapshot("p1", "com.example", emptyList(), 1080, 2400,
-            changedDuringRead = changing, unreadableApp = unreadableApp)
+            changedDuringRead = changing, unreadableApp = unreadableApp, hasWindow = hasWindow)
         override suspend fun peek() = snapshot()
         override suspend fun readVisibleText() = ocr()
         override suspend fun screenshotPng(): ByteArray = JvmTestImageOps.encode(108, 240) { _, _ -> 128 }
@@ -56,6 +57,13 @@ class OcrStatusTest {
         assertEquals(Feedback.format("unreadable_window.fallback", "app" to "com.example", "fallback" to visual), r.s("hint"))
         assertTrue(r.s("hint")!!.contains("do not launch it again"))
         assertFalse(r.s("hint")!!.contains("press back"))
+    }
+
+    @Test fun knownForegroundAppCanReadTheFrameWithoutAnAccessibilityWindow() = runTest {
+        val line = VisibleTextLine("08:00", listOf(200, 150, 500, 190))
+        val r = observe(Screen({ listOf(line) }, unreadableApp = "com.example", hasWindow = false))
+        assertEquals(listOf("08:00"), r["visibleText"]!!.jsonArray.map { (it as JsonObject).s("text") })
+        assertFalse("readable" in r)
     }
 
     @Test fun eachReasonForNoTextIsNamed() = runTest {

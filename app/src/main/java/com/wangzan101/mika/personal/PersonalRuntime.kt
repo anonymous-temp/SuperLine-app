@@ -95,6 +95,10 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             run.steer(instruction)
             return "补充已交给原任务。"
         }
+        override suspend fun answer(conversationId: String, requestId: String, text: String): Boolean {
+            val run = app.taskState.run(conversationId) ?: return false
+            return run.answerFromChannel(text, requestId)
+        }
         override fun cancel(conversationId: String): String {
             val run = app.taskState.run(conversationId) ?: throw PersonalSystemException("stop_not_ready", "任务还未就绪或已经结束，请查看任务详情。")
             TaskService.cancel(app, run.key)
@@ -433,7 +437,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                     is TaskState.Terminal -> "saving"
                     null, TaskState.Idle -> "waiting"
                     else -> null
-                })
+                }, inputRequestId = if (current is TaskState.WaitingInput) run?.activeAsk?.askId else null)
             }
         }
     }

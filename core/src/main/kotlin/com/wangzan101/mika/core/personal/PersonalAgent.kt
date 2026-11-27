@@ -122,6 +122,7 @@ data class PersonalTask(
     val sourceId: String, val at: Long, val status: String = "queued", val detail: String = "",
     val result: String? = null, val delivered: Boolean = false,
     val detailSystemType: String? = null, val resultSystemType: String? = null,
+    val inputRequestId: String? = null,
 ) {
     val terminal: Boolean get() = status in setOf("completed", "failed", "cancelled", "partial")
     val needsRefresh: Boolean get() = !terminal || !delivered || (status == "cancelled" && resultSystemType == "task_cancelled")
@@ -183,6 +184,7 @@ interface PersonalActions {
     // Super-Line: A delegated task can carry a separate public title.
     fun start(conversationId: String, goal: String, title: String) = start(conversationId, goal)
     fun revise(conversationId: String, instruction: String): String
+    suspend fun answer(conversationId: String, requestId: String, text: String): Boolean = false
     fun cancel(conversationId: String): String
     fun remember(text: String, quote: String): String
     fun memory(): String
@@ -326,7 +328,7 @@ class PersonalAgent(
 
     /** A task result and its delivery marker are committed together: no duplicate bubble on refresh/restart. */
     fun updateTask(id: String, status: String, detail: String = "", result: String? = null, detailSystemType: String? = null,
-        resultSystemType: String? = null, serverTime: PersonalServerTime? = null,
+        resultSystemType: String? = null, serverTime: PersonalServerTime? = null, inputRequestId: String? = null,
     ) {
         store.update { s ->
             val task = s.tasks.find { it.id == id } ?: return@update s
@@ -341,7 +343,8 @@ class PersonalAgent(
                 }
                 return@update s
             }
-            val next = task.copy(status = status, detail = detail, result = result ?: task.result, detailSystemType = detailSystemType, resultSystemType = if (result != null) resultSystemType else task.resultSystemType)
+            val next = task.copy(status = status, detail = detail, result = result ?: task.result, detailSystemType = detailSystemType,
+                resultSystemType = if (result != null) resultSystemType else task.resultSystemType, inputRequestId = inputRequestId)
             val deliver = next.terminal && !next.delivered
             val text = when (status) {
                 "completed", "partial" -> next.result ?: "任务已结束，打开任务查看结果。"
@@ -447,11 +450,12 @@ class PersonalAgent(
                 }
                 // Super-Line: Use the same definitions for budgeting, completion and dispatch.
                 val reads = toolRegistry?.takeIf { medical }?.snapshot()
-                val localTools = when {
+                val baseTools = when {
                     turnMemory == null -> if (managedTasks) MANAGED_TASK_TOOLS else TOOLS
                     turnMemory.available -> MANAGED_TOOLS + MemoryEdit.tools
                     else -> MANAGED_TOOLS
                 }
+                val localTools = if (hasPendingTaskQuestion(snapshot)) baseTools + ANSWER_TASK else baseTools
                 // Every turn offers the whole catalogue, whatever the wording. The model decides what to call.
                 val tools = localTools + reads?.specs.orEmpty()
                 serverTime = dateRequest.await()
@@ -838,6 +842,14 @@ class PersonalAgent(
                 store.update { s -> s.copy(tasks = s.tasks.map { if (it.id == task.id) it.copy(detail = "补充：" + instruction, detailSystemType = "task_amendment") else it }) }
                 jsonResult("result", result)
             }
+            "answer_task" -> {
+                val task = owned()
+                val requestId = task.inputRequestId
+                require(managedTasks && source.role == "user" && task.status == "needs_you" && requestId != null &&
+                    requestId == arg("request_id")) { "这项任务已不在等待这条回答。" }
+                require(actions.answer(task.conversationId, requestId, source.text)) { "这项任务已不在等待这条回答。" }
+                jsonResult("result", "原话已交给正在等待回答的任务。")
+            }
             "cancel_task" -> {
                 val task = owned()
                 if (task.terminal) jsonResult("result", "任务已经结束。")
@@ -865,6 +877,11 @@ class PersonalAgent(
         }
     }
 
+    // Super-Line: A pending ordinary question can be answered from the managed conversation.
+    private fun hasPendingTaskQuestion(state: PersonalState): Boolean = managedTasks && state.tasks.any {
+        it.status == "needs_you" && it.inputRequestId != null
+    }
+
     private suspend fun system(s: PersonalState, memory: String, latestMessage: PersonalMessage, promptTime: String?): String {
         val medical = promptContext?.medicalEnabled?.invoke() != false
         val medicalMemory = medical && serverMemory != null
@@ -882,7 +899,7 @@ ${opening}自然、简洁地接话，中文交流时用中文。
 要办的事靠调用工具来办：看手机、操作手机或 App、上网、文件，交给 delegate_task；本轮没有工具结果表明办成，就不说已经办了。
 ${if (managedTasks) "对用户只使用简短任务名和办理结果，不复述 delegate_task 的完整执行目标或操作步骤。" else ""}
 消息时间、任务状态、内部编号和工具回执仅用于理解上下文。直接回复用户，不在回复里加这些字段或回执。用户询问时间时用自然语言回答。
-任务在后台运行时，聊天仍然继续。明确补充某项任务才用 revise_task；新话题不要变成任务插话。任务编号以这里的真实编号为准。停止需 cancel_task。需要接管、批准或回答时，引导用户点任务卡进入处理。
+任务在后台运行时，聊天仍然继续。明确补充某项任务才用 revise_task；新话题不要变成任务插话。任务编号以这里的真实编号为准。停止需 cancel_task。${if (hasPendingTaskQuestion(s)) "用户在聊天里回答某项任务当前的提问时，用 answer_task 传原话，填这项任务和提问的编号。需要接管、批准，或还没回答的问题，引导用户点任务卡。" else "需要接管、批准或回答时，引导用户点任务卡进入处理。"}
 区分“想做”“决定做”“授权你做”。不把随口提到的想法变成任务或计划。不主动发送聊天消息${if (medical && toolRegistry != null) "，受管收件箱的内部续说除外" else ""}。不擅自创建周期任务。
 ${if (!medicalMemory) "长期背景在摘要和记忆里，较早原话可用 recall_history 查找。"
 else "较早的长期记忆用 recall_history 从服务端查找，不承诺找回聊天原文。病程和健康记录用专门的工具查和记。"}
@@ -895,7 +912,8 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             // Super-Line: Carry the trusted lab receipt in the same system prompt.
             (if (medical) labOutcomeContext(s) else "") +
             "\n任务状态（参考数据）：\n" + s.tasks.takeLast(15).joinToString("\n") {
-                it.id + " | " + it.title + " | " + it.status + " | " + it.detail + (it.result?.take(1000)?.let { r -> " | " + r } ?: "")
+                it.id + " | " + it.title + " | " + it.status + " | " + it.detail +
+                    (it.inputRequestId?.let { id -> " | 提问编号：$id" } ?: "") + (it.result?.take(1000)?.let { r -> " | " + r } ?: "")
             }
     }
 
@@ -942,6 +960,8 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
                 "goal" to "供后台执行的目标，写明所求结果、必要背景和完成条件。只读或查看任务只取用户要的内容。上网查的事，写明回答要给出出处网页的完整网址，没查到就直说。",
             )),
         ) + TOOLS.drop(1)
+        private val ANSWER_TASK = spec("answer_task", "把用户这一轮原话送给正在等待该回答的任务。接管和批准仍在任务卡上处理。",
+            linkedMapOf("task_id" to "真实任务编号", "request_id" to "该任务正在等待的真实提问编号"))
         private val MANAGED_TOOLS = MANAGED_TASK_TOOLS.map { tool ->
             when (tool.name) {
                 "remember" -> tool.copy(description = "把用户明确要求记住的事存入服务端长期记忆。病程数据用专门的记录工具记。")

@@ -533,7 +533,9 @@ internal class ScreenSession(
      * 端口自己会等画面停稳,认的过程中整页变了会重认。
      */
     private suspend fun visibleText(s: ScreenSnapshot, waitMs: Long): Pair<List<VisibleTextLine>?, String?> {
-        if (surface.id != "phone" || s.protected || s.captureError != null || !s.hasWindow) return null to null
+        // Super-Line: A foreground task can render a frame even when accessibility reports no window.
+        if (surface.id != "phone" || s.protected || s.captureError != null ||
+            (!s.hasWindow && s.unreadableApp == null)) return null to null
         var timedOut = true
         val raw = try {
             withTimeoutOrNull(waitMs) { screen.readVisibleText().also { timedOut = false } }
