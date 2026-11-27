@@ -340,4 +340,12 @@
     <string name="video_no_compatible">你新增的模型服務商都不能產生影片。請先新增一個能產生影片的：%1$s。</string>
     <string name="video_choice_stale">之前選的服務商已不能產生影片（已刪除或位址已變更）。請在下方重新選擇；在此之前 Mika 不會產生影片。</string>
     <string name="tool_video_generate">產生影片</string>
+    <string name="provider_nickname_label">帳號暱稱</string>
+    <string name="provider_rename_title">重新命名帳號</string>
+    <string name="provider_nickname_hint">選填，例如：工作、個人</string>
+    <string name="provider_name_with_note">%1$s（%2$s）</string>
+    <string name="model_fallback_move_up">上移</string>
+    <string name="model_fallback_move_down">下移</string>
+    <string name="model_fallback_move_up_desc">上移備用 #%1$d</string>
+    <string name="model_fallback_move_down_desc">下移備用 #%1$d</string>
 </resources>

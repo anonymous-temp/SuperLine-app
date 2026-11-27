@@ -104,10 +104,14 @@ class CascadeEngine(private val context: Context, private val environment: Voice
             throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it")
         }
         val listen = customListener ?: listenRef(use)!!.let { ref ->
-            { feed: StreamingRecorder -> environment.stt.start(context, ref, language, SttHooks(recorder = feed)) }
+            val backups = environment.stt.backupsFor(ref)
+            val start: (StreamingRecorder) -> SpeechSession = { feed ->
+                environment.stt.start(context, ref, language, SttHooks(recorder = feed), backups)
+            }
+            start
         }
         val speakRef = speakRef(use)!!
-        val tts = environment.tts.createTts(context, speakRef, TtsCapabilities())
+        val tts = environment.tts.createSpeaker(context, speakRef, TtsCapabilities())
         val voice = voice(use)
         val speed = VoiceSettings.get(context).state.value.speed.takeIf { it > 0f && it != 1f }
         // 口语说明只放一次:前台的口语提示词自己已经带着。

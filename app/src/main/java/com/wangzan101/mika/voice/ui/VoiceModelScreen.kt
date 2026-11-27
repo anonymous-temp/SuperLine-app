@@ -1,6 +1,5 @@
 package com.wangzan101.mika.voice.ui
 
-import com.superline.app.Product
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -47,6 +46,7 @@ import com.wangzan101.mika.voice.model.VoiceVoices
 import com.wangzan101.mika.voice.model.settingsProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.Locale
 import com.wangzan101.mika.settings.ui.models.Page
 
 /**
@@ -171,7 +171,7 @@ internal fun VoiceModelContent(store: ProviderStore, settings: VoiceSettings, on
                         player.play(
                             tts,
                             TtsRequest(
-                                "你好，我是 ${Product.installedAssistant}。这是一段声音测试。",
+                                voiceSample(context),
                                 choice.voice.ifBlank { null },
                                 choice.speed,
                                 "wav",
@@ -230,6 +230,30 @@ private fun MigratedVoiceModelContent(
     DisposableEffect(player, selection) { onDispose { player.stop() } }
 
     val previewScope = key(selection) { rememberCoroutineScope() }
+
+    // 音色面板里的试听:和「测试」共用 [player],同一时间只播一条(新的替换旧的);
+    // 面板关掉、换了模型、离开页面都停。合成和播放在 VoicePlayer 里挂起进行,不占主线程。
+    fun audition(voice: String, locale: Locale? = null) {
+        val ref = selection ?: return
+        val protocol = selectedModel?.tts?.protocol ?: return
+        val caps = settings.capabilities(protocol.settingsProtocol() ?: return)
+        val model = try {
+            tts.createTts(context, ref, caps)
+        } catch (_: VoiceModelError) {
+            return
+        }
+        val request = TtsRequest(voiceSample(context, locale), voice, state.speed, "wav")
+        test = null
+        previewScope.launch {
+            try {
+                player.play(model, request, streaming = state.streaming)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 失败原因已经在 player.state 里,页面底下的播放状态会显示
+            }
+        }
+    }
     Page(tr(R.string.role_voice), onBack) {
         GroupCard {
             ListRow(
@@ -252,12 +276,16 @@ private fun MigratedVoiceModelContent(
                 onTest = { choice -> voiceVm.tryChoice(choice, tr(R.string.voice_try_sample)) },
             )
         }
+        VoiceFallbackSection(VoiceCapability.TTS, catalog, providers, voiceVm)
         onOpenServices?.let { VoiceMoreServices(it) }
 
         selectedModel?.let { model ->
             GroupCard {
                 val pickable = if (model.tts?.protocol == com.wangzan101.mika.voice.model.TtsProtocol.AndroidSystem) {
-                    SystemTtsRows(voiceModels, settings, onChanged = { test = null })
+                    SystemTtsRows(
+                        voiceModels, settings, onChanged = { test = null },
+                        onAudition = { audition(it.name, it.locale) }, onVoicesClosed = player::stop,
+                    )
                     true
                 } else {
                     val voices = VoiceVoices.tts(model)
@@ -273,8 +301,9 @@ private fun MigratedVoiceModelContent(
                         VoicePickerSheet(
                             VoiceVoices.withCurrent(voices, state.voice),
                             onPick = { settings.setVoice(it); test = null },
-                            onDismiss = { voicesOpen = false },
+                            onDismiss = { voicesOpen = false; player.stop() },
                             model = model,
+                            onAudition = { audition(it) },
                         )
                     }
                     pickable
@@ -343,7 +372,7 @@ private fun MigratedVoiceModelContent(
                         player.play(
                             model,
                             TtsRequest(
-                                "你好，我是 ${Product.installedAssistant}。这是一段声音测试。",
+                                voiceSample(context),
                                 state.voice.ifBlank { null },
                                 state.speed,
                                 "wav",

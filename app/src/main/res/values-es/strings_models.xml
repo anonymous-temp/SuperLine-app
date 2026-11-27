@@ -350,4 +350,12 @@
     <string name="video_no_compatible">Ninguno de tus servicios de modelos puede generar vídeos. Añade primero uno que pueda: %1$s.</string>
     <string name="video_choice_stale">El servicio que elegiste ya no puede generar vídeos (se eliminó o cambió su dirección). Elige otro abajo; hasta entonces Mika no generará vídeos.</string>
     <string name="tool_video_generate">Generar vídeo</string>
+    <string name="provider_nickname_label">Apodo de la cuenta</string>
+    <string name="provider_rename_title">Renombrar cuenta</string>
+    <string name="provider_nickname_hint">Opcional, p. ej., Trabajo o Personal</string>
+    <string name="provider_name_with_note">%1$s (%2$s)</string>
+    <string name="model_fallback_move_up">Subir</string>
+    <string name="model_fallback_move_down">Bajar</string>
+    <string name="model_fallback_move_up_desc">Subir la reserva n.º %1$d</string>
+    <string name="model_fallback_move_down_desc">Bajar la reserva n.º %1$d</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.wangzan101.mika.about.ui
 
 import com.superline.app.Product
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.res.stringResource
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -265,7 +266,7 @@ private fun Hero(versionName: String, build: String, beta: Boolean) {
 
 /** 行尾的值:转圈、红点加文字,或一段普通的值。 */
 @Composable
-internal fun TrailingValue(v: AboutCopy.CheckValue) {
+internal fun RowScope.TrailingValue(v: AboutCopy.CheckValue) {
     if (v.spinner) {
         CircularProgressIndicator(Modifier.size(16.dp).testTag("update-spinner"), color = MikaTheme.colors.accent, strokeWidth = 2.dp)
         return
