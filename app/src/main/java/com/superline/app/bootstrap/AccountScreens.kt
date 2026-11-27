@@ -131,6 +131,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
             if (!account.deletionPending) {
                 ConsentCheckbox(checked, { checked = it }, { document = it }, enabled = !busy && version != null)
                 if (legalFailed) TextButton({ retry++ }) { Text("无法获取协议版本，重试") }
+                else if (version == null) Text("正在加载协议…", color = MikaTheme.colors.ink2)
             }
             error?.let { Text(it, color = MikaTheme.colors.ink) }
             if (busy) PatientLoadingDots()

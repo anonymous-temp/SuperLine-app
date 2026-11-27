@@ -78,7 +78,7 @@ internal class PublicRelease(context: Context, private val client: SuperlineClie
         _dismissedUpdate.value = versionCode
     }
 
-    suspend fun check(manual: Boolean = false): ReleaseManifest? = checkLock.withLock {
+    suspend fun checkForUpdate(manual: Boolean = false): ReleaseManifest? = checkLock.withLock {
         val now = System.currentTimeMillis()
         val previous = prefs.getLong("last_checked_at", 0L)
         if (!manual && now - previous in 0 until CHECK_INTERVAL_MS) return@withLock _manifest.value

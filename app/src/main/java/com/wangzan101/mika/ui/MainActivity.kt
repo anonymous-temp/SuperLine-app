@@ -391,7 +391,7 @@ class MainActivity : ComponentActivity() {
             app.managedInstallation.publicRelease?.let { release ->
                 lifecycleScope.launch {
                     try {
-                        release.check()
+                        release.checkForUpdate()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -1096,7 +1096,7 @@ private fun MikaRoot(
                 publicRelease?.let { release ->
                     releaseScope.launch {
                         try {
-                            val manifest = release.check(manual = true)
+                            val manifest = release.checkForUpdate(manual = true)
                             if (manifest?.updateFor(BuildConfig.VERSION_CODE) == UpdateNeed.Current) {
                                 Toast.makeText(context, "已是最新版本。", Toast.LENGTH_SHORT).show()
                             }

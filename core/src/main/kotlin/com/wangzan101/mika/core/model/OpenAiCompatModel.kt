@@ -45,10 +45,10 @@ class OpenAiCompatModel(
     // Super-Line: An apparently clean EOF can still truncate a buffered tool call.
     private val allowUnterminatedBufferedSse: Boolean = true,
     private val keySupplier: (() -> String?)? = null,
-    /** 密钥被上游拒绝(429/401/403)时带上 HTTP 状态码回调;接线处按状态决定冷却(429)还是标耗尽(401/403)。 */
-    private val onKeyRejected: ((key: String, retryAfterMs: Long?, status: Int) -> Unit)? = null,
     // Super-Line: The managed proxy can attach an installation-wide stop to an HTTP error.
     private val managedError: ((status: Int, body: String) -> ModelError?)? = null,
+    /** 密钥被上游拒绝(429/401/403)时带上 HTTP 状态码回调;接线处按状态决定冷却(429)还是标耗尽(401/403)。 */
+    private val onKeyRejected: ((key: String, retryAfterMs: Long?, status: Int) -> Unit)? = null,
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
