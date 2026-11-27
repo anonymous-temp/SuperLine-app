@@ -10,6 +10,13 @@ import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProbeResult
 import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
+import com.wangzan101.mika.settings.connect
+import com.wangzan101.mika.settings.mainFallbackChain
+import com.wangzan101.mika.settings.modelFor
+import com.wangzan101.mika.settings.proactiveTarget
+import com.wangzan101.mika.settings.proactiveTargeted
+import com.wangzan101.mika.settings.probe
+import com.wangzan101.mika.settings.providerKey
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse

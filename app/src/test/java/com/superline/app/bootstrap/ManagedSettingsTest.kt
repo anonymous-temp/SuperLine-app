@@ -6,6 +6,7 @@ import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.settings.AesGcmKeyCipher
 import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderStore
+import com.wangzan101.mika.settings.configFor
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.*

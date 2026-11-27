@@ -189,6 +189,8 @@ fun ProviderStore.fallbackChain(
     session: ModelSession = ModelSession.fresh(),
     mainOverride: ModelChoice? = null,
 ): Pair<List<ChatModel>, List<String?>> {
+    // Super-Line: A provider retry must never leave the authenticated installation proxy.
+    if (managedModel != null) return emptyList<ChatModel>() to emptyList()
     val models = ArrayList<ChatModel>()
     val providerIds = ArrayList<String>()
     val choices = effectiveRoles(mainOverride)

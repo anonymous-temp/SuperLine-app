@@ -16,7 +16,9 @@ class PackageIdentityTest {
         assertTrue("namespace = \"com.wangzan101.mika\"" in gradle)
         assertTrue("applicationIdSuffix = \".dev\"" in gradle)
         assertTrue("android:name=\".a11y.MikaAccessibilityService\"" in manifest)
-        assertEquals(4, Regex("""android:authorities="\$\{applicationId\}\.""").findAll(manifest).count())
+        val authorities = Regex("""android:authorities="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("webfiles", "videoplay", "attachfiles", "reportfiles", "updatefiles", "helper", "shizuku")
+            .map { "\${applicationId}.$it" }.toSet(), authorities)
         assertTrue("android:name=\"\${superlineScheduleAction}\"" in manifest)
         assertEquals(com.wangzan101.mika.BuildConfig.APPLICATION_ID.removeSuffix(".dev").removeSuffix(".logs") + ".SCHEDULE",
             com.wangzan101.mika.BuildConfig.SUPERLINE_SCHEDULE_ACTION)
