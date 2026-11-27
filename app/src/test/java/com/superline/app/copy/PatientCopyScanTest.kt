@@ -85,18 +85,18 @@ class PatientCopyScanTest {
         assertTrue(!internal.containsMatchIn(medical) && !banned.containsMatchIn(medical))
     }
 
-    @Test fun theAssistantIsCalledXiaoyinWhereItSpeaksOrActs() {
+    @Test fun patientFacingResourcesUseTheProductNameForTheAssistant() {
         val capsule = zhFile("strings_capsule.xml")
         for (key in listOf("capsule_talk", "capsule_desc_running", "capsule_desc_other", "capsule_asks", "card_back_to_mika", "card_zoom_hint", "card_hint_answer")) {
             val value = Regex("name=\"$key\">([^<]*)<").find(capsule)?.groupValues?.get(1).orEmpty()
-            assertTrue("$key: $value", value.isNotEmpty() && "superline" !in value && "superline" in value)
+            assertTrue("$key: $value", "superline" in value && "小茵" !in value && "Super-Line" !in value)
         }
         val chat = zhFile("strings_chat.xml")
         assertTrue("想让superline帮你做什么？" in chat && "和superline聊天" in chat)
         val task = zhFile("strings_task.xml")
         for (key in listOf("task_notif_title", "notif_result_title", "notif_preparing", "skill_learned", "gate_user_on_page")) {
             val value = Regex("name=\"$key\">([^<]*)<").find(task)?.groupValues?.get(1).orEmpty()
-            assertTrue("$key: $value", "superline" !in value && "superline" in value)
+            assertTrue("$key: $value", "superline" in value && "小茵" !in value && "Super-Line" !in value)
         }
         val medical = projectRoot().resolve("app/src/main/res/values/strings_superline_medical.xml").readText()
         assertTrue("设置手机操作" in medical && "手机已连好" in medical)
