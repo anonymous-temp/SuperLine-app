@@ -39,13 +39,18 @@ tasks.matching { it.name == "generateReleaseBuildConfig" || it.name == "generate
     dependsOn(validateManagedConfig)
 }
 
+val superlineApplicationId = if (superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
+
 android {
     namespace = "com.wangzan101.mika"
     compileSdk = 36
 
     defaultConfig {
         // Super-Line: Use a separate install identity while retaining the component namespace.
-        applicationId = if (superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
+        applicationId = superlineApplicationId
+        val scheduleAction = "$superlineApplicationId.SCHEDULE"
+        manifestPlaceholders["superlineScheduleAction"] = scheduleAction
+        buildConfigField("String", "SUPERLINE_SCHEDULE_ACTION", "\"$scheduleAction\"")
         minSdk = 29
         targetSdk = 35
         versionCode = 45

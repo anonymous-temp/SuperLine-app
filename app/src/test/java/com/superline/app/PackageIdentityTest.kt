@@ -11,13 +11,16 @@ class PackageIdentityTest {
         val root = projectRoot()
         val manifest = root.resolve("app/src/main/AndroidManifest.xml").readText()
         val gradle = root.resolve("app/build.gradle.kts").readText()
-        assertTrue("applicationId = \"com.superline.app\"" in gradle)
+        assertTrue("applicationId = superlineApplicationId" in gradle)
+        assertTrue("\"com.superline.mobile\" else \"com.superline.app\"" in gradle)
         assertTrue("namespace = \"com.wangzan101.mika\"" in gradle)
         assertTrue("applicationIdSuffix = \".dev\"" in gradle)
         assertTrue("android:name=\".a11y.MikaAccessibilityService\"" in manifest)
         assertEquals(4, Regex("""android:authorities="\$\{applicationId\}\.""").findAll(manifest).count())
-        assertTrue("com.superline.app.SCHEDULE" in manifest)
-        assertTrue("com.superline.app.SCHEDULE" in root.resolve(
+        assertTrue("android:name=\"\${superlineScheduleAction}\"" in manifest)
+        assertEquals(com.wangzan101.mika.BuildConfig.APPLICATION_ID.removeSuffix(".dev").removeSuffix(".logs") + ".SCHEDULE",
+            com.wangzan101.mika.BuildConfig.SUPERLINE_SCHEDULE_ACTION)
+        assertTrue("BuildConfig.SUPERLINE_SCHEDULE_ACTION" in root.resolve(
             "app/src/main/java/com/wangzan101/mika/task/ExternalSchedule.kt"
         ).readText())
     }

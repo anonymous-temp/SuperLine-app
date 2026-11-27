@@ -407,7 +407,7 @@
             android:exported="true">
             <intent-filter>
                 <!-- Super-Line: External scheduling uses the product action. -->
-                <action android:name="com.superline.app.SCHEDULE" />
+                <action android:name="${superlineScheduleAction}" />
             </intent-filter>
         </receiver>
         <receiver android:name=".teach.TeachReceiver" android:exported="false" />
