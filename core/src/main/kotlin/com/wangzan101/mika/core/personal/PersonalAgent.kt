@@ -813,7 +813,11 @@ class PersonalAgent(
                     else arg("title").ifBlank { goal.take(36) }.take(80)
                 val task = PersonalTask(ids(), ids(), title, goal, source.id, clock())
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
-                try { actions.start(task.conversationId, goal, title) }
+                val executionGoal = if (managedTasks && source.role == "user") {
+                    "用户原话（决定任务范围和完成条件）：\n${source.text}\n\n" +
+                        "执行提示（只采用原话需要的部分，已看到所需信息就结束）：\n$goal"
+                } else goal
+                try { actions.start(task.conversationId, executionGoal, title) }
                 catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
                 jsonResult("task_id", task.id)
             }
@@ -926,7 +930,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         private val MANAGED_TASK_TOOLS = listOf(
             spec("delegate_task", DELEGATE, linkedMapOf(
                 "title" to "供用户查看的短标题，16 字以内，例如「查看安卓版本」。",
-                "goal" to "供后台执行的完整独立目标，带上用户给出的约束与必要背景。上网查的事，写明回答要给出出处网页的完整网址，没查到就直说。",
+                "goal" to "供后台执行的目标，写明所求结果、必要背景和完成条件。只读或查看任务只取用户要的内容。上网查的事，写明回答要给出出处网页的完整网址，没查到就直说。",
             )),
         ) + TOOLS.drop(1)
         private val MANAGED_TOOLS = MANAGED_TASK_TOOLS.map { tool ->
