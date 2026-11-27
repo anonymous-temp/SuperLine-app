@@ -2,10 +2,11 @@ package com.wangzan101.mika.core.export
 
 import com.wangzan101.mika.core.agent.AttachmentLines
 import com.wangzan101.mika.core.agent.Conversation
+import com.wangzan101.mika.core.agent.DeskTurn
 import com.wangzan101.mika.core.agent.AttachedPage
 import com.wangzan101.mika.core.agent.QuoteMessage
-import com.wangzan101.mika.core.record.Redactor
-import com.wangzan101.mika.core.userscreen.UserScreenMessage
+import com.wangzan101.mika.core.run.record.Redactor
+import com.wangzan101.mika.core.screen.user.UserScreenMessage
 import java.util.Locale
 
 /**
@@ -131,7 +132,8 @@ class ExportDocumentBuilder(
     private fun selected(id: ExportBlockId, selection: ExportSelection) = selection.allSelected || id in selection.blocks
 
     private fun outcomeOf(turn: ExportTurnRecord, content: ExportContent): AnswerOutcome = when (turn.status) {
-        "succeeded" -> AnswerOutcome.Succeeded
+        // 前台回的话、前台的汇报都是正常的回话
+        "succeeded", DeskTurn.STATUS, DeskTurn.REPORT_STATUS -> AnswerOutcome.Succeeded
         "unverified" -> AnswerOutcome.Unverified(
             turn.note?.let { redact(it, content) },
             turn.unconfirmed.map { redact(it, content) },
@@ -163,8 +165,7 @@ class ExportDocumentBuilder(
 
     /** 失败/取消的原因已经放在 outcome 里,正文不重复;成功的回答和未核实的回答保留原文。 */
     private fun answerMarkdown(turn: ExportTurnRecord): String = when (turn.status) {
-        "failed" -> ""
-        "cancelled" -> turn.outcome.takeIf { it != Conversation.CANCELLED_OUTCOME }.orEmpty()
+        "failed", "cancelled" -> ""
         else -> turn.outcome
     }
 

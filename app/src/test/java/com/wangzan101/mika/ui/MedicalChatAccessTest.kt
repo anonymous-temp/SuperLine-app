@@ -2,6 +2,8 @@ package com.wangzan101.mika.ui
 
 import com.superline.app.projectRoot
 import com.wangzan101.mika.chat.ConversationSummary
+import com.wangzan101.mika.chat.ui.CurrentConversation
+import com.wangzan101.mika.chat.ui.drawerSections
 import com.wangzan101.mika.i18n.ChineseTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,16 +49,16 @@ class MedicalChatAccessTest {
     /** The switches that hid Mika's chat in medical mode are gone from the drawer, the chat screen and the chat model. */
     @Test fun noMedicalSwitchHidesTheRegularChat() {
         val ui = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/ui")
-        val drawer = ui.resolve("ChatDrawer.kt").readText()
+        val drawer = ui.resolve("../chat/ui/ChatDrawer.kt").readText()
         // The header still words its status line by mode; no list or button condition carries the layer any more.
         for (condition in listOf("!medical &&", "&& !medical")) assertFalse(condition, condition in drawer)
         assertFalse("delegatedTaskIds" in drawer)
-        val screen = ui.resolve("ChatScreen.kt").readText()
+        val screen = ui.resolve("../chat/ui/ChatScreen.kt").readText()
         for (word in listOf("taskOnly", "taskDetail", "answerOnly", "forceSteer")) assertFalse(word, word in screen)
         // R16: no pill leads back to or out of an ordinary chat any more.
         assertFalse("return-to-personal" in screen)
         assertFalse("回到小茵" in screen)
-        assertFalse("forceSteer" in ui.resolve("ChatViewModel.kt").readText())
+        assertFalse("forceSteer" in ui.resolve("../chat/ui/ChatViewModel.kt").readText())
         val main = ui.resolve("MainActivity.kt").readText()
         for (word in listOf("taskDetail", "delegatedTaskIds")) assertFalse(word, word in main)
     }
@@ -68,11 +70,11 @@ class MedicalChatAccessTest {
         assertFalse("onReturnToPersonal" in main)
         // The pencil of the drawer and of a task view start a conversation with 小茵.
         assertTrue("onNewConversation = if (medical && personalRuntime != null)" in main)
-        assertEquals(2, Regex("personalRuntime\\.startConversation\\(\\)").findAll(main).count())
+        assertTrue("onPersonalNew = personalRuntime?.takeIf { medical }" in main)
         // 「和小茵聊天」 is the layer-off entry; with the layer on the list replaces it.
-        assertTrue("onPersonalChat = if (!medical &&" in main)
+        assertTrue("xiaoyin = personalRuntime?.takeIf { medical }" in main)
         // A task view is headed 小茵, never the product's name as an assistant.
-        val screen = ui.resolve("ChatScreen.kt").readText()
+        val screen = ui.resolve("../chat/ui/ChatScreen.kt").readText()
         assertTrue("if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE" in screen)
         // Settings › 记忆 opens the one memory page; what Mika keeps beside it is the skills page.
         assertTrue("PatientPageActivity.open(context, PatientPage.Memory)" in main)

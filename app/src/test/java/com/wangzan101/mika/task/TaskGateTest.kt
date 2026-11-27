@@ -119,6 +119,101 @@ class TaskGateTest {
         assertEquals(listOf(TaskState.Held(TaskGate.LOCKED)), reported)
     }
 
+    /** 已开始、本地授权的任务解锁失败:不再杀任务、不再重复注入凭据,停在锁屏等用户手动解锁。 */
+    @Test
+    fun midRunFailedUnlockWaitsForManualUnlockWithoutRetryingCredential() = runTest {
+        var attempts = 0
+        var failure: String? = null
+        val recovering = TaskGate(locked, shellUp,
+            unattendedUnlock = { attempts++; "attempt_blocked" },
+            recoverUnlockFailure = { true },
+            onRecoveryFailure = { failure = it }) { true }
+        assertFalse(recovering.pass { reported += it })
+        locked.value = true
+        var resumed = false
+        var needsFreshScreen: Boolean? = null
+        launch { needsFreshScreen = recovering.pass { reported += it }; resumed = true }
+        runCurrent()
+        assertEquals(1, attempts)
+        assertEquals("attempt_blocked", failure)
+        assertFalse(resumed)
+        assertEquals(TaskState.Held(TaskGate.LOCKED), reported.last())
+        locked.value = false
+        runCurrent()
+        assertTrue(resumed)
+        assertEquals(true, needsFreshScreen)
+        assertEquals(1, attempts)
+    }
+
+    /** 已开始、本地授权的任务自动解锁成功:关卡告诉调用方锁屏周期发生过,准备好的动作要重读屏再做。 */
+    @Test
+    fun midRunSuccessfulAutoUnlockAlsoRequiresFreshScreen() = runTest {
+        val recovering = TaskGate(locked, shellUp,
+            unattendedUnlock = { locked.value = false; "unlocked" },
+            recoverUnlockFailure = { true }) { true }
+        assertFalse(recovering.pass { reported += it })
+        locked.value = true
+        assertTrue(recovering.pass { reported += it })
+        assertFalse(locked.value)
+    }
+
+    /** 解锁助手中途出错:按内部错误处理,转成等待用户解锁,不向外抛错丢进度。 */
+    @Test
+    fun midRunUnlockExceptionWaitsForUserInsteadOfLosingProgress() = runTest {
+        var reportedStatus: String? = null
+        val recovering = TaskGate(locked, shellUp,
+            unattendedUnlock = { error("helper disconnected") }, recoverUnlockFailure = { true },
+            onRecoveryFailure = { reportedStatus = it }) { true }
+        assertFalse(recovering.pass { reported += it })
+        locked.value = true
+        var resumed = false
+        launch { recovering.pass { reported += it }; resumed = true }
+        runCurrent()
+        assertEquals("internal_error", reportedStatus)
+        assertFalse(resumed)
+        locked.value = false
+        runCurrent()
+        assertTrue(resumed)
+    }
+
+    /** 还没开始过的任务解锁失败照旧失败收尾:没有进度可保。 */
+    @Test
+    fun initialFailureStillEndsUnattendedRun() = runTest {
+        locked.value = true
+        val recovering = TaskGate(locked, shellUp,
+            unattendedUnlock = { "unsupported_keyguard" }, recoverUnlockFailure = { true }) { true }
+        val outcome = runCatching { recovering.pass { reported += it } }
+        assertTrue(outcome.exceptionOrNull() is UnattendedLockException)
+    }
+
+    /** 没有解锁授权的任务(用户在场)解锁助手出错:照旧失败收尾,不装作能恢复。 */
+    @Test
+    fun unauthorizedRunStillFailsWhenUnlockErrors() = runTest {
+        locked.value = true
+        val recovering = TaskGate(locked, shellUp,
+            unattendedUnlock = { error("helper disconnected") }, recoverUnlockFailure = { false }) { true }
+        val outcome = runCatching { recovering.pass { reported += it } }
+        assertTrue(outcome.exceptionOrNull() is UnattendedLockException)
+        assertEquals("internal_error", (outcome.exceptionOrNull() as UnattendedLockException).status)
+    }
+
+    /** 用户在场的任务中途锁屏、手动解锁回来:关卡同样报锁屏周期,准备好的动作先重读屏。 */
+    @Test
+    fun attendedRunResumedFromManualUnlockRequiresFreshScreen() = runTest {
+        assertFalse(gate.pass { reported += it })
+        locked.value = true
+        var passed = false
+        var needsFreshScreen: Boolean? = null
+        launch { needsFreshScreen = gate.pass { reported += it }; passed = true }
+        runCurrent()
+        assertFalse(passed)
+        assertEquals(TaskState.Held(TaskGate.LOCKED), reported.last())
+        locked.value = false
+        runCurrent()
+        assertTrue(passed)
+        assertEquals(true, needsFreshScreen)
+    }
+
     @Test
     fun unattendedTaskTrustsRefreshedSystemStateOverAttemptOutcome() = runTest {
         locked.value = true
@@ -256,29 +351,35 @@ class TaskGateTest {
         assertEquals(null, reported.last())
     }
 
-    /** 网页、沙箱上的步骤不需要内置助手,也不会被挪到主屏:只看锁屏。 */
+    /** Web/sandbox steps do not need the shell, virtual display move-back, or phone screen unlock. */
     @Test
-    fun shellAndMovedAwayOnlyCheckedForPhoneSteps() = runTest {
+    fun shellMovedAwayAndLockedOnlyCheckedForPhoneSteps() = runTest {
         shellUp.value = false
         gate.onTaskMovedAway()
+        locked.value = true
         gate.pass({ false }) { reported += it }
         assertEquals(listOf<TaskState?>(null), reported)
+
         var passed = false
         launch { gate.pass({ true }) { reported += it }; passed = true }
         runCurrent()
         assertFalse(passed)
         assertEquals(TaskState.Held(TaskGate.paused(TaskGate.SHELL_DOWN)), reported.last())
-        // 锁屏照样挡网页的步骤
-        reported.clear()
-        locked.value = true
-        var webPassed = false
-        launch { gate.pass({ false }) { reported += it }; webPassed = true }
-        runCurrent()
-        assertFalse(webPassed)
-        assertEquals(TaskState.Held(TaskGate.LOCKED), reported.last())
-        locked.value = false
-        runCurrent()
-        assertTrue(webPassed)
         coroutineContext.cancelChildren()
+    }
+
+    /** 锁屏时网页、沙箱步骤照常走,不去解锁;轮到手机步骤才按解锁策略办(无人值守的先试解锁,解不开就失败收尾,不盲目操作)。 */
+    @Test
+    fun lockedScreenBlocksOnlyPhoneStepsAndOnlyThoseTryToUnlock() = runTest {
+        var unlocks = 0
+        val unattended = TaskGate(locked, shellUp, unattendedUnlock = { unlocks++; "credential_required" }) { true }
+        locked.value = true
+        assertFalse(unattended.pass({ false }) { reported += it })
+        assertEquals(0, unlocks)
+        assertEquals(listOf<TaskState?>(null), reported)
+        val failure = runCatching { unattended.pass({ true }) { reported += it } }.exceptionOrNull()
+        assertEquals(1, unlocks)
+        assertTrue(failure is UnattendedLockException)
+        assertEquals("credential_required", (failure as UnattendedLockException).status)
     }
 }

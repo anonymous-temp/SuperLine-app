@@ -1,6 +1,6 @@
 package com.superline.app.personal
 
-import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.run.record.RunEvent
 import org.junit.Assert.*
 import org.junit.Test
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_service_description">Esta permissão do sistema permite que o Super-Line leia e opere o que aparece em qualquer tela. O Super-Line a usa apenas na tela virtual dele para fazer as tarefas que você pedir, e só age na sua tela principal quando você entrega uma tarefa lá.</string>
+    <string name="a11y_service_description">Esta permissão do sistema permite que o Mika leia e opere o que aparece em qualquer tela. O Mika a usa apenas na tela virtual dele para fazer as tarefas que você pedir, e só age na sua tela principal quando você entrega uma tarefa lá.</string>
     <string name="channel_attention">Precisa de você</string>
     <string name="takeover_title">Precisa de você</string>
     <string name="takeover_title_reason">Precisa de você: %1$s</string>
@@ -12,15 +12,15 @@
     <string name="takeover_handed_over_hint">O app agora está na sua tela principal. Toque em “Concluir” quando terminar; se você já fez tudo sozinho, toque em “Já fiz sozinho”.</string>
     <string name="takeover_web_busy">Há um login de site aberto em Configurações. Toque em “Concluir” lá primeiro e depois em “Eu cuido”.</string>
     <string name="takeover_move_to_main_failed">Não foi possível mover o app para a tela principal. Toque em “Eu cuido” para tentar de novo.</string>
-    <string name="takeover_move_back_failed">Não foi possível devolver o app para a tela do Super-Line. Tente de novo.</string>
+    <string name="takeover_move_back_failed">Não foi possível devolver o app para a tela do Mika. Tente de novo.</string>
     <string name="action_take_over">Eu cuido</string>
     <string name="action_hand_back">Concluir</string>
     <string name="action_finished_myself">Já fiz sozinho</string>
     <string name="action_skip">Pular</string>
     <string name="action_cancel_task">Cancelar tarefa</string>
     <string name="input_title">Precisa da sua resposta</string>
-    <string name="no_answer_note">Se não houver resposta em %1$d min, o Super-Line continuará sem ela.</string>
-    <string name="input_too_late">Tarde demais: após %1$d min o Super-Line continuou sem resposta.</string>
+    <string name="no_answer_note">Se não houver resposta em %1$d min, o Mika continuará sem ela.</string>
+    <string name="input_too_late">Tarde demais: após %1$d min o Mika continuou sem resposta.</string>
     <string name="action_approve">Aprovar</string>
     <string name="action_decline">Recusar</string>
     <string name="confirmation_locked_hint">Desbloqueie para ver o destinatário e o conteúdo</string>
@@ -69,8 +69,9 @@
     <string name="speech_doubao_plan">Cobrança</string>
     <string name="speech_doubao_duration_note">Cobrado pelo tempo reconhecido</string>
     <string name="speech_doubao_concurrent_note">Cobrado por conexões simultâneas</string>
-    <string name="speech_funasr_model">Fun-ASR (auto-hospedado)</string>
-    <string name="speech_funasr_setup_hint">As palavras aparecem enquanto você fala, reconhecidas por um servidor Fun-ASR em tempo real que você mesmo executa (serve_realtime_ws.py do projeto Fun-ASR), normalmente na rede local. Não precisa de conta nem chave.</string>
+    <string name="speech_funasr_model">Qwen (auto-hospedado)</string>
+    <string name="speech_funasr_setup_hint">As palavras aparecem enquanto você fala, reconhecidas por um servidor em tempo real que você mesmo executa, normalmente na rede local. Não precisa de conta nem chave. Compatível com Fun-ASR-Nano e Qwen3-ASR.</string>
+    <string name="speech_funasr_deploy_guide">Guia de implantação</string>
     <string name="speech_funasr_server">Servidor</string>
     <string name="speech_funasr_address">Endereço</string>
     <string name="speech_funasr_enter_address">ex.: 192.168.1.10:10095</string>
@@ -92,7 +93,7 @@
     <string name="speech_live_auth">O serviço recusou a chave. Verifique a chave e se ela é da região escolhida.</string>
     <string name="speech_live_refused">O serviço recusou a solicitação (%1$s).</string>
     <string name="speech_live_unreachable">Não foi possível acessar o serviço. Verifique o endereço e se o serviço está em execução.</string>
-    <string name="speech_funasr_service">Reconhecimento de voz em tempo real Fun-ASR</string>
+    <string name="speech_funasr_service">Reconhecimento de voz em tempo real Qwen</string>
     <string name="speech_funasr_choose_note">Servidor próprio ou Alibaba Cloud Bailian</string>
     <string name="speech_funasr_tab_local">Auto-hospedado</string>
     <string name="speech_bailian_tab">Bailian · %1$s</string>
@@ -127,7 +128,7 @@
     <string name="terminal_close_confirm">Fechar</string>
     <string name="terminal_retry">Abrir novamente</string>
     <string name="terminal_stop">Parar</string>
-    <string name="terminal_task_running">Super-Line também está trabalhando neste espaço. Alterações dos dois lados podem interferir.</string>
+    <string name="terminal_task_running">Mika também está trabalhando neste espaço. Alterações dos dois lados podem interferir.</string>
     <string name="terminal_copy_all">Copiar tudo</string>
     <string name="terminal_copied">Copiado</string>
     <string name="personal_replay_title">Tela do celular</string>
@@ -140,4 +141,25 @@
     <string name="personal_replay_pause">Pausar</string>
     <string name="personal_replay_play">Reproduzir</string>
     <string name="personal_replay_return_live">Voltar ao vivo</string>
+    <string name="drawer_projects">Projetos</string>
+    <string name="drawer_new_project">Novo projeto</string>
+    <string name="drawer_project_new_title">Novo projeto</string>
+    <string name="drawer_project_name_hint">Nome do projeto</string>
+    <string name="drawer_project_rename_title">Renomear projeto</string>
+    <string name="drawer_project_new_chat">Nova conversa no projeto</string>
+    <string name="drawer_project_empty">Ainda não há conversas</string>
+    <string name="drawer_project_delete_title">Excluir este projeto?</string>
+    <string name="drawer_project_delete_body">Todas as conversas e arquivos compartilhados do espaço de trabalho em "%1$s" serão excluídos e não poderão ser recuperados.</string>
+    <string name="drawer_project_actions">Ações do projeto</string>
+    <string name="chat_project_shared">Projeto</string>
+    <string name="desk_report_line">%1$s: %2$s</string>
+    <string name="desk_report_started">Começou</string>
+    <string name="desk_report_needs_answer">Está te perguntando: %1$s</string>
+    <string name="desk_report_needs_confirm">Precisa da sua confirmação no celular</string>
+    <string name="desk_report_needs_takeover">Precisa que você assuma o controle no celular</string>
+    <string name="desk_report_needs_prerequisite">Precisa que você resolva algo no celular para continuar</string>
+    <string name="desk_report_succeeded">Pronto: %1$s</string>
+    <string name="desk_report_failed">Não deu certo: %1$s</string>
+    <string name="desk_report_cancelled">Cancelada</string>
+    <string name="desk_task_not_started">A tarefa não chegou a começar. Abra o Mika e tente de novo.</string>
 </resources>

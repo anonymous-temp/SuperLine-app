@@ -1,6 +1,15 @@
 package com.wangzan101.mika.ui
 
 import android.graphics.Bitmap
+import com.wangzan101.mika.chat.ui.AgentPip
+import com.wangzan101.mika.chat.ui.ChatUi
+import com.wangzan101.mika.chat.ui.ChatViewModel
+import com.wangzan101.mika.chat.ui.DraftText
+import com.wangzan101.mika.chat.ui.Exchange
+import com.wangzan101.mika.chat.ui.ExchangeStatus
+import com.wangzan101.mika.chat.ui.PipMode
+import com.wangzan101.mika.chat.ui.StatusCard
+import com.wangzan101.mika.chat.ui.WorkBlock
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
@@ -80,8 +89,10 @@ internal fun DelegatedTaskSteps(chat: ChatViewModel, task: PersonalTask, reduceM
     val ex = liveExchange(ui, task) ?: return
     val parts = liveTaskParts(ex)
     Column {
-        if (parts.steps) WorkBlock(ex, reduceMotion, backgroundNote = ui.pip.visible, openRun = openRun)
+        if (parts.steps) WorkBlock(ex, emptyList(), reduceMotion, backgroundNote = ui.pip.visible, openRun = openRun)
         parts.draft?.let { DraftText(it, ex.waitingForModel) }
+        // Super-Line: Show the input, takeover and approval cards for this same delegated run.
+        StatusCard(ex.status, ui.takeoverStage, chat, ex.runId, task.id, task.conversationId)
     }
 }
 

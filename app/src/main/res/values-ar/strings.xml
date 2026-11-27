@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_service_description">يتيح هذا الإذن للنظام لـ Super-Line قراءة ما يظهر على أي شاشة والتفاعل معه. لا تستخدم Super-Line هذا الإذن إلا على شاشتها الافتراضية لتنفيذ المهام التي تطلبها منها، ولا تعمل على شاشتك الرئيسية إلا عندما تسند إليها مهمة عليها.</string>
+    <string name="a11y_service_description">يتيح هذا الإذن للنظام لـ Mika قراءة ما يظهر على أي شاشة والتفاعل معه. لا تستخدم Mika هذا الإذن إلا على شاشتها الافتراضية لتنفيذ المهام التي تطلبها منها، ولا تعمل على شاشتك الرئيسية إلا عندما تسند إليها مهمة عليها.</string>
     <string name="channel_attention">يتطلب انتباهك</string>
     <string name="takeover_title">يتطلب انتباهك</string>
     <string name="takeover_title_reason">يتطلب انتباهك: %1$s</string>
@@ -12,15 +12,15 @@
     <string name="takeover_handed_over_hint">أصبح التطبيق الآن على شاشتك الرئيسية. انقر على «تم» عند الانتهاء؛ وإذا كنت قد أنجزت كل شيء بنفسك، فانقر على «أنجزته بنفسي».</string>
     <string name="takeover_web_busy">صفحة تسجيل الدخول إلى موقع مفتوحة في الإعدادات. انقر على «تم» هناك أولاً، ثم انقر على «سأتولى الأمر».</string>
     <string name="takeover_move_to_main_failed">تعذر نقل التطبيق إلى الشاشة الرئيسية. انقر على «سأتولى الأمر» للمحاولة مجدداً.</string>
-    <string name="takeover_move_back_failed">تعذر إعادة التطبيق إلى شاشة Super-Line. حاول مجدداً.</string>
+    <string name="takeover_move_back_failed">تعذر إعادة التطبيق إلى شاشة Mika. حاول مجدداً.</string>
     <string name="action_take_over">سأتولى الأمر</string>
     <string name="action_hand_back">تم</string>
     <string name="action_finished_myself">أنجزته بنفسي</string>
     <string name="action_skip">تخطي</string>
     <string name="action_cancel_task">إلغاء المهمة</string>
     <string name="input_title">نحتاج إلى إجابتك</string>
-    <string name="no_answer_note">إذا لم تصل إجابة خلال %1$d دقيقة، فستتابع Super-Line من دونها.</string>
-    <string name="input_too_late">فات الأوان: تابعت Super-Line من دون إجابة بعد %1$d دقيقة.</string>
+    <string name="no_answer_note">إذا لم تصل إجابة خلال %1$d دقيقة، فستتابع Mika من دونها.</string>
+    <string name="input_too_late">فات الأوان: تابعت Mika من دون إجابة بعد %1$d دقيقة.</string>
     <string name="action_approve">موافقة</string>
     <string name="action_decline">رفض</string>
     <string name="confirmation_locked_hint">أزل القفل للاطلاع على المستلِم والمحتوى</string>
@@ -69,8 +69,9 @@
     <string name="speech_doubao_plan">الفوترة</string>
     <string name="speech_doubao_duration_note">تُحتسب الرسوم بحسب مدة التعرّف</string>
     <string name="speech_doubao_concurrent_note">تُحتسب الرسوم بحسب الاتصالات المتزامنة</string>
-    <string name="speech_funasr_model">Fun-ASR (استضافة ذاتية)</string>
-    <string name="speech_funasr_setup_hint">تظهر الكلمات أثناء حديثك، ويتعرّف عليها خادم Fun-ASR فوري تشغّله بنفسك (serve_realtime_ws.py من مشروع Fun-ASR)، عادةً على شبكتك المحلية. لا حاجة إلى حساب أو مفتاح.</string>
+    <string name="speech_funasr_model">Qwen (استضافة ذاتية)</string>
+    <string name="speech_funasr_setup_hint">تظهر الكلمات أثناء حديثك، ويتعرّف عليها خادم فوري تشغّله بنفسك، عادةً على شبكتك المحلية. لا حاجة إلى حساب أو مفتاح. يدعم Fun-ASR-Nano و Qwen3-ASR.</string>
+    <string name="speech_funasr_deploy_guide">دليل النشر</string>
     <string name="speech_funasr_server">الخادم</string>
     <string name="speech_funasr_address">العنوان</string>
     <string name="speech_funasr_enter_address">مثال: 192.168.1.10:10095</string>
@@ -92,7 +93,7 @@
     <string name="speech_live_auth">رفضت الخدمة المفتاح. تحقّق من المفتاح ومن أنه يتبع المنطقة المختارة.</string>
     <string name="speech_live_refused">رفضت الخدمة الطلب (%1$s).</string>
     <string name="speech_live_unreachable">تعذّر الوصول إلى الخدمة. تحقّق من العنوان ومن أن الخدمة تعمل.</string>
-    <string name="speech_funasr_service">التعرّف الفوري على الكلام Fun-ASR</string>
+    <string name="speech_funasr_service">التعرّف الفوري على الكلام Qwen</string>
     <string name="speech_funasr_choose_note">خادم ذاتي الاستضافة أو Alibaba Cloud Bailian</string>
     <string name="speech_funasr_tab_local">استضافة ذاتية</string>
     <string name="speech_bailian_tab">Bailian · %1$s</string>
@@ -127,7 +128,7 @@
     <string name="terminal_close_confirm">إغلاق</string>
     <string name="terminal_retry">فتح مرة أخرى</string>
     <string name="terminal_stop">إيقاف</string>
-    <string name="terminal_task_running">يعمل Super-Line أيضاً في مساحة العمل هذه؛ قد تتعارض التغييرات من الجانبين.</string>
+    <string name="terminal_task_running">يعمل Mika أيضاً في مساحة العمل هذه؛ قد تتعارض التغييرات من الجانبين.</string>
     <string name="terminal_copy_all">نسخ الكل</string>
     <string name="terminal_copied">تم النسخ</string>
     <string name="personal_replay_title">شاشة الهاتف</string>
@@ -140,4 +141,25 @@
     <string name="personal_replay_pause">إيقاف مؤقت</string>
     <string name="personal_replay_play">تشغيل</string>
     <string name="personal_replay_return_live">العودة إلى البث المباشر</string>
+    <string name="drawer_projects">المشاريع</string>
+    <string name="drawer_new_project">مشروع جديد</string>
+    <string name="drawer_project_new_title">مشروع جديد</string>
+    <string name="drawer_project_name_hint">اسم المشروع</string>
+    <string name="drawer_project_rename_title">إعادة تسمية المشروع</string>
+    <string name="drawer_project_new_chat">محادثة جديدة في المشروع</string>
+    <string name="drawer_project_empty">لا توجد محادثات بعد</string>
+    <string name="drawer_project_delete_title">هل تريد حذف هذا المشروع؟</string>
+    <string name="drawer_project_delete_body">سيتم حذف جميع المحادثات وملفات مساحة العمل المشتركة في "%1$s" ولا يمكن استعادتها.</string>
+    <string name="drawer_project_actions">إجراءات المشروع</string>
+    <string name="chat_project_shared">مشروع</string>
+    <string name="desk_report_line">%1$s: %2$s</string>
+    <string name="desk_report_started">بدأت</string>
+    <string name="desk_report_needs_answer">تسألك: %1$s</string>
+    <string name="desk_report_needs_confirm">تحتاج إلى تأكيدك على الهاتف</string>
+    <string name="desk_report_needs_takeover">تحتاج أن تتولى الأمر على الهاتف</string>
+    <string name="desk_report_needs_prerequisite">تحتاج أن تُنهي أمرًا على الهاتف لتتابع</string>
+    <string name="desk_report_succeeded">تمت: %1$s</string>
+    <string name="desk_report_failed">لم تنجح: %1$s</string>
+    <string name="desk_report_cancelled">أُلغيت</string>
+    <string name="desk_task_not_started">لم تبدأ المهمة. افتح Mika وحاول مرة أخرى.</string>
 </resources>

@@ -90,19 +90,21 @@ class NavStackTest {
         assertFalse(nav.reopenDrawer)
     }
 
-    @Test fun switchingTheLayerOnMakesTheAssistantsChatTheBottomPageAndBackNeverReachesMikasChat() {
-        val nav = NavStack(listOf(Route.Personal))
-        assertEquals(listOf(Route.Chat, Route.Personal), nav.stack)
-        nav.rootIs(Route.Personal)
-        assertEquals(listOf(Route.Personal), nav.stack)
-        assertFalse(nav.canGoBack)
-        // A task view opened from the list, then back: 小茵's chat, never an ordinary chat.
-        nav.show(Route.Chat)
-        assertEquals(listOf(Route.Personal, Route.Chat), nav.stack)
-        assertTrue(nav.back())
-        assertEquals(Route.Personal, nav.current)
-        nav.push(Route.Settings)
-        nav.rootIs(Route.Chat)
-        assertEquals(listOf(Route.Chat, Route.Settings), nav.stack)
+    // 通话页:正在通话时再点通话回到它(上面压着的页退掉);挂断时它从栈里抽走,压在下面也一样
+    @Test fun callPageComesBackAndLeaves() {
+        val nav = NavStack()
+        nav.bringToTop(Route.VoiceCall)
+        assertEquals(listOf(Route.Chat, Route.VoiceCall), nav.stack)
+        nav.push(Route.Run)
+        nav.bringToTop(Route.VoiceCall)
+        assertEquals(listOf(Route.Chat, Route.VoiceCall), nav.stack)
+        nav.leave(Route.VoiceCall)
+        assertEquals(listOf(Route.Chat), nav.stack)
+        nav.push(Route.VoiceCall)
+        nav.push(Route.CallMode)
+        nav.leave(Route.VoiceCall)
+        assertEquals(listOf(Route.Chat, Route.CallMode), nav.stack)
+        nav.leave(Route.VoiceCall)
+        assertEquals(listOf(Route.Chat, Route.CallMode), nav.stack)
     }
 }

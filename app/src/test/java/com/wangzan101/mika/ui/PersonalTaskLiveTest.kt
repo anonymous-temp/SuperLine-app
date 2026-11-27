@@ -1,8 +1,12 @@
 package com.wangzan101.mika.ui
 
+import com.wangzan101.mika.chat.ui.ChatUi
+import com.wangzan101.mika.chat.ui.ChatViewModel
+import com.wangzan101.mika.chat.ui.Exchange
+import com.wangzan101.mika.chat.ui.ExchangeStatus
 import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.personal.PersonalTask
-import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.run.record.RunEvent
 import com.wangzan101.mika.i18n.ChineseTexts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

@@ -1,6 +1,6 @@
 package com.superline.app.confirm
 
-import com.wangzan101.mika.core.resource.ResourceScope
+import com.wangzan101.mika.core.run.ResourceScope
 import com.wangzan101.mika.settings.AesGcmKeyCipher
 import com.wangzan101.mika.settings.McpServerConfig
 import com.wangzan101.mika.settings.McpServerStore

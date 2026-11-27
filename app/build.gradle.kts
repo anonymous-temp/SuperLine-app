@@ -41,9 +41,40 @@ tasks.matching { it.name == "generateReleaseBuildConfig" || it.name == "generate
 
 val superlineApplicationId = if (superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
 
+// Super-Line: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
+val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-res")
+val managedResources = if (superlineBaseUrl.isNotEmpty()) tasks.register<Sync>("syncSuperlineResources") {
+    from("src/main/res")
+    into(managedResourcesDir)
+    val wordmark = Regex("(?i)Mika|米卡|мика|میکا")
+    val webUrl = Regex("https?://[^\\s<]+")
+    val stringElement = Regex("(<(?:string|item)\\b[^>]*>)([^<]*)(</(?:string|item)>)")
+    filesMatching("values*/strings*.xml") {
+        filter { line: String ->
+            stringElement.replace(line) { element ->
+                val (start, content, end) = element.destructured
+                val assistant = start.contains("name=\"voicecall_title\"") ||
+                    start.contains("name=\"voicecall_status_speaking\"") ||
+                    start.contains("name=\"personal_")
+                val brand = if (assistant) "小茵" else "Super-Line"
+                val urls = webUrl.findAll(content).map { it.range }.toList()
+                val translated = wordmark.replace(content) { name ->
+                    if (urls.any { name.range.first in it }) name.value else brand
+                }
+                start + translated + end
+            }
+        }
+    }
+} else null
+
+
 android {
     namespace = "com.wangzan101.mika"
     compileSdk = 36
+
+    if (managedResources != null) {
+        sourceSets.getByName("main").res.setSrcDirs(listOf(managedResourcesDir))
+    }
 
     defaultConfig {
         // Super-Line: Use a separate install identity while retaining the component namespace.
@@ -53,8 +84,8 @@ android {
         buildConfigField("String", "SUPERLINE_SCHEDULE_ACTION", "\"$scheduleAction\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 45
-        versionName = "0.1.44"
+        versionCode = 53
+        versionName = "0.1.52"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false
@@ -131,6 +162,8 @@ android {
     }
 }
 
+if (managedResources != null) tasks.named("preBuild") { dependsOn(managedResources) }
+
 kotlin {
     jvmToolchain(17)
 }
@@ -142,6 +175,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.window)
     implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
@@ -155,6 +189,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition.chinese)
     // 微信绑定二维码只在本机编码，不调用在线图片服务。
     implementation(libs.zxing.core)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -170,6 +206,8 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    // Compose BOM 的旧传递版本在 Android 17 上调用已移除的 InputManager.getInstance。
+    androidTestImplementation(libs.androidx.test.espresso)
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.junit)
 }

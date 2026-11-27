@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_service_description">このシステム権限により、Super-Line は画面に表示されている内容を読み取って操作できます。Super-Line は、頼まれたタスクを自分の仮想画面でこなすときにだけ使い、メイン画面で操作するのは、そこでタスクを任されたときだけです。</string>
+    <string name="a11y_service_description">このシステム権限により、Mika は画面に表示されている内容を読み取って操作できます。Mika は、頼まれたタスクを自分の仮想画面でこなすときにだけ使い、メイン画面で操作するのは、そこでタスクを任されたときだけです。</string>
     <string name="channel_attention">あなたの対応が必要</string>
     <string name="takeover_title">あなたの対応が必要</string>
     <string name="takeover_title_reason">対応が必要: %1$s</string>
@@ -12,15 +12,15 @@
     <string name="takeover_handed_over_hint">アプリをメイン画面に移しました。終わったら「完了」をタップしてください。すべて自分で済ませた場合は「自分でやった」をタップします。</string>
     <string name="takeover_web_busy">設定でウェブサイトのログインが開いています。先にそちらで「完了」をタップしてから、「自分でやる」をタップしてください。</string>
     <string name="takeover_move_to_main_failed">アプリをメイン画面に移せませんでした。「自分でやる」をタップして、もう一度お試しください。</string>
-    <string name="takeover_move_back_failed">アプリを Super-Line の画面に戻せませんでした。もう一度お試しください。</string>
+    <string name="takeover_move_back_failed">アプリを Mika の画面に戻せませんでした。もう一度お試しください。</string>
     <string name="action_take_over">自分でやる</string>
     <string name="action_hand_back">完了</string>
     <string name="action_finished_myself">自分でやった</string>
     <string name="action_skip">スキップ</string>
     <string name="action_cancel_task">タスクをキャンセル</string>
     <string name="input_title">回答が必要です</string>
-    <string name="no_answer_note">%1$d 分以内に回答がない場合、Super-Line は回答なしで先に進みます。</string>
-    <string name="input_too_late">時間切れ: %1$d 分経過したため、Super-Line は回答なしで先に進みました。</string>
+    <string name="no_answer_note">%1$d 分以内に回答がない場合、Mika は回答なしで先に進みます。</string>
+    <string name="input_too_late">時間切れ: %1$d 分経過したため、Mika は回答なしで先に進みました。</string>
     <string name="action_approve">許可</string>
     <string name="action_decline">拒否</string>
     <string name="confirmation_locked_hint">ロックを解除すると宛先と内容を確認できます</string>
@@ -69,8 +69,9 @@
     <string name="speech_doubao_plan">課金方式</string>
     <string name="speech_doubao_duration_note">認識した時間で課金</string>
     <string name="speech_doubao_concurrent_note">同時接続数で課金</string>
-    <string name="speech_funasr_model">Fun-ASR（セルフホスト）</string>
-    <string name="speech_funasr_setup_hint">話しながら文字になります。自分で動かしている Fun-ASR リアルタイムサーバー（Fun-ASR プロジェクトの serve_realtime_ws.py、通常はローカルネットワーク内）が認識します。アカウントやキーは不要です。</string>
+    <string name="speech_funasr_model">Qwen（セルフホスト）</string>
+    <string name="speech_funasr_setup_hint">話しながら文字になります。自分で動かしているリアルタイム認識サーバー（通常はローカルネットワーク内）が認識します。アカウントやキーは不要です。Fun-ASR-Nano と Qwen3-ASR に対応しています。</string>
+    <string name="speech_funasr_deploy_guide">デプロイ手順</string>
     <string name="speech_funasr_server">サーバー</string>
     <string name="speech_funasr_address">アドレス</string>
     <string name="speech_funasr_enter_address">例: 192.168.1.10:10095</string>
@@ -92,7 +93,7 @@
     <string name="speech_live_auth">サービスがキーを拒否しました。キーと、選んだリージョンのものかを確認してください。</string>
     <string name="speech_live_refused">サービスがリクエストを拒否しました（%1$s）。</string>
     <string name="speech_live_unreachable">サービスに接続できません。アドレスと、サービスが動いているかを確認してください。</string>
-    <string name="speech_funasr_service">Fun-ASR リアルタイム音声認識</string>
+    <string name="speech_funasr_service">Qwen リアルタイム音声認識</string>
     <string name="speech_funasr_choose_note">セルフホストのサーバーまたは Alibaba Cloud Bailian</string>
     <string name="speech_funasr_tab_local">セルフホスト</string>
     <string name="speech_bailian_tab">Bailian・%1$s</string>
@@ -127,7 +128,7 @@
     <string name="terminal_close_confirm">閉じる</string>
     <string name="terminal_retry">もう一度開く</string>
     <string name="terminal_stop">停止</string>
-    <string name="terminal_task_running">Super-Line もこのワークスペースで作業しています。同時に変更すると互いに影響する場合があります。</string>
+    <string name="terminal_task_running">Mika もこのワークスペースで作業しています。同時に変更すると互いに影響する場合があります。</string>
     <string name="terminal_copy_all">すべてコピー</string>
     <string name="terminal_copied">コピーしました</string>
     <string name="personal_replay_title">スマートフォンの画面</string>
@@ -140,4 +141,25 @@
     <string name="personal_replay_pause">一時停止</string>
     <string name="personal_replay_play">再生</string>
     <string name="personal_replay_return_live">ライブに戻る</string>
+    <string name="drawer_projects">プロジェクト</string>
+    <string name="drawer_new_project">新しいプロジェクト</string>
+    <string name="drawer_project_new_title">新しいプロジェクト</string>
+    <string name="drawer_project_name_hint">プロジェクト名</string>
+    <string name="drawer_project_rename_title">プロジェクト名を変更</string>
+    <string name="drawer_project_new_chat">プロジェクト内で新しいチャット</string>
+    <string name="drawer_project_empty">チャットはまだありません</string>
+    <string name="drawer_project_delete_title">このプロジェクトを削除しますか？</string>
+    <string name="drawer_project_delete_body">「%1$s」のすべてのチャットと共有ワークスペースのファイルが削除され、元に戻せません。</string>
+    <string name="drawer_project_actions">プロジェクトの操作</string>
+    <string name="chat_project_shared">プロジェクト</string>
+    <string name="desk_report_line">%1$s：%2$s</string>
+    <string name="desk_report_started">開始しました</string>
+    <string name="desk_report_needs_answer">質問があります：%1$s</string>
+    <string name="desk_report_needs_confirm">スマホで確認してください</string>
+    <string name="desk_report_needs_takeover">スマホで操作を引き継いでください</string>
+    <string name="desk_report_needs_prerequisite">続けるにはスマホでの対応が必要です</string>
+    <string name="desk_report_succeeded">完了：%1$s</string>
+    <string name="desk_report_failed">できませんでした：%1$s</string>
+    <string name="desk_report_cancelled">キャンセルしました</string>
+    <string name="desk_task_not_started">タスクを開始できませんでした。Mika を開いてもう一度お試しください</string>
 </resources>

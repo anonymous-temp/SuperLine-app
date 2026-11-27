@@ -14,7 +14,7 @@ import com.superline.app.bootstrap.ManagedConfig
 import com.superline.app.bootstrap.QuickAction
 import com.superline.app.confirm.LabDocuments
 import com.superline.app.confirm.LabOutcome
-import com.wangzan101.mika.ui.AttachFiles
+import com.wangzan101.mika.chat.ui.AttachFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 

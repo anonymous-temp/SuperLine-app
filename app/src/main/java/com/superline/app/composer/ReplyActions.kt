@@ -14,12 +14,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import com.wangzan101.mika.MikaApp
+import com.wangzan101.mika.voice.VoicePlayback
+import com.wangzan101.mika.voice.model.VoiceModelEnvironment
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.wangzan101.mika.R
 import androidx.lifecycle.compose.LifecycleStartEffect
-import com.wangzan101.mika.ui.copyMessage
+import com.wangzan101.mika.chat.ui.copyMessage
 import com.wangzan101.mika.ui.theme.MikaIcons
 import java.util.Locale
 
@@ -62,10 +70,47 @@ internal class ReplyPlayback(
 @Composable
 internal fun rememberReplyPlayback(): ReplyPlayback {
     val context = LocalContext.current
-    val engine = remember(context) { SystemReplySpeech(context) }
-    LifecycleStartEffect(engine) { onStopOrDispose { engine.playback.stop() } }
-    DisposableEffect(engine) { onDispose { engine.close() } }
-    return engine.playback
+    val app = context.applicationContext as? MikaApp
+    val scope = rememberCoroutineScope()
+    val state = remember(context, app, scope) {
+        val system = SystemReplySpeech(context)
+        var job: Job? = null
+        lateinit var playback: ReplyPlayback
+        playback = ReplyPlayback(play = { token, text ->
+            job?.cancel()
+            val tts = app?.let { VoiceModelEnvironment.get(it).tts }
+            val configured = app != null && if (tts?.migrated == true) tts.current() != null
+                else app.voiceSettings.state.value.choice != null
+            if (app == null || !configured) {
+                // Super-Line: Keep the device engine available for installations without a selected model.
+                system.play(token, text) { completed -> playback.complete(completed); Unit }
+            } else {
+                system.stop()
+                job = scope.launch {
+                    try {
+                        app.speak(text)
+                        app.voicePlayer.state.first { it !is VoicePlayback.Playing && it !is VoicePlayback.Loading }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "读不出来，请查看语音设置。", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        playback.complete(token)
+                    }
+                }
+            }
+        }, stopEngine = {
+            if (job?.isActive == true) {
+                job?.cancel()
+                app?.voicePlayer?.stop()
+            }
+            system.stop()
+        })
+        playback to system
+    }
+    LifecycleStartEffect(state) { onStopOrDispose { state.first.stop() } }
+    DisposableEffect(state) { onDispose { state.first.stop(); state.second.close() } }
+    return state.first
 }
 
 internal fun redactReply(text: String, token: String): String =
@@ -102,9 +147,12 @@ private class SystemReplySpeech(private val context: Context) {
     private var initTimeout: Runnable? = null
     private var ready = false
     private var closed = false
-    val playback = ReplyPlayback(::play, ::stop)
+    private var completion: ((String) -> Unit)? = null
+    private var activeToken: String? = null
 
-    private fun play(token: String, text: String) {
+    fun play(token: String, text: String, onComplete: (String) -> Unit) {
+        completion = onComplete
+        activeToken = token
         if (closed) return
         if (ready) {
             speak(token, text)
@@ -146,7 +194,7 @@ private class SystemReplySpeech(private val context: Context) {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) = Unit
             override fun onDone(utteranceId: String) {
-                if (utteranceId.endsWith(":last")) main.post { playback.complete(utteranceId.substringBefore(':')) }
+                if (utteranceId.endsWith(":last")) main.post { complete(utteranceId.substringBefore(':')) }
             }
             @Deprecated("Called by older speech engines")
             override fun onError(utteranceId: String) {
@@ -173,14 +221,24 @@ private class SystemReplySpeech(private val context: Context) {
     }
 
     private fun failed(token: String, unavailable: Boolean = false) {
-        if (playback.complete(token)) {
+        if (complete(token)) {
             stop()
             val message = if (unavailable) "这台手机不能朗读" else "读不出来。请到手机设置的「文字转语音」里看看有没有中文。"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun stop() {
+    private fun complete(token: String): Boolean {
+        if (token != activeToken) return false
+        activeToken = null
+        completion?.invoke(token)
+        completion = null
+        return true
+    }
+
+    fun stop() {
+        activeToken = null
+        completion = null
         pending = null
         engine?.stop()
     }
@@ -189,7 +247,7 @@ private class SystemReplySpeech(private val context: Context) {
         closed = true
         initTimeout?.let(main::removeCallbacks)
         initTimeout = null
-        playback.stop()
+        stop()
         engine?.shutdown()
         engine = null
     }

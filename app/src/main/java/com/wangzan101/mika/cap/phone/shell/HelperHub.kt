@@ -7,18 +7,23 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import com.wangzan101.mika.cap.phone.PhoneServices
-import com.wangzan101.mika.core.shell.HandoffDiagnostics
-import com.wangzan101.mika.core.shell.HandoffNonces
-import com.wangzan101.mika.core.shell.HelperHandoff
-import com.wangzan101.mika.core.shell.HelperRestoreReport
-import com.wangzan101.mika.core.shell.NonceSlots
-import com.wangzan101.mika.core.shell.NonceStore
+import com.wangzan101.mika.core.device.shell.HandoffDiagnostics
+import com.wangzan101.mika.core.device.shell.HandoffNonces
+import com.wangzan101.mika.core.device.shell.HelperHandoff
+import com.wangzan101.mika.core.device.shell.HelperRestoreReport
+import com.wangzan101.mika.core.device.shell.NonceSlots
+import com.wangzan101.mika.core.device.shell.NonceStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import android.os.ParcelFileDescriptor
 import java.io.IOException
 import com.wangzan101.mika.shell.IMikaShell
@@ -34,6 +39,8 @@ class HelperHub internal constructor(
     initialShell: IMikaShell? = null,
 ) {
     private val app = context.applicationContext
+    /** 用户暂停了 Mika:交接一律拒绝,见 [offer]、[attachShizuku]。读持久化的暂停标记,每次交接时现读。 */
+    private val pause = com.wangzan101.mika.settings.MikaPause.get(app)
 
     private val _shell = MutableStateFlow<IMikaShell?>(initialShell)
     /** 现在手里的助手接口;助手进程死了就变回 null。 */
@@ -56,6 +63,7 @@ class HelperHub internal constructor(
 
     private val deviceFilesLock = Any()
     private val deviceFilesSession = java.util.UUID.randomUUID().toString()
+    private val detachScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     /** Synchronize on every call, including after helper reconnection; never fall back to an old policy. */
     fun syncDeviceFiles(): Boolean = synchronized(deviceFilesLock) {
@@ -143,6 +151,8 @@ class HelperHub internal constructor(
             appApk = app.applicationInfo.sourceDir,
             hasBinder = binder != null,
         )?.let { return reject(callingUid, it) }
+        // 暂停时不碰口令也不碰 Binder:助手被拒后自己退出,恢复后由看门狗按已配对的连接重起
+        if (pause.paused()) return reject(callingUid, HelperHandoff.Reject.Paused)
         val gate = nonces
         val nonce = extras?.getString(HelperHandoff.KEY_NONCE)
         // 口令不对就不碰对方给的 Binder
@@ -174,6 +184,61 @@ class HelperHub internal constructor(
             putBoolean(HelperHandoff.KEY_ACCEPTED, true)
             putString(HelperHandoff.KEY_NEXT, next)
             putBinder(HelperHandoff.KEY_TOKEN, token)
+        }
+    }
+
+    /**
+     * Attach a helper binder obtained from Shizuku's UserService.
+     * Verifies the remote identity runs as shell (2000) or root (0) and links death cleanup.
+     */
+    @Synchronized
+    fun attachShizuku(binder: IBinder): IMikaShell? {
+        // 启动前查过暂停、Binder 却在暂停之后才到:不收,调用方见 null 会解绑
+        if (pause.paused()) {
+            Log.w(TAG, "shizuku helper refused: Mika is paused")
+            return null
+        }
+        val shell = IMikaShell.Stub.asInterface(binder) ?: return null
+        val ids = runCatching { shell.identity() }.getOrNull()
+        if (ids == null || ids.size < 2 || (ids[0] != HelperHandoff.SHELL_UID && ids[0] != 0)) {
+            Log.w(TAG, "shizuku helper identity rejected: ${ids?.contentToString()}")
+            return null
+        }
+        try {
+            binder.linkToDeath(
+                {
+                    synchronized(deviceFilesLock) {
+                        if (_shell.compareAndSet(shell, null)) directoryStore.clearSync()
+                    }
+                },
+                0,
+            )
+        } catch (_: Exception) {
+            return null
+        }
+        handoffDiagnostics.clear()
+        synchronized(deviceFilesLock) {
+            directoryStore.clearSync()
+            _shell.value = shell
+        }
+        Log.i(TAG, "shizuku helper pid ${ids[1]} uid ${ids[0]} attached")
+        return shell
+    }
+
+    /** Detach the Shizuku-backed helper and release any resources it held for Mika. */
+    fun detachShizuku(shell: IMikaShell? = null) {
+        val target = synchronized(deviceFilesLock) {
+            val current = _shell.value
+            if (shell == null || current === shell) {
+                _shell.value = null
+                directoryStore.clearSync()
+                current
+            } else {
+                null
+            }
+        }
+        if (target != null) {
+            detachScope.launch { runCatching { target.releaseAll() } }
         }
     }
 

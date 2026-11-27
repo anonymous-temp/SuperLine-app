@@ -9,7 +9,7 @@ import com.superline.core.personal.drainPersonalTurns
 import com.wangzan101.mika.capsule.previewFrames
 import com.wangzan101.mika.capsule.sameFrame
 import com.wangzan101.mika.core.agent.TaskState
-import com.wangzan101.mika.core.memory.*
+import com.wangzan101.mika.core.learn.memory.*
 import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.core.model.ModelSession
 import com.superline.core.personal.PersonalConversationRow
@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -328,6 +329,24 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         scope.coroutineContext.ensureActive()
         agent.send(text)
     }
+    // Super-Line: Calls stay bound to their initiating conversation and current medical session.
+    internal suspend fun callReply(conversationId: String, text: String): String? {
+        val installation = managed ?: return null
+        installation.refreshBeforeTurn()
+        val session = installation.medicalSession() ?: return null
+        val callAgent = slot(conversationId).agent
+        val messageId = submit.withLock {
+            scope.coroutineContext.ensureActive()
+            if (!installation.isMedicalSession(session)) return null
+            callAgent.enqueueTurn(text) ?: return null
+        }
+        val answer = withTimeoutOrNull(240_000) {
+            callAgent.state.map { state -> state.messages.firstOrNull { messageId in it.replyTo } }
+                .filterNotNull().first()
+        }
+        return answer?.conversationText()?.takeIf { installation.isMedicalSession(session) }
+    }
+
     // Super-Line: The lab receipt is context from the app, never a patient turn.
     internal suspend fun recordLabOutcome(proposal: String, written: Int?) {
         val installation = managed ?: return

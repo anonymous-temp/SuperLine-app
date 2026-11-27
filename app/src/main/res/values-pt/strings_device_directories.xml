@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="device_dirs_title">Pastas do dispositivo</string>
-    <string name="device_dirs_explanation">As dicas de pasta ajudam o Super-Line a encontrar arquivos. Adicionar uma dica não concede acesso; autorize cada pasta salva separadamente.</string>
-    <string name="device_dirs_authorize">Autorizar acesso à pasta</string>
+    <string name="device_dirs_explanation">As dicas de pasta ajudam o Mika a encontrar arquivos. Adicionar uma dica não concede acesso; autorize cada pasta salva separadamente.</string>
+    <string name="device_dirs_authorize">Permitir leitura desta pasta</string>
     <string name="device_dirs_recursive">Incluir subpastas</string>
     <string name="device_dirs_not_synced">Autorização não sincronizada</string>
     <string name="device_dirs_synced">Autorização sincronizada</string>
@@ -19,13 +19,13 @@
     <string name="device_dirs_delete">Excluir dica</string>
     <string name="device_dirs_save">Salvar</string>
     <string name="device_dirs_cancel">Cancelar</string>
-    <string name="device_dirs_available">Acessível</string>
+    <string name="device_dirs_available">Somente leitura e importação</string>
     <string name="device_dirs_missing">Pasta não encontrada</string>
     <string name="device_dirs_denied">Acesso negado</string>
     <string name="device_dirs_unknown">Status indisponível</string>
     <string name="device_dirs_entry">Dicas de pasta</string>
-    <string name="device_dirs_entry_sub">Ajude o Super-Line a encontrar arquivos baixados</string>
+    <string name="device_dirs_entry_sub">Ajude o Mika a encontrar arquivos baixados</string>
     <string name="device_dirs_source_preset">Predefinida</string>
     <string name="device_dirs_source_user">Editada por você</string>
-    <string name="device_dirs_source_mika">Editada pelo Super-Line</string>
+    <string name="device_dirs_source_mika">Editada pelo Mika</string>
 </resources>

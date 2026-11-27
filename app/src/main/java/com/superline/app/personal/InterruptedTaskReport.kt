@@ -1,6 +1,6 @@
 package com.superline.app.personal
 
-import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.run.record.RunEvent
 
 /** What the patient is told about a phone task whose process died before it finished. */
 internal data class InterruptedTaskReport(val status: String, val text: String)

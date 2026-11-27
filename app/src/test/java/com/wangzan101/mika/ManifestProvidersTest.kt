@@ -64,6 +64,17 @@ class ManifestProvidersTest {
         assertEquals(0, s.getElementsByTagName("intent-filter").length)
     }
 
+    @Test
+    fun standbyRecoveryServiceOnlyAcceptsSystemJobBinding() {
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val services = doc.getElementsByTagName("service")
+        val service = (0 until services.length).map { services.item(it) as Element }
+            .single { it.getAttributeNS(androidNs, "name") == ".calls.CallStandbyRecoveryJob" }
+        assertEquals("false", service.getAttributeNS(androidNs, "exported"))
+        assertEquals("android.permission.BIND_JOB_SERVICE", service.getAttributeNS(androidNs, "permission"))
+    }
+
     /** 清单里登记的组件都按全名找得到类(搬了代码的入口留着同名的薄壳)。 */
     @Test
     fun everyComponentClassExists() {
@@ -194,10 +205,35 @@ class ManifestProvidersTest {
         })
     }
 
+    @Test fun mainActivityAcceptsSingleAndMultipleSharedFiles() {
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val activities = doc.getElementsByTagName("activity")
+        val main = (0 until activities.length).map { activities.item(it) as Element }
+            .single { it.getAttributeNS(androidNs, "name") == ".ui.MainActivity" }
+        val filters = main.getElementsByTagName("intent-filter")
+        for (actionName in listOf("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE")) {
+            val matching = (0 until filters.length).map { filters.item(it) as Element }.filter { filter ->
+                val actions = filter.getElementsByTagName("action")
+                (0 until actions.length).any { (actions.item(it) as Element).getAttributeNS(androidNs, "name") == actionName }
+            }
+            assertEquals("Expected one intent-filter for $actionName", 1, matching.size)
+            val filter = matching.single()
+            val categories = filter.getElementsByTagName("category")
+            assertTrue((0 until categories.length).any {
+                (categories.item(it) as Element).getAttributeNS(androidNs, "name") == "android.intent.category.DEFAULT"
+            })
+            val data = filter.getElementsByTagName("data")
+            assertTrue((0 until data.length).any {
+                (data.item(it) as Element).getAttributeNS(androidNs, "mimeType") == "*/*"
+            })
+        }
+    }
+
     /** 内置助手进程按这个全名启动。 */
     @Test
     fun helperEntryClassExists() {
-        val c = Class.forName(com.wangzan101.mika.core.shell.HelperHandoff.HELPER_CLASS, false, javaClass.classLoader)
+        val c = Class.forName(com.wangzan101.mika.core.device.shell.HelperHandoff.HELPER_CLASS, false, javaClass.classLoader)
         assertTrue(c.methods.any { it.name == "main" && java.lang.reflect.Modifier.isStatic(it.modifiers) })
     }
 }

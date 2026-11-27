@@ -10,7 +10,7 @@
     <string name="memory_procedures">Como fazer</string>
     <string name="memory_fact">Fatos</string>
     <string name="search">Pesquisar</string>
-    <string name="memory_unreadable">Não foi possível ler a memória anterior; ela foi separada e o Super-Line começa do zero.</string>
+    <string name="memory_unreadable">Não foi possível ler a memória anterior; ela foi separada e o Mika começa do zero.</string>
     <string name="memory_pending_n">Para revisar %1$d</string>
     <string name="memory_pending">Para revisar</string>
     <string name="memory_memory">Memória</string>
@@ -22,13 +22,13 @@
     <string name="memory_pending_title">Memória aguardando sua aprovação</string>
     <string name="memory_switches">Opções</string>
     <string name="memory_use">Usar memória</string>
-    <string name="memory_use_sub">Desativado, o Super-Line não lê nem salva memória</string>
+    <string name="memory_use_sub">Desativado, o Mika não lê nem salva memória</string>
     <string name="memory_auto">Lembrar o que eu disser</string>
     <string name="memory_auto_sub">Organizado a partir das suas próprias palavras após cada tarefa</string>
-    <string name="memory_infer">Deixar o Super-Line guardar as próprias conclusões</string>
+    <string name="memory_infer">Deixar o Mika guardar as próprias conclusões</string>
     <string name="memory_infer_sub">Quando você pedir para lembrar, também guarda as próprias conclusões, marcadas como não suas</string>
     <string name="memory_learn">Aprender com tarefas anteriores (habilidades e notas de apps)</string>
-    <string name="memory_learn_sub">O que o Super-Line aprende só é usado depois que você aceitar</string>
+    <string name="memory_learn_sub">O que o Mika aprende só é usado depois que você aceitar</string>
     <string name="memory_tasks">Lembrar tarefas anteriores</string>
     <string name="memory_tasks_sub">Guarda um pequeno resumo de cada tarefa concluída para relembrar da próxima vez</string>
     <string name="memory_tasks_title">Tarefas anteriores</string>
@@ -56,12 +56,12 @@
     <string name="skill_missing_description">Precisa de uma descrição de uma linha</string>
     <string name="skill_missing_section">Precisa de cinco seções: entrada, passos, armadilhas comuns, o que conta como concluído e quando parar e passar para você</string>
     <string name="skill_too_long">A habilidade é longa demais; no máximo 4000 caracteres</string>
-    <string name="skill_unknown_tool">Ela cita ferramentas que o Super-Line não tem</string>
+    <string name="skill_unknown_tool">Ela cita ferramentas que o Mika não tem</string>
     <string name="memory_manual">Escrita por você</string>
     <string name="date_pattern_md">d MMM</string>
     <string name="memory_said_via">Você disse em %1$s por %2$s: “%3$s”</string>
     <string name="memory_said">Você disse em %1$s: “%2$s”</string>
-    <string name="memory_inferred">Conclusão do Super-Line em %1$s, a seu pedido: “%2$s”</string>
+    <string name="memory_inferred">Conclusão do Mika em %1$s, a seu pedido: “%2$s”</string>
     <string name="verify_returned">Devolvida pela verificação</string>
     <string name="skills_drafts">Rascunhos de novas habilidades — testados depois que você aceitar</string>
     <string name="skills_accept_try">Aceitar e testar</string>
@@ -94,4 +94,10 @@
     <string name="skills_imported">Importada</string>
     <string name="skill_builtin_name">Já existe uma habilidade integrada com esse nome. Mude o nome e tente de novo.</string>
     <string name="skill_draft_pending">Já há um rascunho com esse nome esperando revisão. Resolva esse primeiro.</string>
+    <string name="market_title">Mercado de habilidades</string>
+    <string name="market_sub">Explore habilidades compartilhadas no GitHub</string>
+    <string name="market_source">Fonte das habilidades</string>
+    <string name="market_add">Adicionar para revisão</string>
+    <string name="market_network_error">Não foi possível baixar. Verifique o repositório e a conexão.</string>
+    <string name="market_invalid">O conteúdo é inválido ou mudou. Reabra o mercado para atualizar a lista.</string>
 </resources>

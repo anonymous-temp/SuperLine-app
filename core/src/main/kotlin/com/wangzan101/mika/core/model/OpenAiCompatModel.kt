@@ -44,11 +44,16 @@ class OpenAiCompatModel(
     private val reasoningEffort: String? = null,
     // Super-Line: An apparently clean EOF can still truncate a buffered tool call.
     private val allowUnterminatedBufferedSse: Boolean = true,
+    private val keySupplier: (() -> String?)? = null,
+    /** 密钥被上游拒绝(429/401/403)时带上 HTTP 状态码回调;接线处按状态决定冷却(429)还是标耗尽(401/403)。 */
+    private val onKeyRejected: ((key: String, retryAfterMs: Long?, status: Int) -> Unit)? = null,
 ) : StreamingChatModel {
     override val name: String get() = model
     private val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
     private val declaredVia = ReasoningVia.ofField(reasoningField)
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun resolveKey(): String? = keySupplier?.invoke()?.takeIf { it.isNotBlank() } ?: apiKey
 
     private companion object {
         val MARKABLE_ROLES = setOf("system", "user", "tool")
@@ -58,15 +63,17 @@ class OpenAiCompatModel(
         const val STREAM_DONE = "[DONE]"
     }
 
-    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
-        return completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools)
-    }
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+        completeOnce(system, messages, tools)
 
+    // Super-Line: The patient agent can require a structured tool in its next step.
     override suspend fun completeWithRequiredTool(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-        completeOnce(wireMessages(system, messages, tools.isNotEmpty()), tools, requireTool = true)
+        completeOnce(system, messages, tools, requireTool = true)
 
-    private suspend fun completeOnce(wire: List<JsonObject>, tools: List<ToolSpec>, requireTool: Boolean = false): ModelReply {
-        val response = HttpSupport.execute(http, request(wire, tools, stream = false, requireTool = requireTool))
+    private suspend fun completeOnce(system: String, messages: List<Message>, tools: List<ToolSpec>, requireTool: Boolean = false): ModelReply {
+        val response = requestWithKeyRotation(::resolveKey, onKeyRejected) { key ->
+            HttpSupport.execute(http, request(system, messages, tools, stream = false, key = key, requireTool = requireTool))
+        }
         val (status, retryAfter, text) = response
         if (status !in 200..299) throw mapError(status, retryAfter, text)
         // 有的兼容端点不守 OpenAI 的默认值:没让流式也照样回 SSE(本地、局域网上的自建服务常见)。按流读完再拼,别把 `data:` 当成坏 JSON。
@@ -79,18 +86,21 @@ class OpenAiCompatModel(
     override suspend fun completeStreaming(
         system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
     ): ModelReply {
-        val wire = wireMessages(system, messages, tools.isNotEmpty())
         var stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-        var response = HttpSupport.stream(http, request(wire, tools, stream = true), stream::accept)
-        if (response.status == 400 && response.body.contains("stream_options")) {
-            // 一些兼容端点能流式生成，却没有用量选项。
+        val response = requestWithKeyRotation(::resolveKey, onKeyRejected) { key ->
             stream = OpenAiStream(onText, ::parseUsage, ::thinking)
-            response = HttpSupport.stream(http, request(wire, tools, stream = true, includeUsage = false), stream::accept)
+            var raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, key = key), stream::accept)
+            if (raw.status == 400 && raw.body.contains("stream_options")) {
+                // 一些兼容端点能流式生成，却没有用量选项。
+                stream = OpenAiStream(onText, ::parseUsage, ::thinking)
+                raw = HttpSupport.stream(http, request(system, messages, tools, stream = true, includeUsage = false, key = key), stream::accept)
+            }
+            raw
         }
         val (status, retryAfter, text) = response
         if (status !in 200..299) {
             // 不支持流式传输的兼容端点仍可按原接口完成任务。
-            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(wire, tools).also {
+            if (status == 400 && text.contains("stream", ignoreCase = true)) return completeOnce(system, messages, tools).also {
                 it.parts.filterIsInstance<Part.Text>().joinToString("") { part -> part.text }.takeIf(String::isNotEmpty)?.let(onText)
             }
             throw mapError(status, retryAfter, text)
@@ -101,21 +111,20 @@ class OpenAiCompatModel(
         return stream.finish()
     }
 
-    private fun wireMessages(system: String, messages: List<Message>, replayReasoning: Boolean): List<JsonObject> {
-        // Only requests with tools replay reasoning from an earlier tool step.
-        val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
-            messages.flatMap { serialize(it, replayReasoning) }
-        val repaired = repairToolSequence(wire)
-        return if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(repaired) else repaired
-    }
-
-    private suspend fun request(
-        wire: List<JsonObject>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true, requireTool: Boolean = false,
-    ): Request {
+    private suspend fun request(system: String, messages: List<Message>, tools: List<ToolSpec>, stream: Boolean, includeUsage: Boolean = true, key: String? = resolveKey(), requireTool: Boolean = false): Request {
         val payload = buildJsonObject {
             put("model", model)
             reasoningEffort?.let { put("reasoning_effort", it) }
-            put("messages", JsonArray(wire))
+            // 思考只在带工具的请求里回传(工具调用一步接一步时要接着想);不带工具的旁路调用不需要
+            val replayReasoning = tools.isNotEmpty()
+            // 末尾每次都变的 uncached 消息不参与标记:移动的缓存标记落在它们前面
+            val stable = messages.size - messages.takeLastWhile { it.uncached }.size
+            val wire = listOf(buildJsonObject { put("role", "system"); put("content", system) }) +
+                messages.take(stable).flatMap { serialize(it, replayReasoning) }
+            val tail = messages.drop(stable).flatMap { serialize(it, replayReasoning) }
+            // Super-Line: Keep tool calls and their results paired in replayed patient transcripts.
+            val prefix = if (replayReasoning) repairToolSequence(wire) else wire
+            put("messages", JsonArray((if (capabilities.promptCaching == PromptCaching.Explicit) withCacheMarks(prefix) else prefix) + tail))
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { add(toolJson(it)) } }
             // Super-Line: The caller asked for a step that ends in a tool call.
             if (requireTool && tools.isNotEmpty()) put("tool_choice", "required")
@@ -130,7 +139,7 @@ class OpenAiCompatModel(
         return Request.Builder().url(endpoint)
             .withHeaders(headers)
             .header("Accept", if (stream) "text/event-stream" else "application/json")
-            .apply { if (!apiKey.isNullOrEmpty()) headerOrReject("Authorization", "Bearer $apiKey") }
+            .apply { if (!key.isNullOrEmpty()) headerOrReject("Authorization", "Bearer $key") }
             .postInference(InferenceProtocol.Chat, payload)
             .build()
     }
@@ -380,10 +389,11 @@ class OpenAiCompatModel(
         val miss = int(u, "prompt_cache_miss_tokens")
         val inT = int(u, "prompt_tokens") ?: if (hit != null && miss != null) hit + miss else return null
         val outT = int(u, "completion_tokens") ?: 0
-        val cached = maxOf(int(u["prompt_tokens_details"] as? JsonObject, "cached_tokens") ?: 0, hit ?: 0).coerceAtMost(inT)
+        val detail = int(u["prompt_tokens_details"] as? JsonObject, "cached_tokens")
+        val cached = maxOf(detail ?: 0, hit ?: 0).coerceAtMost(inT)
         // completion_tokens 含思考;有的服务商在 completion_tokens_details.reasoning_tokens 里单独报
         val reasoning = (int(u["completion_tokens_details"] as? JsonObject, "reasoning_tokens") ?: 0).coerceIn(0, outT)
-        return Usage(inT, outT, cached, reasoning)
+        return Usage(inT, outT, cached, reasoning, cacheReported = detail != null || hit != null)
     }
 }
 
@@ -410,8 +420,8 @@ private class OpenAiStream(
         if (data == "[DONE]") { done = true; return true }
         val root = try { json.parseToJsonElement(data).jsonObject }
         catch (e: Exception) { throw ModelError.BadResponse("流式响应不是合法 JSON", e) }
-        // 有的服务流式请求一开头就出错时回 200,在事件流里给一帧错误;说的是超长,和 400 一样按超长处理
-        root["error"]?.toString()?.let { e -> throw if (ModelHttp.saysContextTooLong(e)) ModelError.ContextTooLong() else ModelError.BadResponse(e.take(200)) }
+        // 有的服务流式请求一开头就出错时回 200,也要按错误类型接入重试与备援
+        ModelHttp.streamError(root)?.let { throw it }
         chunks++
         usageOf(root["usage"])?.let { usage = it }
         val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return false

@@ -7,7 +7,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
 import com.superline.app.confirm.LabDocuments
-import com.wangzan101.mika.ui.AttachFiles
+import com.wangzan101.mika.chat.ui.AttachFiles
 import java.io.File
 import java.io.IOException
 import java.io.InputStream

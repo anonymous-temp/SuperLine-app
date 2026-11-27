@@ -68,8 +68,8 @@
     <string name="tool_tap">نقر</string>
     <string name="tool_type">كتابة نص</string>
     <string name="tool_clear">مسح الحقل</string>
-    <string name="tool_mika_status">عرض حالة Super-Line</string>
-    <string name="tool_mika_open_screen">فتح صفحة Super-Line</string>
+    <string name="tool_mika_status">عرض حالة Mika</string>
+    <string name="tool_mika_open_screen">فتح صفحة Mika</string>
     <string name="tool_mika_open_file">فتح ملف</string>
     <string name="tool_mika_notify">إرسال إشعار</string>
     <string name="tool_mika_copy">نسخ النص</string>
@@ -80,4 +80,5 @@
     <string name="tool_mika_login_site">تسجيل الدخول إلى موقع</string>
     <string name="tool_mika_confirm_login">تأكيد تسجيل الدخول</string>
     <string name="tool_mika_favorites">المواقع المتكررة</string>
+    <string name="tool_wechat_owner">إرسال إلى WeChat الخاص بي</string>
 </resources>

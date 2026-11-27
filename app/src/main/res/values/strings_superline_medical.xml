@@ -10,4 +10,5 @@
     <string translatable="false" name="superline_medical_layer">医学助手</string>
     <string translatable="false" name="superline_medical_layer_sub">我的轨迹、我的记忆、约检查、化验单和小茵的消息</string>
     <string translatable="false" name="superline_medical_layer_server_off">医学助手现在没开通，请找工作人员</string>
+    <string name="superline_about_data_note" translatable="false">Super-Line 使用本机授权，经服务端转发模型请求。此版本的对话记忆保存在本机。</string>
 </resources>

@@ -23,8 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.res.stringResource
 import com.wangzan101.mika.R
-import com.wangzan101.mika.ui.AttachFiles
-import com.wangzan101.mika.ui.Tile
+import com.wangzan101.mika.chat.ui.AttachFiles
 import com.wangzan101.mika.ui.theme.MikaIcons
 
 internal data class ComposerPickers(val camera: () -> Unit, val album: () -> Unit, val files: () -> Unit)
@@ -93,8 +92,8 @@ internal fun ComposerAttachmentTiles(onCamera: () -> Unit, onAlbum: () -> Unit, 
         Modifier.fillMaxWidth().padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Tile(MikaIcons.PhotoCamera, stringResource(R.string.attach_camera), patientStyle = true, onClick = onCamera)
-        Tile(MikaIcons.Photo, stringResource(R.string.attach_album), patientStyle = true, onClick = onAlbum)
-        Tile(MikaIcons.Paperclip, stringResource(R.string.attach_files), patientStyle = true, onClick = onFile)
+        ComposerButton(MikaIcons.PhotoCamera, stringResource(R.string.attach_camera), onClick = onCamera)
+        ComposerButton(MikaIcons.Photo, stringResource(R.string.attach_album), onClick = onAlbum)
+        ComposerButton(MikaIcons.Paperclip, stringResource(R.string.attach_files), onClick = onFile)
     }
 }

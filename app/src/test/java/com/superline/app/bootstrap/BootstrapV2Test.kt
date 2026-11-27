@@ -1,10 +1,10 @@
 package com.superline.app.bootstrap
 
 import com.superline.app.net.SuperlineClient
-import com.wangzan101.mika.core.knowledge.GuideCatalog
-import com.wangzan101.mika.core.knowledge.GuideInfo
-import com.wangzan101.mika.core.knowledge.GuideView
-import com.wangzan101.mika.core.skills.PluginSkills
+import com.wangzan101.mika.core.learn.knowledge.GuideCatalog
+import com.wangzan101.mika.core.learn.knowledge.GuideInfo
+import com.wangzan101.mika.core.learn.knowledge.GuideView
+import com.wangzan101.mika.core.learn.skills.PluginSkills
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse

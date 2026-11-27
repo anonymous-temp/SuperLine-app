@@ -1,6 +1,8 @@
 package com.wangzan101.mika.ui
 
 import com.superline.core.personal.PersonalConversationRow
+import com.wangzan101.mika.chat.ui.DrawerConversation
+import com.wangzan101.mika.chat.ui.conversationTime
 
 /** Drawer rows for the conversations with 小茵 carry this prefix on their id, so the drawer's shared callbacks can tell them apart. */
 internal const val XIAOYIN_ROW_PREFIX = "xy:"

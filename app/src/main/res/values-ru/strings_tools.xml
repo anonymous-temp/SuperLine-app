@@ -68,8 +68,8 @@
     <string name="tool_tap">Нажать</string>
     <string name="tool_type">Ввести текст</string>
     <string name="tool_clear">Очистить поле</string>
-    <string name="tool_mika_status">Состояние Super-Line</string>
-    <string name="tool_mika_open_screen">Открыть страницу Super-Line</string>
+    <string name="tool_mika_status">Состояние Mika</string>
+    <string name="tool_mika_open_screen">Открыть страницу Mika</string>
     <string name="tool_mika_open_file">Открыть файл</string>
     <string name="tool_mika_notify">Отправить уведомление</string>
     <string name="tool_mika_copy">Скопировать текст</string>
@@ -80,4 +80,5 @@
     <string name="tool_mika_login_site">Войти на сайт</string>
     <string name="tool_mika_confirm_login">Подтвердить вход</string>
     <string name="tool_mika_favorites">Частые сайты</string>
+    <string name="tool_wechat_owner">Отправить в мой WeChat</string>
 </resources>

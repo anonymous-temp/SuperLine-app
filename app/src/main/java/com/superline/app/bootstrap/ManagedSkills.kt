@@ -1,9 +1,9 @@
 package com.superline.app.bootstrap
 
-import com.wangzan101.mika.core.knowledge.FrontMatter
-import com.wangzan101.mika.core.knowledge.GuideInfo
-import com.wangzan101.mika.core.skills.PLUGIN_KIND
-import com.wangzan101.mika.core.skills.PluginSkills
+import com.wangzan101.mika.core.learn.knowledge.FrontMatter
+import com.wangzan101.mika.core.learn.knowledge.GuideInfo
+import com.wangzan101.mika.core.learn.skills.PLUGIN_KIND
+import com.wangzan101.mika.core.learn.skills.PluginSkills
 
 /** Install bootstrap skills as read-only Mika guides alongside local plugins. */
 internal class ManagedSkills(

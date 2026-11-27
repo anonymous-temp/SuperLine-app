@@ -38,7 +38,14 @@ import com.wangzan101.mika.settings.McpServerConfig
 import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
-import com.wangzan101.mika.ui.OnboardingState
+import com.wangzan101.mika.settings.configFor
+import com.wangzan101.mika.settings.connect
+import com.wangzan101.mika.settings.hasKey
+import com.wangzan101.mika.settings.load
+import com.wangzan101.mika.settings.modelFor
+import com.wangzan101.mika.settings.providerKey
+import com.wangzan101.mika.settings.removeProvider
+import com.wangzan101.mika.setup.ui.OnboardingState
 import java.security.MessageDigest
 
 class ManagedInstallation(private val app: MikaApp) {
@@ -130,7 +137,7 @@ class ManagedInstallation(private val app: MikaApp) {
         app.providers.providerKey(ManagedSettings.PROVIDER_ID)
     }
 
-    internal fun skills(plugins: com.wangzan101.mika.core.skills.PluginSkills) =
+    internal fun skills(plugins: com.wangzan101.mika.core.learn.skills.PluginSkills) =
         ManagedSkills({ medicalEnabled.value }, { config?.medicalLayer?.skills.orEmpty() }, plugins)
 
     fun model() = app.providers.modelFor(ModelRole.Main)

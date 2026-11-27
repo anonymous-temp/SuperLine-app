@@ -62,6 +62,8 @@ data class PersonalMessage(
     // on the patient message that opened it, the calls of an act-check on the reply it acted on. They are replayed to the
     // model in later turns and kept out of the chat bubble, the turn outbox and memory.
     val toolCalls: List<PersonalToolRecord> = emptyList(),
+    // Super-Line: Deliver a call reply only to the utterance batch that produced it.
+    val replyTo: Set<String> = emptySet(),
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
     fun conversationText(): String = if (role == "assistant") stripReplyMetadata(text) else text
@@ -275,12 +277,18 @@ class PersonalAgent(
     }
 
     fun send(text: String) {
+        enqueueTurn(text)
+    }
+
+    fun enqueueTurn(text: String): String? {
         // Super-Line: Never persist confirmation-shaped credentials from pasted input.
         val clean = text.trim().let { if (serverMemory == null) it else safeConfirmationText(it) }
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) return null
         if (clean.length > 30_000) throw PersonalSystemException("message_long", "这条消息太长，请分成几段发送。")
-        store.update { it.copy(messages = it.messages + entry("user", clean, handled = false)) }
+        val message = entry("user", clean, handled = false)
+        store.update { it.copy(messages = it.messages + message) }
         wake.trySend(Unit)
+        return message.id
     }
 
     // Super-Line: Persist a trusted lab receipt separately from patient messages and memory writes.
@@ -535,7 +543,8 @@ class PersonalAgent(
                     val text = visible(raw)
                     if (text.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
-                    val answer = entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList())
+                    val answer = entry("assistant", text, serverTime = serverTime)
+                        .copy(cardIds = cards.toList(), replyTo = attemptedIds.toSet())
                     // Super-Line: A turn is delivered only for the patient it started with.
                     val owner = turnOwner().takeIf { it == ownerAtStart }
                     store.update { completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null, memoryEdit = memoryEdit) }
@@ -669,7 +678,7 @@ class PersonalAgent(
             if (completed && !acted) return
             if (promptContext != null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
             store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
-                error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value)) }
+                error = true, systemType = "timeout", serverTime = serverTime).copy(cardIds = _pendingCards.value, replyTo = attemptedIds.toSet())) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -684,7 +693,7 @@ class PersonalAgent(
                 }
             } else e.message ?: "没回上，等一会儿再发一次。"
             store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
-                systemType = if (managedFailure) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value)) }
+                systemType = if (managedFailure) null else (e as? PersonalSystemException)?.systemType ?: if (e.message == null) "reply_failed" else null).copy(cardIds = _pendingCards.value, replyTo = attemptedIds.toSet())) }
         } finally {
             _pendingCards.value = emptyList()
             _preview.value = ""

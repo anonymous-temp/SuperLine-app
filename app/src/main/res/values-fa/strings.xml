@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string name="a11y_service_description">این مجوز سیستم به Super-Line اجازه می‌دهد محتوای هر صفحه را بخواند و با آن کار کند. Super-Line از این مجوز فقط در صفحهٔ مجازی خودش برای انجام کارهایی که به آن می‌سپارید استفاده می‌کند و تنها وقتی کاری را در صفحهٔ اصلی به آن بسپارید، روی آن صفحه عمل می‌کند.</string>
+    <string name="a11y_service_description">این مجوز سیستم به میکا اجازه می‌دهد محتوای هر صفحه را بخواند و با آن کار کند. میکا از این مجوز فقط در صفحهٔ مجازی خودش برای انجام کارهایی که به آن می‌سپارید استفاده می‌کند و تنها وقتی کاری را در صفحهٔ اصلی به آن بسپارید، روی آن صفحه عمل می‌کند.</string>
     <string name="channel_attention">به توجه شما نیاز دارد</string>
     <string name="takeover_title">به توجه شما نیاز دارد</string>
     <string name="takeover_title_reason">به توجه شما نیاز دارد: %1$s</string>
@@ -13,15 +13,15 @@
     <string name="takeover_handed_over_hint">برنامه اکنون در صفحهٔ اصلی شما باز است. پس از پایان کار روی «تمام شد» بزنید؛ اگر خودتان همهٔ کار را انجام داده‌اید، «خودم انجام دادم» را انتخاب کنید.</string>
     <string name="takeover_web_busy">ورود به یک وب‌سایت در تنظیمات باز است. ابتدا در آنجا روی «تمام شد» و سپس روی «خودم انجام می‌دهم» بزنید.</string>
     <string name="takeover_move_to_main_failed">انتقال برنامه به صفحهٔ اصلی ممکن نشد. برای تلاش دوباره روی «خودم انجام می‌دهم» بزنید.</string>
-    <string name="takeover_move_back_failed">بازگرداندن برنامه به صفحهٔ Super-Line ممکن نشد. دوباره تلاش کنید.</string>
+    <string name="takeover_move_back_failed">بازگرداندن برنامه به صفحهٔ میکا ممکن نشد. دوباره تلاش کنید.</string>
     <string name="action_take_over">خودم انجام می‌دهم</string>
     <string name="action_hand_back">تمام شد</string>
     <string name="action_finished_myself">خودم انجام دادم</string>
     <string name="action_skip">رد کردن</string>
     <string name="action_cancel_task">لغو کار</string>
     <string name="input_title">به پاسخ شما نیاز دارد</string>
-    <string name="no_answer_note">اگر تا %1$d دقیقه پاسخی ندهید، Super-Line بدون پاسخ ادامه می‌دهد.</string>
-    <string name="input_too_late">دیر شد: پس از %1$d دقیقه Super-Line بدون پاسخ ادامه داد.</string>
+    <string name="no_answer_note">اگر تا %1$d دقیقه پاسخی ندهید، میکا بدون پاسخ ادامه می‌دهد.</string>
+    <string name="input_too_late">دیر شد: پس از %1$d دقیقه میکا بدون پاسخ ادامه داد.</string>
     <string name="action_approve">تأیید</string>
     <string name="action_decline">رد کردن</string>
     <string name="confirmation_locked_hint">برای دیدن گیرنده و محتوا، قفل را باز کنید</string>
@@ -70,8 +70,9 @@
     <string name="speech_doubao_plan">صورتحساب</string>
     <string name="speech_doubao_duration_note">محاسبهٔ هزینه بر اساس مدت تشخیص</string>
     <string name="speech_doubao_concurrent_note">محاسبهٔ هزینه بر اساس اتصال‌های هم‌زمان</string>
-    <string name="speech_funasr_model">Fun-ASR (میزبانی شخصی)</string>
-    <string name="speech_funasr_setup_hint">کلمات هنگام صحبت نمایش داده می‌شوند و سرور بلادرنگ Fun-ASR که خودتان اجرا می‌کنید (فایل serve_realtime_ws.py از پروژهٔ Fun-ASR)، معمولاً در شبکهٔ محلی، آن‌ها را تشخیص می‌دهد. حساب یا کلید لازم نیست.</string>
+    <string name="speech_funasr_model">Qwen (میزبانی شخصی)</string>
+    <string name="speech_funasr_setup_hint">کلمات هنگام صحبت نمایش داده می‌شوند و سرور بلادرنگی که خودتان اجرا می‌کنید، معمولاً در شبکهٔ محلی، آن‌ها را تشخیص می‌دهد. حساب یا کلید لازم نیست. از Fun-ASR-Nano و Qwen3-ASR پشتیبانی می‌کند.</string>
+    <string name="speech_funasr_deploy_guide">راهنمای استقرار</string>
     <string name="speech_funasr_server">سرور</string>
     <string name="speech_funasr_address">نشانی</string>
     <string name="speech_funasr_enter_address">مثلاً 192.168.1.10:10095</string>
@@ -93,7 +94,7 @@
     <string name="speech_live_auth">سرویس کلید را رد کرد. کلید و تعلق آن به منطقهٔ انتخاب‌شده را بررسی کنید.</string>
     <string name="speech_live_refused">سرویس درخواست را رد کرد (%1$s).</string>
     <string name="speech_live_unreachable">اتصال به سرویس ممکن نشد. نشانی و فعال بودن سرویس را بررسی کنید.</string>
-    <string name="speech_funasr_service">تشخیص گفتار بلادرنگ Fun-ASR</string>
+    <string name="speech_funasr_service">تشخیص گفتار بلادرنگ Qwen</string>
     <string name="speech_funasr_choose_note">سرور با میزبانی شخصی یا Alibaba Cloud Bailian</string>
     <string name="speech_funasr_tab_local">میزبانی شخصی</string>
     <string name="speech_bailian_tab">Bailian · %1$s</string>
@@ -128,7 +129,7 @@
     <string name="terminal_close_confirm">بستن</string>
     <string name="terminal_retry">باز کردن دوباره</string>
     <string name="terminal_stop">توقف</string>
-    <string name="terminal_task_running">Super-Line در همین فضای کاری در حال کار است؛ تغییرات هر دو طرف ممکن است تداخل ایجاد کند.</string>
+    <string name="terminal_task_running">میکا در همین فضای کاری در حال کار است؛ تغییرات هر دو طرف ممکن است تداخل ایجاد کند.</string>
     <string name="terminal_copy_all">کپی همه</string>
     <string name="terminal_copied">کپی شد</string>
     <string name="personal_replay_title">صفحه تلفن</string>
@@ -141,4 +142,25 @@
     <string name="personal_replay_pause">مکث</string>
     <string name="personal_replay_play">پخش</string>
     <string name="personal_replay_return_live">بازگشت به پخش زنده</string>
+    <string name="drawer_projects">پروژه‌ها</string>
+    <string name="drawer_new_project">پروژه جدید</string>
+    <string name="drawer_project_new_title">پروژه جدید</string>
+    <string name="drawer_project_name_hint">نام پروژه</string>
+    <string name="drawer_project_rename_title">تغییر نام پروژه</string>
+    <string name="drawer_project_new_chat">گفت‌وگوی جدید در پروژه</string>
+    <string name="drawer_project_empty">هنوز گفت‌وگویی نیست</string>
+    <string name="drawer_project_delete_title">این پروژه حذف شود؟</string>
+    <string name="drawer_project_delete_body">تمام گفت‌وگوها و فایل‌های فضای کاری مشترک در «%1$s» حذف می‌شوند و قابل بازیابی نیستند.</string>
+    <string name="drawer_project_actions">عملیات پروژه</string>
+    <string name="chat_project_shared">پروژه</string>
+    <string name="desk_report_line">%1$s: %2$s</string>
+    <string name="desk_report_started">شروع شد</string>
+    <string name="desk_report_needs_answer">از شما می‌پرسد: %1$s</string>
+    <string name="desk_report_needs_confirm">به تأیید شما روی گوشی نیاز دارد</string>
+    <string name="desk_report_needs_takeover">لازم است کنترل را روی گوشی به دست بگیرید</string>
+    <string name="desk_report_needs_prerequisite">برای ادامه باید کاری را روی گوشی انجام دهید</string>
+    <string name="desk_report_succeeded">انجام شد: %1$s</string>
+    <string name="desk_report_failed">انجام نشد: %1$s</string>
+    <string name="desk_report_cancelled">لغو شد</string>
+    <string name="desk_task_not_started">کار شروع نشد. Mika را باز کنید و دوباره امتحان کنید.</string>
 </resources>
