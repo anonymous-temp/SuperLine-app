@@ -45,6 +45,7 @@ class ManagedInstallation(private val app: MikaApp) {
     internal val token = InstallationBearer.get(app)
     private val baseUrl = BuildConfig.SUPERLINE_BASE_URL
     private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
+    internal val account = client?.let { InstallationAccount(app, it, token) }
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
     private val installationScope = scopeOf(baseUrl, token)
     private val layer = MedicalLayerState(enabled, prefs.getBoolean("medical_layer_enabled", true)) { value ->
@@ -100,6 +101,7 @@ class ManagedInstallation(private val app: MikaApp) {
     internal fun start() {
         val bootstrap = coordinator ?: return
         managedScope.launch {
+            account?.ready?.first { it }
             bootstrap.ensureReady()
             while (currentCoroutineContext().isActive) {
                 val state = bootstrap.state.value

@@ -1,0 +1,215 @@
+package com.superline.app.bootstrap
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import com.superline.app.net.SuperlineHttpError
+import com.superline.app.personal.XiaoyinAvatar
+import com.wangzan101.mika.ui.components.ButtonKind
+import com.wangzan101.mika.ui.components.MikaButton
+import com.wangzan101.mika.ui.components.MikaDialog
+import com.wangzan101.mika.ui.components.PageBackground
+import com.wangzan101.mika.ui.components.PageScaffold
+import com.wangzan101.mika.ui.theme.MikaSpace
+import com.wangzan101.mika.ui.theme.MikaTheme
+import com.wangzan101.mika.ui.theme.MikaType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun AccountEntry(account: InstallationAccount) {
+    val scope = rememberCoroutineScope()
+    var recovering by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun submit(fromCode: Boolean) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                if (account.deletionPending) account.delete()
+                else account.connect(code.takeIf { fromCode })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = if (account.deletionPending) "还没确认删除完成，请重试。"
+                else accountMessage(e, fromCode)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(account) { if (account.deletionPending) submit(false) }
+    BackHandler(recovering) {
+        if (!busy) {
+            recovering = false
+            code = ""
+            error = null
+        }
+    }
+    PageBackground {
+        Column(
+            Modifier.fillMaxSize().systemBarsPadding().padding(MikaSpace.Page),
+            verticalArrangement = Arrangement.spacedBy(MikaSpace.S16, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            XiaoyinAvatar(96.dp)
+            Text(
+                when {
+                    account.deletionPending -> "删除账号数据"
+                    recovering -> "用恢复码找回"
+                    else -> "你好，我是小茵"
+                },
+                style = MikaType.Title,
+                color = MikaTheme.colors.ink,
+            )
+            if (recovering) {
+                Text("找回后，原设备将退出账号。", color = MikaTheme.colors.ink2)
+                OutlinedTextField(
+                    value = code, onValueChange = { code = it.take(80); error = null },
+                    modifier = Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+                    label = { Text("恢复码") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                )
+            }
+            error?.let { Text(it, color = MikaTheme.colors.ink) }
+            if (busy) PatientLoadingDots()
+            else MikaButton(
+                when {
+                    account.deletionPending -> "重试"
+                    recovering -> "找回账号"
+                    else -> "开始使用"
+                },
+                { submit(recovering) },
+                enabled = !recovering || code.isNotBlank(),
+            )
+            if (!account.deletionPending && !busy) {
+                MikaButton(
+                    if (recovering) "返回" else "已有账号？用恢复码找回",
+                    {
+                        recovering = !recovering
+                        code = ""
+                        error = null
+                    },
+                    kind = ButtonKind.Text,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var confirm by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var retryDelete by remember { mutableStateOf(false) }
+
+    suspend fun loadCode() {
+        loading = true
+        error = null
+        try {
+            code = account.recoveryCode()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = accountMessage(e)
+        } finally {
+            loading = false
+        }
+    }
+
+    LaunchedEffect(account) { loadCode() }
+    BackHandler(deleting) {}
+    PageScaffold(title = "账号与恢复", onBack = { if (!deleting) onBack() }) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(MikaSpace.S16),
+        ) {
+            if (!retryDelete && !deleting) {
+                Text("恢复码", style = MikaType.Title, color = MikaTheme.colors.ink)
+                Text("换手机时，用最新的恢复码找回账号。", color = MikaTheme.colors.ink2)
+                if (loading) PatientLoadingDots()
+                code?.let { displayed ->
+                    Text(displayed, style = MikaType.Title, color = MikaTheme.colors.ink)
+                    MikaButton("复制恢复码", {
+                        val clip = ClipData.newPlainText("恢复码", displayed)
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                        }
+                        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                        Toast.makeText(app, "已复制", Toast.LENGTH_SHORT).show()
+                    }, kind = ButtonKind.Secondary)
+                }
+                if (code == null && !loading) MikaButton("重试", { scope.launch { loadCode() } }, kind = ButtonKind.Text)
+            }
+            error?.let { Text(it, color = MikaTheme.colors.ink) }
+            if (deleting) Text("正在删除账号数据…", color = MikaTheme.colors.ink)
+            else MikaButton(if (retryDelete) "重试删除" else "删除我的全部数据", { confirm = true }, kind = ButtonKind.Text)
+        }
+    }
+    if (confirm) MikaDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("删除我的全部数据？") },
+        text = { Text("账号、记录和本机应用数据将被删除，无法恢复。删除后可重新打开 Super-Line。") },
+        dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
+        confirmButton = {
+            TextButton({
+                confirm = false
+                deleting = true
+                error = null
+                scope.launch {
+                    try {
+                        account.delete()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        error = "还没确认删除完成，请重试。"
+                        retryDelete = true
+                    } finally {
+                        deleting = false
+                    }
+                }
+            }) { Text("确认删除") }
+        },
+    )
+}
+
+private fun accountMessage(error: Exception, recovery: Boolean = false): String = when ((error as? SuperlineHttpError)?.status) {
+    401 -> if (recovery) "恢复码无效或已失效，请检查后再试。" else "此设备的账号已退出。"
+    409 -> "此设备已有账号，请返回开始使用。"
+    429 -> "尝试次数过多，请稍后再试。"
+    503 -> "服务暂时不可用，请稍后再试。"
+    else -> "连接失败，请检查网络后重试。"
+}

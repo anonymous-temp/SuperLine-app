@@ -2,13 +2,21 @@ package com.superline.app.bootstrap
 
 import android.content.Context
 import com.wangzan101.mika.BuildConfig
+import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-/** The private distribution grant can enroll an installation. Only its local bearer reads its record. */
+/** Generate a per-installation bearer while retaining the R18 credential on private builds. */
 internal object InstallationBearer {
     @Synchronized fun get(context: Context): String {
+        if (BuildConfig.SUPERLINE_OPEN_ENROLLMENT) {
+            val prefs = context.getSharedPreferences("superline-device", Context.MODE_PRIVATE)
+            return prefs.getString("bearer", null) ?: ("sl2." + ByteArray(32).also(SecureRandom()::nextBytes)
+                .joinToString("") { "%02x".format(it) }).also {
+                check(prefs.edit().putString("bearer", it).commit())
+            }
+        }
         val grant = BuildConfig.SUPERLINE_DEVICE_TOKEN
         if (!grant.startsWith("enroll_")) return grant
         val prefs = context.getSharedPreferences("superline-device", Context.MODE_PRIVATE)

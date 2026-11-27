@@ -1,6 +1,7 @@
 package com.wangzan101.mika.ui
 
 import com.wangzan101.mika.R
+import com.superline.app.bootstrap.AccountSettings
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.i18n.trPlural
 import androidx.compose.ui.res.pluralStringResource
@@ -73,7 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 设置里能进入的子页面;[Home] 是设置首页,[Advanced] 集中放置连接、维护和工程能力。 */
-private enum class SettingsPage { Home, Advanced, AppAccess, SmsLogin, PhoneOps, Calls, Wechat, DuringWork, Capsule, Language, Notifications, Recommendations, Sandbox, Plugins, Recovery, SelfCheck, ComputerAccess, McpServers, Root, Developer, DeviceDirectories, RunStats, Proactive }
+private enum class SettingsPage { Home, SuperlineAccount, Advanced, AppAccess, SmsLogin, PhoneOps, Calls, Wechat, DuringWork, Capsule, Language, Notifications, Recommendations, Sandbox, Plugins, Recovery, SelfCheck, ComputerAccess, McpServers, Root, Developer, DeviceDirectories, RunStats, Proactive }
 
 /**
  * 设置页:总状态卡 + 常用 / 我的数据 / 其他。高级与其他只增加一层,各子页返回来时的页面。
@@ -122,6 +123,9 @@ fun SettingsScreen(
 
     // 并行任务的上限只在实验开关 parallelTasks 打开时出现;设备能力按此刻算,第二块屏建失败过就按失败算
     val context = LocalContext.current
+    val account = remember {
+        (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation.account?.takeIf { it.supported }
+    }
     val recommendedTasks = remember { (context.applicationContext as com.wangzan101.mika.MikaApp).recommendedTasks }
     val root = remember { com.wangzan101.mika.cap.phone.PhoneServices.of(context).shellManager.root }
     val rootState by root.state.collectAsState()
@@ -230,6 +234,7 @@ fun SettingsScreen(
             autoArchiveDays = autoArchiveDays,
             onOpenAutoArchive = { editingAutoArchive = true },
             onOpenMemory = onOpenMemory,
+            onOpenAccount = account?.let { { page = SettingsPage.SuperlineAccount } },
             onOpenSkills = onOpenSkills,
             onOpenRecommendations = { page = SettingsPage.Recommendations },
             onOpenAdvanced = { page = SettingsPage.Advanced },
@@ -239,6 +244,7 @@ fun SettingsScreen(
             onOpenPlans = onOpenPlans,
             versionName = BuildConfig.VERSION_NAME, updateVersion = updateVersion, onOpenAbout = onOpenAbout,
         )
+        SettingsPage.SuperlineAccount -> account?.let { AccountSettings(it, onBack = toHome) }
         SettingsPage.Advanced -> AdvancedSettingsContent(
             proxy = proxy, proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
             webSearch = webSearch, onOpenWebSearch = { editingSearch = true },
@@ -463,6 +469,7 @@ fun SettingsContent(
     language: AppLanguage = AppLanguage.System,
     onOpenLanguage: () -> Unit = {},
     onOpenMemory: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
     onOpenSkills: (() -> Unit)? = null,
     onOpenRecommendations: () -> Unit = {},
     onOpenAdvanced: () -> Unit = {},
@@ -550,19 +557,22 @@ fun SettingsContent(
         run {
         GroupLabel(stringResource(R.string.settings_data))
         GroupCard {
+            onOpenAccount?.let {
+                ListRow(MikaIcons.Shield, "账号与恢复", first = true, onClick = it) { RowChevron() }
+            }
             onOpenMemory?.let {
                 ListRow(MikaIcons.Heart, if (patientHome) "我的记忆" else stringResource(R.string.memory_and_skills),
-                    if (patientHome) null else stringResource(R.string.settings_memory_sub), first = true, onClick = it) { RowChevron() }
+                    if (patientHome) null else stringResource(R.string.settings_memory_sub), first = onOpenAccount == null, onClick = it) { RowChevron() }
             }
             onOpenSkills?.takeIf { patientHome }?.let {
-                ListRow(MikaIcons.Spark, "技能", null, first = onOpenMemory == null, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Spark, "技能", null, first = onOpenAccount == null && onOpenMemory == null, onClick = it) { RowChevron() }
             }
             run {
             ListRow(
                 MikaIcons.Archive,
                 stringResource(R.string.settings_auto_archive),
                 stringResource(R.string.settings_auto_archive_sub),
-                first = onOpenMemory == null && onOpenSkills == null,
+                first = onOpenAccount == null && onOpenMemory == null && onOpenSkills == null,
                 onClick = onOpenAutoArchive,
             ) {
                 RowValue(
