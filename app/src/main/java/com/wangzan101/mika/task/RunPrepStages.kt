@@ -203,7 +203,11 @@ internal suspend fun TaskRun.assemblePrompt(a: RunAssembly, priorTurns: List<Tur
     // Super-Line: Medical tasks use the installed assistant identity and prompt clock.
     val managedPrompt = (service.application as MikaApp).managedInstallation.promptContext()?.takeIf { medicalRun }
     val promptWithPersona = if (managedPrompt != null) {
-        SystemPrompt.managedIdentity(managedPrompt.identity + "\n以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。")
+        SystemPrompt.managedIdentity(managedPrompt.identity + "\n" + """
+            以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。
+            手机工具返回 app_in_use_by_user 时，如果只需用户关闭正在使用的 App，就用 ask_user 问用户是否已关闭，再等回答后重试。
+            登录、付款等需要用户在 App 内亲自操作的情况仍用 hand_to_user。
+        """.trimIndent())
     } else SystemPrompt.withPersona(SystemPrompt.identity(assistant), personaLayer)
     val basePrompt = SystemPrompt.withLanguage(promptWithPersona, appLang.tag)
     // 这一轮用了人格:拼出了人格层,或者只改了称呼;两样都没有就不记
