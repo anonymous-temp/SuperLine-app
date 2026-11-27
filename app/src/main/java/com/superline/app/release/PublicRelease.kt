@@ -63,6 +63,8 @@ internal class PublicRelease(context: Context, private val client: SuperlineClie
         runCatching { json.decodeFromString<ReleaseManifest>(raw) }.getOrNull()
     })
     val manifest = _manifest.asStateFlow()
+    private val _legalVersion = MutableStateFlow(_manifest.value?.legalVersion)
+    val legalVersion = _legalVersion.asStateFlow()
     private val _accepted = MutableStateFlow(prefs.getString("accepted_legal_version", null))
     val accepted = _accepted.asStateFlow()
     private val _checking = MutableStateFlow(false)
@@ -84,18 +86,21 @@ internal class PublicRelease(context: Context, private val client: SuperlineClie
         _checking.value = true
         try {
             val raw = client.releaseManifest()
-            val next = json.decodeFromString<ReleaseManifest>(raw.toString())
+            val next = json.decodeFromJsonElement(ReleaseManifest.serializer(), raw)
             val validated = next.copy(url = client.downloadUrl(next.url))
             prefs.edit().putString("manifest", json.encodeToString(ReleaseManifest.serializer(), validated)).apply()
             if (manual) _dismissedUpdate.value = null
             _manifest.value = validated
+            _legalVersion.value = validated.legalVersion
             validated
         } finally {
             _checking.value = false
         }
     }
 
-    suspend fun currentLegalVersion() = client.legalVersion()
+    suspend fun currentLegalVersion() = checkLock.withLock {
+        client.legalVersion().also { _legalVersion.value = it }
+    }
     suspend fun legalHtml(document: LegalDocument) = client.legalHtml(document.path)
 
     fun accept(version: String) {

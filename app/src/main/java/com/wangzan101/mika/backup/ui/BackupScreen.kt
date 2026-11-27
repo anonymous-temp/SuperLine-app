@@ -161,7 +161,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 MikaIcons.Download, stringResource(R.string.backup_export),
                 first = true, onClick = {
                     if (!busy) {
-                        val name = "mika-backup-${BuildConfig.VERSION_NAME}-${LocalDate.now()}.zip"
+                        val name = "${com.superline.app.Product.installedName.lowercase(java.util.Locale.ROOT)}-backup-${BuildConfig.VERSION_NAME}-${LocalDate.now()}.zip"
                         exportLauncher.launch(name)
                     }
                 },

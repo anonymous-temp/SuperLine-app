@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -66,7 +69,9 @@ internal fun ConsentCheckbox(
 ) {
     val styles = TextLinkStyles(style = SpanStyle(color = MikaTheme.colors.accent, textDecoration = TextDecoration.Underline))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChecked, enabled = enabled)
+        Checkbox(checked, onChecked, enabled = enabled, modifier = Modifier.semantics {
+            contentDescription = "我已阅读并同意用户协议和隐私政策"
+        })
         Text(buildAnnotatedString {
             append("我已阅读并同意")
             withLink(LinkAnnotation.Clickable("terms", styles) { onOpen(LegalDocument.Terms) }) { append("《用户协议》") }
@@ -124,17 +129,21 @@ internal fun LegalViewer(release: PublicRelease, document: LegalDocument, onClos
 @Composable
 internal fun ReleaseNotices(release: PublicRelease, accountReady: Boolean) {
     val manifest by release.manifest.collectAsState()
+    val currentLegalVersion by release.legalVersion.collectAsState()
     val accepted by release.accepted.collectAsState()
     val dismissedUpdate by release.dismissedUpdate.collectAsState()
     val deferredLegal by release.deferredLegal.collectAsState()
-    val current = manifest ?: return
-    val needsUpdate = current.updateFor(BuildConfig.VERSION_CODE)
-    if (needsUpdate == UpdateNeed.Required ||
-        (needsUpdate == UpdateNeed.Available && dismissedUpdate != current.versionCode)
+    val current = manifest
+    val needsUpdate = current?.updateFor(BuildConfig.VERSION_CODE)
+    if (current != null && (needsUpdate == UpdateNeed.Required ||
+            (needsUpdate == UpdateNeed.Available && dismissedUpdate != current.versionCode))
     ) {
         UpdateDialog(current, required = needsUpdate == UpdateNeed.Required) { release.dismissUpdate(current.versionCode) }
-    } else if (accountReady && accepted != current.legalVersion && deferredLegal != current.legalVersion) {
-        LegalConsentDialog(release, current.legalVersion)
+        return
+    }
+    val legalVersion = currentLegalVersion ?: return
+    if (accountReady && accepted != legalVersion && deferredLegal != legalVersion) {
+        key(legalVersion) { LegalConsentDialog(release, legalVersion) }
     }
 }
 
