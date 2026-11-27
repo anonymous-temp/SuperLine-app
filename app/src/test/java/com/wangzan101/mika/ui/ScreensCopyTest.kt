@@ -39,7 +39,7 @@ class ScreensCopyTest {
 
     /** 每种状态都有一句;等着的、要你动手的和真在干活的分得开。 */
     @Test fun everyStateHasALabel() {
-        assertEquals("正在办", ScreensCopy.state(TaskState.Running(1, "点了一下")))
+        assertEquals("正在执行", ScreensCopy.state(TaskState.Running(1, "点了一下")))
         assertEquals("任务完成", ScreensCopy.state(TaskState.Succeeded("好了")))
         assertEquals("任务没有完成", ScreensCopy.state(TaskState.Failed("出错了", FailKind.Model)))
         assertEquals("任务已停止", ScreensCopy.state(TaskState.Cancelled))

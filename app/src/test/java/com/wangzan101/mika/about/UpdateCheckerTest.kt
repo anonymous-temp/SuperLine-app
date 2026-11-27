@@ -69,7 +69,7 @@ class UpdateCheckerTest {
         assertEquals(listOf("/api"), hits)
         val req = server.takeRequest()
         assertEquals("application/vnd.github+json", req.getHeader("Accept"))
-        assertTrue(req.getHeader("User-Agent")!!.startsWith("Super-Line/"))
+        assertTrue(req.getHeader("User-Agent")!!.startsWith("Mika/"))
     }
 
     @Test

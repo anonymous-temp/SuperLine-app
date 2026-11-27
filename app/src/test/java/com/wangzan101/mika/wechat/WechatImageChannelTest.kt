@@ -96,7 +96,7 @@ class WechatImageChannelTest {
             channel.start(ChannelInputSink { inputs += it as ChannelInput.Text })
             server.enqueue(json("""{"msgs":[{"message_id":1,"from_user_id":"owner","message_type":1,"item_list":[
                 {"type":1,"text_item":{"text":"看看这张图"},"ref_msg":{"message_item":{
-                    "type":2,"image_item":{"media":{"full_url":"${server.url("/picture")}"}}}}}]}]}"""))
+                    "type":2,"image_item":{"media":{"full_url":"${server.loopbackUrl("/picture")}"}}}}}]}]}"""))
             server.enqueue(MockResponse().setBody(okio.Buffer().write(png)))
             channel.pollOnce()
             val message = AttachmentLines.parse(inputs.single().text)
