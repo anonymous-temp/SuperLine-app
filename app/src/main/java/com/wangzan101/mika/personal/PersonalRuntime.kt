@@ -334,6 +334,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         val installation = managed ?: return null
         installation.refreshBeforeTurn()
         val session = installation.medicalSession() ?: return null
+        if (conversationId !in conversations.ids) return null
         val callAgent = slot(conversationId).agent
         val messageId = submit.withLock {
             scope.coroutineContext.ensureActive()

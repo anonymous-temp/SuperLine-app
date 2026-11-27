@@ -43,7 +43,7 @@ val superlineApplicationId = if (superlineDeviceToken.startsWith("enroll_")) "co
 
 // Super-Line: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
 val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-res")
-val managedResources = if (superlineBaseUrl.isNotEmpty()) tasks.register<Sync>("syncSuperlineResources") {
+val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     from("src/main/res")
     into(managedResourcesDir)
     val wordmark = Regex("(?i)Mika|米卡|мика|میکا")
@@ -65,14 +65,13 @@ val managedResources = if (superlineBaseUrl.isNotEmpty()) tasks.register<Sync>("
             }
         }
     }
-} else null
-
+}
 
 android {
     namespace = "com.wangzan101.mika"
     compileSdk = 36
 
-    if (managedResources != null) {
+    if (superlineBaseUrl.isNotEmpty()) {
         sourceSets.getByName("main").res.setSrcDirs(listOf(managedResourcesDir))
     }
 
@@ -162,7 +161,8 @@ android {
     }
 }
 
-if (managedResources != null) tasks.named("preBuild") { dependsOn(managedResources) }
+if (superlineBaseUrl.isNotEmpty()) tasks.named("preBuild") { dependsOn(managedResources) }
+tasks.withType<Test>().configureEach { dependsOn(managedResources) }
 
 kotlin {
     jvmToolchain(17)

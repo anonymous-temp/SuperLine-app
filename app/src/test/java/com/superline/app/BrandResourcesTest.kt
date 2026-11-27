@@ -23,27 +23,38 @@ class BrandResourcesTest {
     }
 
     @Test fun allLocalesUseProductBrandAndKeepFormatArguments() {
-        val res = projectRoot().resolve("app/src/main/res")
-        val forbidden = Regex("(?i)\\bmika\\b|мика|میکا|[\u5c9b\u5cf6]|\u5c0f\u6ee1|\u6f14\u793a|\\b(?:island|mingri)\\b")
+        val root = projectRoot()
+        val stock = root.resolve("app/src/main/res")
+        val managed = root.resolve("app/build/generated/superline/main-res")
+        val upstream = Regex("(?i)Mika|米卡|мика|میکا")
+        val url = Regex("https?://[^\\s<]+")
         val arguments = Regex("%(?:[0-9]+\\$)?[sdf]")
-        val default = mutableMapOf<String, List<String>>()
         val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-        val directories = res.listFiles().orEmpty().filter { it.name.startsWith("values") }.sortedBy { it.name }
-        for (directory in directories) {
-            for (file in directory.listFiles().orEmpty().filter { it.name.startsWith("strings") }) {
-                val strings = builder.parse(file).getElementsByTagName("string")
-                for (index in 0 until strings.length) {
-                    val element = strings.item(index)
-                    val key = element.attributes.getNamedItem("name").nodeValue
-                    val value = element.textContent
-                    assertFalse("${directory.name}/$key", forbidden.containsMatchIn(value))
-                    val formats = arguments.findAll(value).map { it.value }.sorted().toList()
-                    if (directory.name == "values") default[key] = formats
-                    else if (key == "about_data_note" || key == "issue_body") assertEquals(default[key], formats)
-                    if (key == "app_name") assertEquals("Super-Line", value)
-                }
+
+        fun strings(file: File): Map<String, String> {
+            val nodes = builder.parse(file).getElementsByTagName("string")
+            return (0 until nodes.length).associate { index ->
+                val element = nodes.item(index)
+                element.attributes.getNamedItem("name").nodeValue to element.textContent
             }
         }
-        assertTrue(default.containsKey("app_name"))
+
+        val files = stock.walkTopDown().filter {
+            it.isFile && it.parentFile.name.startsWith("values") && it.name.startsWith("strings") && it.extension == "xml"
+        }.toList()
+        assertTrue(files.isNotEmpty())
+        for (file in files) {
+            val relative = file.relativeTo(stock)
+            val original = strings(file)
+            val packaged = strings(managed.resolve(relative))
+            assertEquals(relative.path, original.keys, packaged.keys)
+            for ((key, value) in packaged) {
+                val expected = arguments.findAll(original.getValue(key)).map { it.value }.toList()
+                val actual = arguments.findAll(value).map { it.value }.toList()
+                assertEquals("${relative.path}/$key", expected, actual)
+                assertFalse("${relative.path}/$key", upstream.containsMatchIn(url.replace(value, "")))
+                if (key == "app_name") assertEquals("Super-Line", value)
+            }
+        }
     }
 }

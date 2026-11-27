@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
@@ -380,6 +381,11 @@ class VoiceCallController(
         if (!attached) {
             session.end(EndReason.Hangup)
             return
+        }
+        // Super-Line: Revoking the medical layer also ends its active audio capture.
+        if (personal != null) callScope.launch {
+            com.superline.app.MedicalLayer.observe(deps.context).first { !it }
+            session.end(EndReason.Hangup)
         }
         // 通话活着才接着前台;结束了(页面藏着也一样)就松开,聊天页接回去,之后的汇报不再落到兜底
         if (bridge != null) callScope.launch(start = CoroutineStart.UNDISPATCHED) {
