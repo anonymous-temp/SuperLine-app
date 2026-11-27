@@ -64,6 +64,8 @@ internal object SettingsSearchIndex {
     val unindexedPages: Map<SettingsPage, String> = mapOf(
         SettingsPage.Home to "设置首页本身,搜索框就在这一页",
         SettingsPage.Calls to "设置首页已没有这一行,通话设置从「实时语音」进入;搜索不另开一条到不了的旧路",
+        // Super-Line: the managed account page exists only on a managed installation and has no translated title.
+        SettingsPage.SuperlineAccount to "只在 Super-Line 托管安装里出现的「账号与恢复」页,在设置首页「数据」组第一行",
     )
 
     /** 在 [have] 这些能力下设置里看得到的条目。 */
