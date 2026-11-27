@@ -488,7 +488,7 @@ handle_obstacle #31695598de59
 phone_observe #7f08ffaddb70
 phone_list_elements #882ee52750e8
 phone_tap #3ac6fe34c137
-phone_scroll #ee13cfe67549
+phone_scroll #3ed001611eed
 phone_swipe #1414183e8db3
 phone_type_text #c862584c1212
 phone_clear_text #642fb201da31
@@ -506,12 +506,12 @@ phone_gesture #21e14b6b424d
 phone_set_wheel #2f720c0e7f10
 phone_run #c3fd7552e338
 do_each #c3006aab613b
-phone_system_command #4cc68df32e5e
+phone_system_command #5ffb8cabbd2f
 phone_list_apps #d28d98424a02
 phone_launch_app #481c3f3a74a2
 phone_app_after_task #1b6ad7e372ef
 phone_share_text #a68241065b81
-phone_set_alarm #2036ca07cfd2
+phone_set_alarm #636de5069bea
 phone_set_timer #af4b216664f5
 phone_show_alarms #e751fa4ec7c8
 phone_add_calendar_event #b888e527321e
@@ -526,7 +526,7 @@ web_clear_text #19920824f677
 web_back #3eeb1b48a03d
 web_press_key #2137e3e907bf
 web_diagnose #c78552f60aa3
-web_navigate #ef2c63afaa48
+web_navigate #89cc4a7e9610
 web_read_page #c71d21b5826b
 web_evaluate_js #a2ffea873caf
 web_tabs #c89f283c1c08
