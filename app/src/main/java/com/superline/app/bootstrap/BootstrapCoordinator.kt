@@ -99,7 +99,7 @@ class BootstrapCoordinator(
     private suspend fun loadOrInstall(refresh: Boolean, onFetched: () -> Unit): BootstrapState {
         val saved = settings.load()
         val scoped = saved?.takeIf { it.scope == scope && it.version in 1..RECORD_VERSION && it.complete &&
-            it.config.model.main == "deepseek-flash" }
+            it.config.model.main in it.config.model.options }
         val ready = scoped?.takeIf { settings.matches(it.config) }
         if (ready != null && !refresh && !settings.shouldRefresh(ready)) return BootstrapState.Ready(ready.config)
         var offline = false

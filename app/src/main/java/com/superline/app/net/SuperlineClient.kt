@@ -95,7 +95,7 @@ class SuperlineClient(
         val assistant = root.obj("assistant")
         require(assistant.string("name") == Product.ASSISTANT)
         val model = root.obj("model")
-        val main = model.string("main").also { require(it == "deepseek-flash") }
+        val main = model.string("main").also { require(modelId(it)) }
         require(model.string("api_key") == token())
         val options = (model["options"] as? JsonArray ?: error("Missing model options")).mapNotNull { option ->
             when (option) {
@@ -104,6 +104,7 @@ class SuperlineClient(
                 else -> null
             }
         }.filter(::modelId)
+        require(main in options)
         val mcp = root.obj("mcp")
         require(mcp.string("bearer") == token())
         val lan = mcp.flag("allow_lan_http")
