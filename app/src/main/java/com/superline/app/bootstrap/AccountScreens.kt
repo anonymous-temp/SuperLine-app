@@ -47,6 +47,7 @@ import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.MikaType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -136,7 +137,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                 else if (version == null) Text("正在加载协议…", color = MikaTheme.colors.ink2)
             }
             error?.let { Text(it, color = MikaTheme.colors.ink) }
-            if (deleted) ClearDeletedAccountButton(account)
+            if (deleted) FinishAccountDeletion(account)
             else if (busy) PatientLoadingDots()
             else MikaButton(
                 when {
@@ -265,14 +266,21 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ClearDeletedAccountButton(account: InstallationAccount) {
-    val context = LocalContext.current
+private fun FinishAccountDeletion(account: InstallationAccount) {
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     Text("清除本机资料后，重新打开 superline 即可开始使用。", color = MikaTheme.colors.ink2)
-    MikaButton("完成", {
-        if (runCatching { account.clearDeletedAccount() }.isFailure) {
-            Toast.makeText(context, "无法清除本机资料，请重试。", Toast.LENGTH_SHORT).show()
-        }
-    })
+    LaunchedEffect(account, attempt) {
+        if (attempt == 0) delay(2_500)
+        failed = runCatching { account.clearDeletedAccount() }.isFailure
+    }
+    if (failed) {
+        Text("无法清除本机资料。", color = MikaTheme.colors.ink2)
+        MikaButton("重试", {
+            failed = false
+            attempt++
+        })
+    }
 }
 
 private fun accountMessage(error: Exception, recovery: Boolean = false): String = when ((error as? SuperlineHttpError)?.status) {
