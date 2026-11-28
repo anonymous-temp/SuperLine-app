@@ -210,7 +210,10 @@ internal class PhoneRuntime(
                 if (handoverRef()?.handedOver != true) p.audio.opened(t.packageName, copyUser(t.userId))
                 val displayId = p.display.current?.displayId
                 if (t.taskId >= 0 && displayId != null) {
-                    states.taskMovedAway(displayId, t.taskId).collect {
+                    states.taskMovedAway {
+                        p.shell.displayOfTask(t.taskId) == Display.DEFAULT_DISPLAY &&
+                            p.shell.visibleOnMainScreen(t.packageName, copyUser(t.userId) ?: AppCopyReader.myUser)
+                    }.collect {
                         if (handoverRef()?.handedOver == true) return@collect
                         gate()?.onTaskMovedAway()
                         publish(state._state.value)

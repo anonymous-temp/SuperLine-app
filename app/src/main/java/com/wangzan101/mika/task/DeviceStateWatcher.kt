@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
-import android.view.Display
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,10 +26,7 @@ import kotlinx.coroutines.launch
  * 设备状态:主屏是否不可操作(熄屏或锁屏),以及 Agent 的 App 任务是否被用户挪到了主屏。
  * 熄屏后系统会丢弃注入的触摸,所以熄屏也按「锁屏」处理。
  */
-class DeviceStateWatcher(
-    context: Context,
-    private val topTaskId: (displayId: Int) -> Int,
-) {
+class DeviceStateWatcher(context: Context) {
     private val appContext = context.applicationContext
     private val power = appContext.getSystemService(PowerManager::class.java)
     private val keyguard = appContext.getSystemService(KeyguardManager::class.java)
@@ -60,16 +56,11 @@ class DeviceStateWatcher(
         lock.refresh() // 注册前后之间的变化
     }
 
-    /**
-     * 轮询两块屏最上面的任务:[taskId] 不在虚拟屏最上面、却在主屏最上面,就是被用户挪走了。
-     * 每次「挪走」只发一次,挪回来后再被挪走会再发。查询失败(shell 断开)时跳过这一轮。
-     */
-    fun taskMovedAway(displayId: Int, taskId: Int): Flow<Unit> = flow {
+    /** Emit once when the target task is in use on the main display. */
+    fun taskMovedAway(inUseOnMain: () -> Boolean): Flow<Unit> = flow {
         var away = false
         while (true) {
-            val now = runCatching {
-                isMovedAway(topTaskId(displayId), topTaskId(Display.DEFAULT_DISPLAY), taskId)
-            }.getOrNull()
+            val now = runCatching(inUseOnMain).getOrNull()
             if (now != null) {
                 if (now && !away) emit(Unit)
                 away = now
@@ -88,9 +79,6 @@ class DeviceStateWatcher(
 
     companion object {
         const val POLL_MS = 500L
-
-        internal fun isMovedAway(agentTop: Int, mainTop: Int, taskId: Int) =
-            taskId >= 0 && agentTop != taskId && mainTop == taskId
     }
 }
 

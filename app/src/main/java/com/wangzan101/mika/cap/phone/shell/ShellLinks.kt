@@ -8,7 +8,7 @@ internal object ShellLinks {
     fun refuse(action: String?, uri: String?, pkg: String?): Int? =
         if (LinkPolicy.check(action, uri, pkg) != null) ShellService.START_INVALID_LINK else null
 
-    /** 能打开链接的 App 里有一个在主屏有任务就算在用;一个都解析不出时看不清,也按在用处理。 */
+    /** A link handler with a visible or resumed task on the main screen is in use. */
     fun inUse(candidates: List<String>, onMainScreen: Set<String>): Boolean =
         candidates.isEmpty() || candidates.any { it in onMainScreen }
 }

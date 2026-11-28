@@ -311,14 +311,6 @@ class TaskGateTest {
         assertTrue(passed)
     }
 
-    @Test
-    fun movedAwayMeansOnMainAndNotOnAgentDisplay() {
-        assertTrue(DeviceStateWatcher.isMovedAway(agentTop = 5, mainTop = 7, taskId = 7))
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = 7, mainTop = 3, taskId = 7))
-        // Agent 自己关掉了 App:不在任何屏最上面,不算被拿走
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = -1, mainTop = 3, taskId = 7))
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = -1, mainTop = -1, taskId = -1))
-    }
 
     @Test
     fun continueTappedRightAsPauseIsShownIsNotLost() = runTest {
