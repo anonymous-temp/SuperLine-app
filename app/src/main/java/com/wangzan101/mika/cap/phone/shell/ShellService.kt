@@ -226,7 +226,7 @@ class ShellService(
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
             val packages = candidates.map { it.first }.distinct()
-            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(::inUseOnMain)
+            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
                 .flatMap(::packagesOf).toSet()
             if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
             if (onOtherOwnDisplay(packages, displayId, myUser)) return START_IN_USE_BY_OTHER
@@ -344,7 +344,7 @@ class ShellService(
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
             val packages = candidates.map { it.first }.distinct()
-            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(::inUseOnMain)
+            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
                 .flatMap(::packagesOf).toSet()
             if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
             if (onOtherOwnDisplay(packages, displayId, myUser)) return START_IN_USE_BY_OTHER

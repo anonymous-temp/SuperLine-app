@@ -77,7 +77,7 @@ internal fun ShellService.moveBackgroundTask(displayId: Int, packageName: String
         val row = tasksOn(Display.DEFAULT_DISPLAY).firstOrNull { isCopy(it, packageName, userId) }
         when {
             row == null -> null
-            inUseOnMain(row) -> START_IN_USE_ON_MAIN
+            mainScreenUse()(row) -> START_IN_USE_ON_MAIN
             moveRoot(TASK_INFO.getField("taskId").getInt(row), displayId) -> START_OK
             else -> START_ERROR
         }

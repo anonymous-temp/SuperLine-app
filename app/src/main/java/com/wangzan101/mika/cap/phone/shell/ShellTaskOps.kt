@@ -30,20 +30,37 @@ private fun taskBoolean(task: Any, field: String): Boolean? =
     runCatching { task.javaClass.getField(field).getBoolean(task) }.getOrNull()
         ?: runCatching { task.javaClass.getMethod(field).invoke(task) as? Boolean }.getOrNull()
 
-internal fun inUseOnMain(task: Any): Boolean {
-    val displayId = TASK_INFO.getField("displayId").getInt(task)
-    if (displayId != Display.DEFAULT_DISPLAY) return false
-    val visible = taskBoolean(task, "isVisible")
-    // Android task visibility comes from TaskInfo; some builds also expose the resumed activity or its state.
-    val resumed = taskBoolean(task, "isResumed") ?: runCatching {
-        task.javaClass.getField("topResumedActivity").get(task) != null
-    }.getOrNull()
-    check(visible != null || resumed != null) { "Task visibility unavailable" }
-    return taskInUseOnMain(displayId, visible == true, resumed == true)
+private val resumedActivityLine =
+    Regex("""^\s*(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]\s*ActivityRecord\{[^}]*\bt(\d+)\b""")
+
+internal fun resumedTaskIds(output: String): Set<Int> = output.lineSequence().mapNotNull { line ->
+    resumedActivityLine.find(line)?.groupValues?.get(1)?.toIntOrNull()
+}.toSet()
+
+/** Check a group of tasks against one Activity Manager snapshot of resumed activities, if needed. */
+internal fun ShellService.mainScreenUse(): (Any) -> Boolean {
+    val resumed by lazy {
+        val (exit, output) = sh("dumpsys", "-t", "1", "activity", "activities")
+        if (exit == 0) resumedTaskIds(output) else null
+    }
+    val display = TASK_INFO.getField("displayId")
+    val id = TASK_INFO.getField("taskId")
+    return { row ->
+        val displayId = display.getInt(row)
+        if (displayId != Display.DEFAULT_DISPLAY) false else {
+            val visible = taskBoolean(row, "isVisible")
+            val active = if (visible == true) false else taskBoolean(row, "isResumed")
+                ?: resumed?.contains(id.getInt(row))
+            check(active != null || visible != null) { "Task visibility unavailable" }
+            taskInUseOnMain(displayId, visible == true, active == true)
+        }
+    }
 }
 
-internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = null): Boolean =
-    tasksOn(Display.DEFAULT_DISPLAY).any { isCopy(it, packageName, userId) && inUseOnMain(it) }
+internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = null): Boolean {
+    val inUse = mainScreenUse()
+    return tasksOn(Display.DEFAULT_DISPLAY).any { isCopy(it, packageName, userId) && inUse(it) }
+}
 
 /**
  * IActivityTaskManager.getTasks:按最近使用排序,shell 持有 REAL_GET_TASKS,能看到所有 App 的任务。
@@ -234,9 +251,10 @@ internal fun ShellService.keepBehind(row: Any): Behind {
 internal fun ShellService.seenOnMain(ids: Set<Int>): List<SettleBehind.Seen> {
     if (ids.isEmpty()) return emptyList()
     val idField = TASK_INFO.getField("taskId")
+    val inUse = mainScreenUse()
     return tasksOn(Display.DEFAULT_DISPLAY).mapNotNull { row ->
         val id = idField.getInt(row)
-        if (id !in ids) null else SettleBehind.Seen(id, onMain = true, visible = inUseOnMain(row))
+        if (id !in ids) null else SettleBehind.Seen(id, onMain = true, visible = inUse(row))
     }
 }
 
@@ -322,9 +340,10 @@ internal fun ShellService.keptOnMain(packageName: String, userId: Int): List<Any
     val all = allTasks()
     // 已经不在的任务不再记着
     synchronized(kept) { kept.keys.retainAll(all.map { idField.getInt(it) }.toSet()) }
+    val inUse = mainScreenUse()
     return all.filter { t ->
         idField.getInt(t) in ids && displayField.getInt(t) == Display.DEFAULT_DISPLAY && isCopy(t, packageName, userId) &&
-            !inUseOnMain(t)
+            !inUse(t)
     }
 }
 
