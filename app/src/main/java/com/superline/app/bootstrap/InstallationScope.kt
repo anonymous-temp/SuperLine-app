@@ -15,8 +15,11 @@ internal class InstallationScope private constructor(private val seed: String, p
         fun load(
             stored: String?,
             legacyBase: String?,
-            bearer: String,
+            bearer: () -> String,
             save: (String) -> Unit,
-        ): InstallationScope = InstallationScope(stored ?: (legacyBase ?: UUID.randomUUID().toString()).also(save), bearer)
+        ): InstallationScope {
+            val seed = stored ?: (legacyBase ?: UUID.randomUUID().toString()).also(save)
+            return InstallationScope(seed, bearer())
+        }
     }
 }

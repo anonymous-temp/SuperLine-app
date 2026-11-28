@@ -108,7 +108,7 @@ internal suspend fun TaskRun.connectPhone(a: RunAssembly, appAccess: com.wangzan
     if (Build.VERSION.SDK_INT < Prerequisites.MIN_SDK) {
         if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
             phoneUnsupported = true
-            throw PhoneUnavailable(tr(R.string.managed_phone_unsupported))
+            throw PhoneUnavailable(tr(R.string.managed_phone_unsupported), LazyPhoneScreen.PHONE_ANDROID_UNSUPPORTED)
         }
         throw PhoneUnavailable(TaskService.TOO_OLD)
     }

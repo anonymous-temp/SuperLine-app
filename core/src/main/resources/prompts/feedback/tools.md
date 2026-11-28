@@ -285,6 +285,9 @@ Not done: the user sent a new message before this call finished, so it stopped a
 ## failure.phone_unavailable
 superline cannot operate phone apps right now (superline's phone helper, set up once in superline via Wireless debugging pairing, is not running, or superline's accessibility service is off). Do the task with the browser or sandbox tools if they can do it; otherwise call end_not_done and tell the user what to fix.
 
+## failure.phone_android_unsupported
+Phone control requires Android 12 or later. Setup cannot enable it on this device. End the phone task with this explanation. Web and file work are still available.
+
 ## covered_by
 The app is open, but {{pkg}} is showing on top of it (a permission dialog, an account chooser or similar). Deal with that window first; the app did launch, so do not launch it again.
 

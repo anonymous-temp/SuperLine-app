@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** 操作手机 App 需要的(内置助手、无障碍)此刻没有;[hint] 是告诉模型和用户怎么弄好的一句话。 */
-class PhoneUnavailable(val hint: String) : Exception(hint)
+class PhoneUnavailable(val hint: String, val code: String = LazyPhoneScreen.PHONE_UNAVAILABLE) : Exception(hint)
 
 /**
  * 用到时才接上的手机端口:第一次 launch_app / open_link,或系统命令、事件工具时才调 [acquire](连内置助手、等无障碍、备好虚拟屏;屏在这些动作用到时才建);
@@ -51,14 +51,14 @@ class LazyPhoneScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (e: PhoneUnavailable) {
-            lastProblem = e.hint
+            lastProblem = ActionResult.Failed(e.code, e.hint)
             null
         }
     }
 
-    @Volatile private var lastProblem: String? = null
+    @Volatile private var lastProblem = ActionResult.Failed(PHONE_UNAVAILABLE)
 
-    private fun unavailable() = ActionResult.Failed(PHONE_UNAVAILABLE, lastProblem)
+    private fun unavailable() = lastProblem
 
     override val appAccess: AppAccessPolicy get() = port?.appAccess ?: AppAccessPolicy.ALLOW
     override suspend fun checkAppAccess() { port?.checkAppAccess() }
@@ -132,6 +132,7 @@ class LazyPhoneScreen(
 
     companion object {
         const val PHONE_UNAVAILABLE = "phone_unavailable"
+        const val PHONE_ANDROID_UNSUPPORTED = "phone_android_unsupported"
         private val NO_APP_OPEN = ActionResult.Failed("no_app_open")
     }
 }

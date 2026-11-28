@@ -51,11 +51,11 @@ class ManagedInstallation(private val app: MikaApp) {
     private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
     private val builtInBase = BuildConfig.SUPERLINE_BASE_URL
     private val hasLegacyState = prefs.all.isNotEmpty() || InstallationBearer.hasIdentity(app)
-    internal val token = InstallationBearer.get(app)
+    internal val token by lazy { InstallationBearer.get(app) }
     private val localScope = InstallationScope.load(
         prefs.getString("scope_seed", null),
         builtInBase.takeIf { hasLegacyState },
-        token,
+        { token },
     ) { if (enabled) check(prefs.edit().putString("scope_seed", it).commit()) }
     private val client = if (!enabled) null else {
         val builtIn = runCatching { SuperlineClient(builtInBase, { token }) }.getOrNull()
