@@ -119,6 +119,13 @@ class FileTriggerStore(
     private var memory = MemoryTriggerStore(committed.snapshot)
 
     @Synchronized override fun upsert(trigger: TriggerDefinition) { memory.upsert(trigger); save() }
+    // superline: Persist a complete server reminder pass in one atomic store update.
+    @Synchronized internal fun reconcileReminders(changes: com.superline.app.reminders.ReminderChanges) {
+        if (changes.remove.isEmpty() && changes.upsert.isEmpty()) return
+        changes.remove.forEach(memory::remove)
+        changes.upsert.forEach(memory::upsert)
+        save()
+    }
     @Synchronized fun edit(trigger: TriggerDefinition): Boolean = memory.edit(trigger).also { if (it) save() }
     @Synchronized override fun remove(id: String) { memory.remove(id); save() }
     @Synchronized override fun get(id: String) = memory.get(id)

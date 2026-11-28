@@ -171,7 +171,7 @@ class PhoneDesk(
 
     companion object {
         /** 提示的开头:告诉模型这不是对方说的话,也不要照念。 */
-        const val CUE_MARK = "[Mika 给你的提示，不是对方说的话，不要照念] "
+        val CUE_MARK = "[${com.superline.app.Product.installedAssistant} 给你的提示，不是对方说的话，不要照念] "
         const val OWNER_TASK_PREFIX = "这通电话所属的任务："
         const val MAX_QUESTION_CHARS = 300
 
@@ -203,7 +203,7 @@ class PhoneDesk(
                 openingOwnerTask?.let { append('\n').append(it) }
                 append('\n').append(if (canCue) RELAY_BY_CUE else RELAY_BY_ASKING)
             }
-            return phonePrompt + "\n\n" + DeskPrompt.phone(brief, POLICY)
+            return phonePrompt + "\n\n" + DeskPrompt.phone(brief, POLICY, com.superline.app.Product.installedAssistant)
         }
 
         private const val POLICY = "以上文的通话规则和授权边界为准；与上文冲突时从严。"
@@ -215,7 +215,7 @@ class PhoneDesk(
         fun canCue(standard: Boolean, protocol: CallVoiceProtocol): Boolean = standard || protocol == CallVoiceProtocol.OPENAI_REALTIME
 
         /** 能收提示的通话:回复会自己送到。 */
-        const val RELAY_BY_CUE = "主人的回复会以「[Mika 给你的提示…]」开头的提示送到你这里：用你自己的话转告对方，不要照念提示。"
+        val RELAY_BY_CUE = "主人的回复会以「[${com.superline.app.Product.installedAssistant} 给你的提示…]」开头的提示送到你这里：用你自己的话转告对方，不要照念提示。"
 
         /** 收不了提示的通话:回复不会自己到,要再请示一次去取。 */
         const val RELAY_BY_ASKING = "主人的回复不会自己送到你这里：请示之后，对方在等或过一会儿，再调用一次请示主人去取；" +

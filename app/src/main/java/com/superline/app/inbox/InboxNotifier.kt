@@ -44,7 +44,7 @@ internal class InboxNotifier(private val context: Context) {
         ) return
         val notification = Notification.Builder(context, MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
-            .setLargeIcon(Icon.createWithResource(context, R.drawable.xiaoyin_avatar))
+            .setLargeIcon(Icon.createWithResource(context, R.drawable.superline_launcher))
             .setContentTitle(Product.ASSISTANT)
             .setContentText("superline有一条新消息")
             .setVisibility(Notification.VISIBILITY_PRIVATE)

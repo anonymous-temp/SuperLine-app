@@ -21,7 +21,8 @@ internal class InstallationAccount(
     private val prefs = context.getSharedPreferences("superline-account", Context.MODE_PRIVATE)
     private val openEnrollment = token.startsWith("sl2.")
     val supported = openEnrollment || token.startsWith("sl1.")
-    val deletionPending = prefs.getBoolean("deletion_pending", false)
+    val deletionPending: Boolean get() = prefs.getBoolean("deletion_pending", false)
+    val deletionComplete: Boolean get() = prefs.getBoolean("deletion_complete", false)
     private val active = MutableStateFlow(!deletionPending && (!openEnrollment || prefs.getBoolean("active", false)))
     val ready = active.asStateFlow()
 
@@ -37,13 +38,22 @@ internal class InstallationAccount(
 
     suspend fun recoveryCode() = client.accountRecoveryCode()
 
+    suspend fun rotateRecoveryCode() = client.rotateAccountRecoveryCode()
+
+    fun clearDeletedAccount() {
+        check(deletionComplete)
+        check(context.getSystemService(ActivityManager::class.java).clearApplicationUserData())
+    }
+
     suspend fun delete() {
+        if (deletionComplete) return
         check(prefs.edit().putBoolean("deletion_pending", true).commit())
         repeat(8) {
             val result = client.post("/app/v1/account/delete", buildJsonObject { put("confirm", true) })
             when (result["status"]?.jsonPrimitive?.content) {
                 "deleted" -> {
-                    check(context.getSystemService(ActivityManager::class.java).clearApplicationUserData())
+                    check(prefs.edit().putBoolean("deletion_complete", true).commit())
+                    active.value = false
                     return
                 }
                 "pending" -> delay(1500)

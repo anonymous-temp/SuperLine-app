@@ -138,6 +138,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit = {},
     /** 通话设置迁移后打开统一语音模型目录。 */
     onOpenVoiceCatalog: () -> Unit = {},
+    onSelfCheckFeedback: (() -> Unit)? = null,
     /** 外部 MCP server 设置(outbound);为空时不显示入口。 */
     mcpServers: com.wangzan101.mika.settings.McpServerStore? = null,
     /** 人格设置;为空时不显示入口。 */
@@ -451,7 +452,7 @@ fun SettingsScreen(
         SettingsPage.Recovery -> RecoveryScreen(
             onBack = toAdvanced, onOpenSelfCheck = { page = SettingsPage.SelfCheck }, scrollState = pageScrolls.of(SettingsPage.Recovery),
         )
-        SettingsPage.SelfCheck -> SelfCheckScreen(status, onBack = back)
+        SettingsPage.SelfCheck -> SelfCheckScreen(status, onBack = back, onFeedback = onSelfCheckFeedback)
         SettingsPage.ComputerAccess -> McpScreen(mcp, onBack = toAdvanced)
         SettingsPage.McpServers -> mcpServers?.let { McpServersScreen(it, onBack = toAdvanced) }
         SettingsPage.Root -> RootScreen(helperRow = status.sdkInt >= Prerequisites.MIN_SDK, onBack = toAdvanced)

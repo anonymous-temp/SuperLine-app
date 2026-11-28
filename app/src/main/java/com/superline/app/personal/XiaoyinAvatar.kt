@@ -15,7 +15,7 @@ import com.wangzan101.mika.R
 @Composable
 fun XiaoyinAvatar(size: Dp, modifier: Modifier = Modifier) {
     Image(
-        painterResource(R.drawable.xiaoyin_avatar),
+        painterResource(R.drawable.superline_launcher),
         contentDescription = null,
         modifier = modifier.size(size).clip(CircleShape),
         contentScale = ContentScale.Crop,
@@ -24,7 +24,7 @@ fun XiaoyinAvatar(size: Dp, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun PersonalAssistantAvatar(size: Dp, medical: Boolean) {
-    if (medical) XiaoyinAvatar(size)
+    if (medical || !com.superline.app.Product.UPSTREAM_UPDATES) XiaoyinAvatar(size)
     else Image(
         painterResource(R.drawable.mika_launcher_art),
         contentDescription = null,

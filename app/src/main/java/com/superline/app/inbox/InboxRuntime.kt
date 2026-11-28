@@ -67,14 +67,7 @@ internal class InboxRuntime(
                     val consumer = createConsumer(runtime, patient, generation)
                     worker.set(consumer)
                     try {
-                        coroutineScope {
-                            val recovery = launch { restoreReminders() }
-                            try {
-                                consumer.run()
-                            } finally {
-                                recovery.cancel()
-                            }
-                        }
+                        consumer.run()
                     } finally {
                         worker.compareAndSet(consumer, null)
                     }
@@ -126,7 +119,10 @@ internal class InboxRuntime(
             acked = runtime::ackInbox,
             unauthorized = { it is SuperlineHttpError && it.status in setOf(401, 403) },
             onFailure = { Log.w("SuperLineInbox", "Inbox delivery will retry") },
-            beforePoll = ::notifyPending,
+            beforePoll = {
+                notifyPending()
+                restoreReminders()
+            },
             afterDelivery = ::notifyPending,
         )
     }

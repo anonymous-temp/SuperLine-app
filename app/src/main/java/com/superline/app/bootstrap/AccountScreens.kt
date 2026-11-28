@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) {
     val scope = rememberCoroutineScope()
+    val deleted = account.deletionComplete
     var recovering by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -96,9 +97,9 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
         }
     }
 
-    LaunchedEffect(account) { if (account.deletionPending) submit(false) }
-    BackHandler(recovering) {
-        if (!busy) {
+    LaunchedEffect(account) { if (account.deletionPending && !deleted) submit(false) }
+    BackHandler(recovering || deleted) {
+        if (!busy && !deleted) {
             recovering = false
             code = ""
             error = null
@@ -113,6 +114,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
             XiaoyinAvatar(96.dp)
             Text(
                 when {
+                    deleted -> "账号和数据已删除"
                     account.deletionPending -> "删除账号数据"
                     recovering -> "用恢复码找回"
                     else -> "你好，我是superline"
@@ -134,7 +136,8 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                 else if (version == null) Text("正在加载协议…", color = MikaTheme.colors.ink2)
             }
             error?.let { Text(it, color = MikaTheme.colors.ink) }
-            if (busy) PatientLoadingDots()
+            if (deleted) ClearDeletedAccountButton(account)
+            else if (busy) PatientLoadingDots()
             else MikaButton(
                 when {
                     account.deletionPending -> "重试"
@@ -169,14 +172,16 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmRotate by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var retryDelete by remember { mutableStateOf(false) }
 
-    suspend fun loadCode() {
+    suspend fun loadCode(rotate: Boolean = false) {
         loading = true
         error = null
         try {
-            code = account.recoveryCode()
+            if (rotate) code = null
+            code = if (rotate) account.rotateRecoveryCode() else account.recoveryCode()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -199,6 +204,7 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                 if (loading) PatientLoadingDots()
                 code?.let { displayed ->
                     Text(displayed, style = MikaType.Title, color = MikaTheme.colors.ink)
+                    Text("请抄下来或截图保存，换手机时要用", color = MikaTheme.colors.ink2)
                     MikaButton("复制恢复码", {
                         val clip = ClipData.newPlainText("恢复码", displayed)
                         clip.description.extras = PersistableBundle().apply {
@@ -207,18 +213,34 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                         app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
                         Toast.makeText(app, "已复制", Toast.LENGTH_SHORT).show()
                     }, kind = ButtonKind.Secondary)
+                    MikaButton("换一个恢复码", { confirmRotate = true }, kind = ButtonKind.Text)
                 }
                 if (code == null && !loading) MikaButton("重试", { scope.launch { loadCode() } }, kind = ButtonKind.Text)
             }
             error?.let { Text(it, color = MikaTheme.colors.ink) }
             if (deleting) Text("正在删除账号数据…", color = MikaTheme.colors.ink)
-            else MikaButton(if (retryDelete) "重试删除" else "删除我的全部数据", { confirm = true }, kind = ButtonKind.Text)
+            else MikaButton(
+                if (retryDelete) "重试删除" else "删除我的全部数据", { confirm = true },
+                kind = ButtonKind.Text, enabled = !loading,
+            )
         }
     }
+    if (confirmRotate) MikaDialog(
+        onDismissRequest = { confirmRotate = false },
+        title = { Text("换一个恢复码？") },
+        text = { Text("旧的恢复码会失效") },
+        dismissButton = { TextButton({ confirmRotate = false }) { Text("取消") } },
+        confirmButton = {
+            TextButton({
+                confirmRotate = false
+                scope.launch { loadCode(rotate = true) }
+            }) { Text("更换") }
+        },
+    )
     if (confirm) MikaDialog(
         onDismissRequest = { confirm = false },
         title = { Text("删除我的全部数据？") },
-        text = { Text("账号、记录和本机应用数据将被删除，无法恢复。删除后可重新打开 superline。") },
+        text = { Text("账号、记录和本机应用数据将被删除，无法恢复。") },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } },
         confirmButton = {
             TextButton({
@@ -240,6 +262,17 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
             }) { Text("确认删除") }
         },
     )
+}
+
+@Composable
+private fun ClearDeletedAccountButton(account: InstallationAccount) {
+    val context = LocalContext.current
+    Text("清除本机资料后，重新打开 superline 即可开始使用。", color = MikaTheme.colors.ink2)
+    MikaButton("完成", {
+        if (runCatching { account.clearDeletedAccount() }.isFailure) {
+            Toast.makeText(context, "无法清除本机资料，请重试。", Toast.LENGTH_SHORT).show()
+        }
+    })
 }
 
 private fun accountMessage(error: Exception, recovery: Boolean = false): String = when ((error as? SuperlineHttpError)?.status) {

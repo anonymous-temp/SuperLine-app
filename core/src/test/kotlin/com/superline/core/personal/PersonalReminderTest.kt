@@ -5,6 +5,7 @@ import com.superline.core.inbox.acceptInbox
 import com.wangzan101.mika.core.personal.PersonalState
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,14 @@ class PersonalReminderTest {
             assertEquals("local_reminder", fired.messages.single().systemType)
             assertTrue(fired.messages.single().text.contains("09:00"))
         }
+    }
+
+    @Test fun onlyAnInboxAlertSuppressesTheLocalNotification() {
+        val id = personalReminderId(patient, 4)
+        val state = PersonalState()
+        assertTrue(state.acceptInbox(patient, inbox, notify = true).hasInboxReminder(id))
+        assertFalse(state.acceptInbox(patient, inbox, nativeAlert = true).hasInboxReminder(id))
+        assertFalse(state.deliver().hasInboxReminder(id))
     }
 
     @Test fun repeatsAndInboxReplayKeepOneDatedLocalReminder() {

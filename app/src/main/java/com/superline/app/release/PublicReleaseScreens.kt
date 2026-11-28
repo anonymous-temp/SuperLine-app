@@ -190,14 +190,19 @@ private fun LegalConsentDialog(release: PublicRelease, version: String) {
         MikaDialog(
             onDismissRequest = close,
             title = { Text("用户协议和隐私政策已更新") },
-            text = { ConsentCheckbox(checked, { checked = it }, { document = it }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S12)) {
+                    Text("请阅读新版协议，同意后确认。")
+                    ConsentCheckbox(checked, { checked = it }, { document = it })
+                }
+            },
             dismissButton = { TextButton(close) { Text("以后再说") } },
             confirmButton = {
                 TextButton({
                     if (runCatching { release.accept(version) }.isFailure) {
                         Toast.makeText(context, "无法保存，请重试。", Toast.LENGTH_SHORT).show()
                     }
-                }, enabled = checked) { Text("确认") }
+                }, enabled = checked) { Text("确认同意") }
             },
         )
     }

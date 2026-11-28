@@ -12,7 +12,11 @@ import com.wangzan101.mika.core.model.TtsCapabilities
 import com.wangzan101.mika.core.model.TtsRequest
 import com.wangzan101.mika.frontdesk.deskModel
 import com.wangzan101.mika.settings.VoiceSettings
+import com.wangzan101.mika.i18n.AppLanguage
+import com.wangzan101.mika.voice.AndroidSystemTtsEngine
 import com.wangzan101.mika.voice.Pcm16
+import com.wangzan101.mika.voice.SystemTtsModel
+import java.io.File
 import com.wangzan101.mika.voice.SpeechSession
 import com.wangzan101.mika.voice.StreamingRecorder
 import com.wangzan101.mika.voice.model.CallEngine
@@ -65,13 +69,15 @@ class CascadeEngine(private val context: Context, private val environment: Voice
     private fun thinkModel(): ChatModel? = deskModel(context)
 
     /** The first thing missing, or null when a standard call can start. Reads no secrets. */
-    fun blocker(use: CallUse, customBrain: Boolean = false, customListener: Boolean = false): StandardBlocker? {
+    fun blocker(use: CallUse, customBrain: Boolean = false, customListener: Boolean = false, systemVoice: Boolean = false): StandardBlocker? {
         if (!customListener) {
             val listen = listenRef(use) ?: return StandardBlocker.NoListenModel
             if (!configured(listen)) return StandardBlocker.ListenNotConfigured
         }
-        val speak = speakRef(use) ?: return StandardBlocker.NoSpeakModel
-        if (!configured(speak)) return StandardBlocker.SpeakNotConfigured
+        if (!systemVoice) {
+            val speak = speakRef(use) ?: return StandardBlocker.NoSpeakModel
+            if (!configured(speak)) return StandardBlocker.SpeakNotConfigured
+        }
         if (!customBrain && thinkModel() == null) return StandardBlocker.NoThinkModel
         return null
     }
@@ -99,8 +105,9 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         customBrain: DeskBrain? = null,
         // superline: A provisioned company recognizer accepts the same call audio as catalog services.
         customListener: ((StreamingRecorder) -> SpeechSession)? = null,
+        systemVoice: Boolean = false,
     ): CascadeVoiceSession {
-        blocker(use, customBrain != null, customListener != null)?.let {
+        blocker(use, customBrain != null, customListener != null, systemVoice)?.let {
             throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it")
         }
         val listen = customListener ?: listenRef(use)!!.let { ref ->
@@ -110,9 +117,13 @@ class CascadeEngine(private val context: Context, private val environment: Voice
             }
             start
         }
-        val speakRef = speakRef(use)!!
-        val tts = environment.tts.createSpeaker(context, speakRef, TtsCapabilities())
-        val voice = voice(use)
+        val tts = if (systemVoice) SystemTtsModel(
+            context = context,
+            engineFactory = { AndroidSystemTtsEngine(it) },
+            resolvedLanguage = { AppLanguage.resolved(context) },
+            outputDir = { File(context.cacheDir, "voice") },
+        ) else environment.tts.createSpeaker(context, checkNotNull(speakRef(use)), TtsCapabilities())
+        val voice = if (systemVoice) null else voice(use)
         val speed = VoiceSettings.get(context).state.value.speed.takeIf { it > 0f && it != 1f }
         // 口语说明只放一次:前台的口语提示词自己已经带着。
         val system = if (instructions.startsWith(LlmBrain.SPOKEN_STYLE)) instructions else LlmBrain.SPOKEN_STYLE + "\n\n" + instructions

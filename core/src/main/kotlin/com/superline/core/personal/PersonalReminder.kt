@@ -10,6 +10,10 @@ import java.util.Locale
 
 fun personalReminderId(patient: String, serverId: Long) = "reminder:$patient:$serverId"
 
+fun PersonalState.hasInboxReminder(id: String): Boolean = messages.any {
+    it.id == id && it.systemType != "local_reminder" && it.systemType != "pending_native_reminder"
+}
+
 private val reminderTime = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm", Locale.ROOT)
 private val patientOffset = ZoneOffset.ofHours(8)
 

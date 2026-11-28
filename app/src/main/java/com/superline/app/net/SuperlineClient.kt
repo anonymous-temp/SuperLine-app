@@ -155,7 +155,7 @@ class SuperlineClient(
         val name = "lab-${java.util.UUID.randomUUID()}.$suffix"
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", name, file).build()
-        return uploadHttp.newCall(request(path).url(target).post(multipart).build()).read(::jsonBody)
+        return uploadHttp.newCall(request(path).url(target).post(multipart).build()).read(consume = ::jsonBody, readUploadError = true)
     }
 
     internal suspend fun patientPageLink(page: com.superline.app.pages.PatientPage): HttpUrl {
@@ -272,8 +272,14 @@ class SuperlineClient(
         return apiHttp.newCall(Request.Builder().url(url).header("Accept", accept).build())
     }
 
+    internal suspend fun upcomingReminders() =
+        apiHttp.newCall(request("/app/v1/reminders/upcoming").build()).read(::jsonBody)
+
     internal suspend fun accountRecoveryCode(): String =
         apiHttp.newCall(request("/app/v1/account/recovery-code").build()).read(::jsonBody).string("recovery_code")
+
+    internal suspend fun rotateAccountRecoveryCode(): String =
+        post("/app/v1/account/recovery-code", buildJsonObject {}).string("recovery_code")
 
     internal suspend fun post(path: String, body: JsonObject): JsonObject =
         apiHttp.newCall(jsonPost(path, body)).read(::jsonBody)
@@ -298,14 +304,22 @@ class SuperlineClient(
         return source.readUtf8()
     }
 
-    private suspend fun <T> Call.read(consume: (Response) -> T): T = suspendCancellableCoroutine { result ->
+    private suspend fun <T> Call.read(consume: (Response) -> T): T =
+        read(consume, readUploadError = false)
+
+    private suspend fun <T> Call.read(consume: (Response) -> T, readUploadError: Boolean): T = suspendCancellableCoroutine { result ->
         result.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { result.resumeWithException(e) }
             override fun onResponse(call: Call, response: Response) {
                 val value = runCatching {
                     response.use {
-                        if (!it.isSuccessful) throw SuperlineHttpError(it.code)
+                        if (!it.isSuccessful) {
+                            val message = if (readUploadError) runCatching {
+                                (jsonBody(it)["message"] as? JsonPrimitive)?.stringOrNull()?.takeIf(String::isNotBlank)
+                            }.getOrNull() else null
+                            throw SuperlineHttpError(it.code, message)
+                        }
                         consume(it)
                     }
                 }
@@ -377,7 +391,7 @@ class SuperlineClient(
     }
 }
 
-class SuperlineHttpError(val status: Int) : IOException("superline request failed")
+class SuperlineHttpError(val status: Int, internal val uploadMessage: String? = null) : IOException("superline request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
 fun singleUseConnections() = ConnectionPool(0, 1, TimeUnit.SECONDS)

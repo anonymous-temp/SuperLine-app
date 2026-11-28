@@ -15,7 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 
-/** 把一张图片存到手机的「相册/Mika」(MediaStore,不需要存储权限)。 */
+/** Saves an image in the installed product’s folder in Pictures. */
 class ImageExporter(private val context: Context) {
     /** [name] 是想要的文件名;系统重名时自动加序号。返回相册里的实际名字和 content URI。 */
     suspend fun save(bytes: ByteArray, mime: String, name: String): SavedImage = withContext(Dispatchers.IO) {
