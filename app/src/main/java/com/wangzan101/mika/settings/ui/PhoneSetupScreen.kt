@@ -112,6 +112,14 @@ private val StepSetSaver = Saver<Set<SetupStep>, String>(
  */
 @Composable
 fun PhoneSetupScreen(status: SystemStatus, repair: Boolean, onFix: (Fix) -> Unit, onboarding: Boolean = false, onClose: () -> Unit) {
+    // Super-Line: Unsupported systems have no setup steps.
+    if (status.sdkInt < com.wangzan101.mika.settings.Prerequisites.MIN_SDK &&
+        com.superline.app.bootstrap.ManagedInstallation.enabled) {
+        com.wangzan101.mika.ui.components.PageScaffold(stringResource(R.string.settings_phone_ops), onClose) {
+            FooterNote(stringResource(R.string.managed_phone_unsupported))
+        }
+        return
+    }
     val context = LocalContext.current
     val phone = remember { PhoneServices.of(context) }
     val pairing = phone.pairing

@@ -57,6 +57,13 @@ fun PhoneOpsScreen(
     onOpenShizukuGuide: () -> Unit = {},
     onRefreshShizuku: () -> Unit = {},
 ) {
+    // Super-Line: Skip pairing and accessibility setup when phone control cannot run.
+    if (status.sdkInt < Prerequisites.MIN_SDK && com.superline.app.bootstrap.ManagedInstallation.enabled) {
+        PageScaffold(stringResource(R.string.settings_phone_ops), onBack) {
+            FooterNote(stringResource(R.string.managed_phone_unsupported))
+        }
+        return
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRefreshShizuku() }
     val check = Prerequisites.check(status, hasMainModel = true)
     var confirmUnpair by remember { mutableStateOf(false) }

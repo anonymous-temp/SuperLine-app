@@ -110,7 +110,7 @@ class RunRecovery(
             val recorded = run.recordId ?: turnId
             if (conversations.turns(run.threadId).none { it.runId == turnId || it.runId == recorded }) {
                 val reason = tr(R.string.recover_interrupted_turn)
-                val summary = interruptedSummary(run, said)
+                val summary = if (com.superline.app.bootstrap.ManagedInstallation.enabled) null else interruptedSummary(run, said)
                 conversations.append(run.threadId, Turn(said, listOfNotNull(reason, summary).joinToString("\n"), "failed", runId = recorded))
             }
             outbox.deliver(channel, peer, Delivery.Notice(turnId, run.threadId,

@@ -172,14 +172,14 @@ internal fun TaskService.recordTurn(store: ConversationStore, run: TaskRun, end:
     photos: List<com.wangzan101.mika.core.chat.GeneratedPhoto> = emptyList(),
     videos: List<com.wangzan101.mika.core.chat.GeneratedVideo> = emptyList(),
     steers: List<String> = emptyList(), groups: List<String> = emptyList(), interrupted: List<String> = emptyList(),
-    finished: List<String> = emptyList()) {
+    finished: List<String> = emptyList(), failureCopy: String? = null) {
     val goal = run.triggerCondition ?: run.goal
     val turn = when (end) {
         // 没核对过的(聊天、回答里没有可核对的值)和核实过的一样记成 succeeded;核对过却没能核实的才记 unverified
         is TaskState.Succeeded -> if (end.doubtful) Turn(goal, end.answer, "unverified", end.note, unconfirmed = end.unconfirmed, verified = false)
             else Turn(goal, end.answer, "succeeded", verified = end.verified.takeIf { end.reviewed })
-        is TaskState.Failed -> Turn(goal, end.reason, "failed",
-            outcomeSystemType = com.superline.app.personal.TASK_PHONE_NOT_READY.takeIf { run.phoneNotReady })
+        is TaskState.Failed -> Turn(goal, failureCopy ?: end.reason, "failed",
+            outcomeSystemType = com.superline.app.personal.TASK_PHONE_NOT_READY.takeIf { run.phoneNotReady || run.phoneUnsupported })
         TaskState.Cancelled -> Turn(goal, Conversation.CANCELLED_OUTCOME, "cancelled", outcomeSystemType = "task_cancelled")
         else -> return
     }.copy(runId = runId, remoteTaskId = run.mcpExternalId, steers = steers, groups = groups, interruptedReplies = interrupted, finishedReplies = finished,

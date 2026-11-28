@@ -94,4 +94,7 @@
     <string name="task_video_submitted">视频任务已提交</string>
     <string name="task_video_queued">视频任务排队中</string>
     <string name="task_video_running">正在生成视频…</string>
+    <string name="managed_phone_unsupported">手机操作需要安卓 12 或更新版本。</string>
+    <string name="managed_task_failed">这件事没能办完，你可以点「查看过程」确认做到哪一步再继续。</string>
+    <string name="managed_task_stopped">这件事已停下，你可以点「查看过程」确认做到哪一步。</string>
 </resources>

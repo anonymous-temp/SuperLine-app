@@ -274,6 +274,7 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
         // shell 进程没了,虚拟屏和上面的 App 一起没了;任务没法接着做
         val end = when {
             run.shellDied && result !is TaskState.Succeeded -> TaskState.Failed(SHELL_DIED, FailKind.Environment)
+            run.phoneUnsupported -> TaskState.Failed(tr(R.string.managed_phone_unsupported), FailKind.Environment)
             run.phoneNotReady && result !is TaskState.Succeeded -> TaskState.Failed(tr(R.string.task_phone_not_set_up), FailKind.Environment)
             else -> result
         }
@@ -283,7 +284,20 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
         stopRunId?.let { id -> taskState._summarizing.update { it + id } }
         run.mcpExternalId?.let { (application as com.wangzan101.mika.MikaApp).remoteTasks.ended(it, end, run.steers.value, run.runId.value, run.sharedFiles.value) }
         run.end(end)
-        if (!run.conditionCheck) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.audios.value, run.photos.value, run.videos.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished())
+        val managedFailure = com.superline.app.bootstrap.ManagedInstallation.enabled &&
+            end is TaskState.Failed && !run.phoneNotReady && !run.phoneUnsupported && !run.conditionCheck
+        val failureCopy = if (managedFailure && end is TaskState.Failed) {
+            if (end.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted) end.reason
+            else try {
+                run.checkpointSummary(end.reason) ?: tr(R.string.managed_task_failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                tr(R.string.managed_task_failed)
+            }
+        } else null
+        if (!run.conditionCheck) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.audios.value, run.photos.value,
+            run.videos.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished(), failureCopy = failureCopy)
         // Sequential workflows must know whether the step actually completed before dispatching the next one.
         // Reuse the existing outcome judge once; unknown/partial results remain for the user to resolve.
         val workflowJudged = if (run.workflowAttemptId != null) runCatching { run.settleOutcome(end, store) }.getOrNull() else null
@@ -296,7 +310,8 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
             }
         }
         stopRunId?.let { summarizeStop(run, it, draft, store) }
-        if (end is TaskState.Failed && !run.conditionCheck && !run.phoneNotReady) run.runId.value?.let { summarizeFailure(run, it, end.reason, store) }
+        if (end is TaskState.Failed && !run.conditionCheck && !run.phoneNotReady && !run.phoneUnsupported &&
+            !com.superline.app.bootstrap.ManagedInstallation.enabled) run.runId.value?.let { summarizeFailure(run, it, end.reason, store) }
         if (run.conditionCheck) {
             val outcome = if (end is TaskState.Succeeded) ConditionOutcome.parse(end.answer)
                 else ConditionOutcome.Error((end as? TaskState.Failed)?.reason ?: tr(R.string.task_condition_interrupted))

@@ -97,4 +97,7 @@
     <string name="task_video_submitted">Video job submitted</string>
     <string name="task_video_queued">Video job queued</string>
     <string name="task_video_running">Generating video…</string>
+    <string name="managed_phone_unsupported">Phone control needs Android 12 or later.</string>
+    <string name="managed_task_failed">I couldn’t finish this task. Open the task history to check what happened before trying again.</string>
+    <string name="managed_task_stopped">I stopped the task. You can check what happened in the task history.</string>
 </resources>
