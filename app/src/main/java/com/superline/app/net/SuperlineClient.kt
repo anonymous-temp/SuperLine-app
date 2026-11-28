@@ -41,10 +41,18 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 class SuperlineClient(
     baseUrl: String,
     private val token: () -> String,
-    http: OkHttpClient = managedHttp,
-    uploadTimeoutSeconds: Long = UPLOAD_TIMEOUT_SECONDS,
+    private val http: OkHttpClient = managedHttp,
+    private val uploadTimeoutSeconds: Long = UPLOAD_TIMEOUT_SECONDS,
 ) {
-    private val origin = baseUrl.toHttpUrl().also {
+    @Volatile private var origin = originOf(baseUrl)
+
+    internal val apiBase: String get() = origin.toString()
+    internal fun atBase(base: String) = SuperlineClient(base, token, http, uploadTimeoutSeconds)
+    internal fun useBase(base: String) {
+        origin = originOf(base)
+    }
+
+    private fun originOf(baseUrl: String) = baseUrl.toHttpUrl().also {
         require(it.encodedPath == "/" && safeUrl(it) && '@' !in baseUrl && baseUrl == baseUrl.trim())
         require(it.isHttps || LocalHosts.isPrivateOrMesh(it.host))
         require(addressAllowed(it.host))
@@ -138,6 +146,7 @@ class SuperlineClient(
             medicalLayer = medical,
             voice = root.optional<ManagedVoice>("voice"),
             documents = documents,
+            apiBase = (root["api_base"] as? JsonPrimitive)?.stringOrNull(),
         )
     }
 
@@ -189,7 +198,7 @@ class SuperlineClient(
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
-    internal val managedMcpUrl = origin.resolve("/mcp").toString()
+    internal val managedMcpUrl get() = origin.resolve("/mcp").toString()
 
     suspend fun card(id: String): JsonObject {
         require(CardReference.valid(id))
@@ -212,7 +221,7 @@ class SuperlineClient(
         apiHttp.newCall(request).read { Unit }
     }
 
-    private val modelBase = origin.resolve("/v1").toString()
+    private val modelBase get() = origin.resolve("/v1").toString()
 
     fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
         endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
@@ -220,11 +229,12 @@ class SuperlineClient(
     ))
 
     suspend fun listModels(main: String): ModelListResult {
-        val models = ModelCatalog(apiHttp).openAiCompat(modelBase, token())
+        val base = modelBase
+        val models = ModelCatalog(apiHttp).openAiCompat(base, token())
         return if (models is ModelListResult.Ok) ModelListResult.Ok(models.models.map {
             ListedModel(
                 it.id, toolCalls = it.id == main,
-                endpoint = ModelEndpoint(ModelProtocol.ChatCompletions, modelBase),
+                endpoint = ModelEndpoint(ModelProtocol.ChatCompletions, base),
             )
         }) else models
     }
@@ -260,6 +270,7 @@ class SuperlineClient(
 
     internal fun downloadUrl(raw: String): String {
         require(raw.isNotBlank())
+        val origin = origin
         val url = origin.resolve(raw) ?: error("Invalid release URL")
         require(url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty())
         require(url.isHttps || (url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port))
@@ -325,9 +336,11 @@ class SuperlineClient(
         path,
     )
 
-    private fun allows(url: HttpUrl, path: String) =
-        safeUrl(url) && url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port &&
+    private fun allows(url: HttpUrl, path: String): Boolean {
+        val origin = origin
+        return safeUrl(url) && url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port &&
             url.encodedPath == path
+    }
 
     private fun safeUrl(url: HttpUrl) =
         url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() && url.query == null && url.fragment == null

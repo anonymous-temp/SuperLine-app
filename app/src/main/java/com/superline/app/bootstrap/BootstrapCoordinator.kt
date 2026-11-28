@@ -36,6 +36,7 @@ class BootstrapCoordinator(
     private val onCheckFailure: (String) -> Unit = {},
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
+    internal var installationEndpoint: InstallationEndpoint? = null
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<BootstrapState>(BootstrapState.Connecting)
     val state = mutableState.asStateFlow()
@@ -103,8 +104,10 @@ class BootstrapCoordinator(
         val ready = scoped?.takeIf { settings.matches(it.config) }
         if (ready != null && !refresh && !settings.shouldRefresh(ready)) return BootstrapState.Ready(ready.config)
         var offline = false
+        var route: InstallationEndpoint.Result? = null
         val config = try {
-            client.bootstrap().also { onFetched() }
+            route = installationEndpoint?.bootstrap(saved?.config?.patient?.id)
+            (route?.config ?: client.bootstrap()).also { onFetched() }
         } catch (e: IOException) {
             // Never log the message, body, URL or credentials.
             onCheckFailure(if (e is SuperlineHttpError) "HTTP_${e.status}" else e.javaClass.simpleName)
@@ -123,7 +126,8 @@ class BootstrapCoordinator(
             return BootstrapState.Failed(BootstrapFailure.PatientChanged)
         }
         // The clock advances on every fetch. Persist only changes in provisioned settings.
-        if (ready != null && ready.config.copy(clock = config.clock) == config && ready.version == RECORD_VERSION) {
+        if (ready != null && ready.config.copy(clock = config.clock, apiBase = config.apiBase) == config && ready.version == RECORD_VERSION) {
+            route?.let { installationEndpoint?.activate(it) }
             return BootstrapState.Ready(ready.config)
         }
         val pending = BootstrapRecord(scope, config, complete = false, version = RECORD_VERSION)
@@ -131,6 +135,7 @@ class BootstrapCoordinator(
         settings.save(pending)
         if (needsInstall) settings.install(config, saved?.config)
         check(settings.matches(config))
+        route?.let { installationEndpoint?.activate(it) }
         settings.save(pending.copy(complete = true))
         return BootstrapState.Ready(config, offline)
     }

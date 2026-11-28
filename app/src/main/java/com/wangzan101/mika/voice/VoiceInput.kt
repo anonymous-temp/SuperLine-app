@@ -98,7 +98,7 @@ class VoiceInput internal constructor(
             { message -> Log.d("SuperlineVoice", message) }
         } else null
         return LiveSpeech(recorder, CompanyVoiceProtocol(finishTimeoutMs, debug), {
-            val headers = CompanyVoiceConfig.installationHeaders(url, com.wangzan101.mika.BuildConfig.SUPERLINE_BASE_URL) {
+            val headers = CompanyVoiceConfig.installationHeaders(url, (context.applicationContext as com.wangzan101.mika.MikaApp).managedInstallation.apiBase) {
                 com.superline.app.bootstrap.InstallationBearer.get(context)
             }
             LiveAsrTransport().connect(url, headers, debug)

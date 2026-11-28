@@ -295,7 +295,7 @@ suspend fun ProviderStore.listModels(p: Provider): ModelListResult {
     if (p.id == com.superline.app.bootstrap.ManagedSettings.PROVIDER_ID) {
         val key = providerKey(p.id)?.takeIf(String::isNotBlank) ?: return ModelListResult.Failed(ListFailure.Auth)
         val client = runCatching {
-            com.superline.app.net.SuperlineClient(com.wangzan101.mika.BuildConfig.SUPERLINE_BASE_URL, { key })
+            com.superline.app.net.SuperlineClient(requireNotNull(p.baseUrl.toHttpUrlOrNull()?.resolve("/")).toString(), { key })
         }.getOrNull() ?: return ModelListResult.Failed(ListFailure.BadUrl)
         return client.listModels(configFor(ModelRole.Main)?.model.orEmpty())
     }
