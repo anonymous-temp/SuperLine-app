@@ -207,13 +207,15 @@ private fun LocalFunAsr(savedUrl: String?, savedLanguage: AsrLanguage, probe: Li
     val url = FunAsrProtocol.normalize(address)
     Text(tr(R.string.speech_funasr_setup_hint), Modifier.padding(top = 4.dp, bottom = 4.dp), style = MikaType.Body, color = c.ink2)
     // 两种模型各怎么部署写在仓库文档里;没有能打开网页的应用时 openUri 会抛错,这时什么都不做
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Text(
-        tr(R.string.speech_funasr_deploy_guide),
-        Modifier.clip(MikaShapes.Pill).clickable { runCatching { com.wangzan101.mika.ui.openInBrowser(context, FunAsrProtocol.DEPLOY_GUIDE) } }
-            .padding(vertical = 6.dp).testTag("speech-funasr-guide"),
-        style = MikaType.Body, color = c.accent,
-    )
+    if (com.superline.app.Product.UPSTREAM_UPDATES) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Text(
+            tr(R.string.speech_funasr_deploy_guide),
+            Modifier.clip(MikaShapes.Pill).clickable { runCatching { com.wangzan101.mika.ui.openInBrowser(context, FunAsrProtocol.DEPLOY_GUIDE) } }
+                .padding(vertical = 6.dp).testTag("speech-funasr-guide"),
+            style = MikaType.Body, color = c.accent,
+        )
+    }
     GroupLabel(tr(R.string.speech_funasr_server))
     GroupCard {
         InputRow(

@@ -14,6 +14,8 @@ import com.superline.app.bootstrap.ManagedConfig
 import com.superline.app.bootstrap.QuickAction
 import com.superline.app.confirm.LabDocuments
 import com.superline.app.confirm.LabOutcome
+import com.superline.app.net.SuperlineHttpError
+import java.io.IOException
 import com.wangzan101.mika.chat.ui.AttachFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -113,11 +115,13 @@ internal fun rememberAttachmentFlow(
                 status.message = "文件太大了，不能超过 10 兆。"
             } catch (_: UnsupportedLabAttachment) {
                 status.message = "请发照片，或 PDF、Word、TXT 文件。"
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 status.message = when {
                     !active() -> null
-                    status.message != null -> "没认出来，再试一次。"
-                    else -> "现在不确定记上没有。"
+                    e is SuperlineHttpError -> e.uploadMessage ?: "服务未能处理文件，请稍后再试。"
+                    status.message == null -> "现在不确定记上没有。"
+                    e is IOException -> "没认出来，再试一次。"
+                    else -> "无法读取识别结果，请稍后再试。"
                 }
             } finally {
                 if (captured) AttachFiles.discardCamera(appContext, uri)

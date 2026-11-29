@@ -63,7 +63,7 @@ internal class ManagedReminders(
 }
 
 
-private fun reminderKey(owner: String, id: Long) = "sl-reminder-$owner-$id"
+internal fun reminderKey(owner: String, id: Long) = "sl-reminder-$owner-$id"
 
 internal fun canDeliverMedicalReminder(id: String, owner: String?, enabled: Boolean): Boolean =
     enabled && owner != null && id.substringAfterLast('-').toLongOrNull()?.let { it > 0 && id == reminderKey(owner, it) } == true

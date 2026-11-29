@@ -150,7 +150,7 @@ fun ChatScreen(
     /** 前台派出的一件的「查看详细过程」:打开它这次运行的过程,找不到运行时打开它的对话(阶段决定认哪次运行)。 */
     openDeskRun: (taskId: String, phase: com.wangzan101.mika.core.frontdesk.DeskTaskPhase) -> Unit = { _, _ -> },
     /** 右上角 ⋯ 里的「通话设置」。 */
-    openCallSettings: () -> Unit = {},
+    openCallSettings: (() -> Unit)? = {},
     // superline: A delegated task remains in the patient's assistant experience.
     medical: Boolean = false,
     onNewConversation: (() -> Unit)? = null,

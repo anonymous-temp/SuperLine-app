@@ -108,7 +108,9 @@ private fun TeachShelf(onTeach: () -> Unit, onVoiceChat: () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (open) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             TextLink(name, onClick = onTeach)
-            TextLink(tr(R.string.voicecall_menu), onClick = onVoiceChat)
+            if (com.superline.app.Product.UPSTREAM_UPDATES) {
+                TextLink(tr(R.string.voicecall_menu), onClick = onVoiceChat)
+            }
         }
         Box(
             Modifier.testTag("capsule-teach-shelf").widthIn(min = 48.dp).height(28.dp).clip(MikaShapes.Pill)

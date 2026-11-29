@@ -97,6 +97,7 @@ fun LicensesScreen(onBack: () -> Unit) {
     }
     val thirdParty = Licenses.ENTRIES.filter { it.name != "Mika" } + runtime
     SubPage(AboutCopy.LICENSE_TITLE, onBack) {
+        if (!Product.UPSTREAM_UPDATES) FooterNote(stringResource(R.string.superline_license_attribution))
         if (licenseText.isNotEmpty()) {
             MikaCard(Modifier.padding(bottom = 12.dp).testTag("license-text")) {
                 Text(

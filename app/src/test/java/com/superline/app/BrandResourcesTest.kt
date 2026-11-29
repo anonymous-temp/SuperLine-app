@@ -52,7 +52,13 @@ class BrandResourcesTest {
                 val expected = arguments.findAll(original.getValue(key)).map { it.value }.toList()
                 val actual = arguments.findAll(value).map { it.value }.toList()
                 assertEquals("${relative.path}/$key", expected, actual)
-                assertFalse("${relative.path}/$key", upstream.containsMatchIn(url.replace(value, "")))
+                if (relative.invariantSeparatorsPath == "values/strings_superline_medical.xml" &&
+                    key == "superline_license_attribution"
+                ) {
+                    assertEquals("基于开源项目 Mika（Apache-2.0）", value)
+                } else {
+                    assertFalse("${relative.path}/$key", upstream.containsMatchIn(url.replace(value, "")))
+                }
                 assertFalse("$relative/$key", "小茵" in value || "Super-Line" in value)
                 if (key == "app_name") assertEquals("superline", value)
             }

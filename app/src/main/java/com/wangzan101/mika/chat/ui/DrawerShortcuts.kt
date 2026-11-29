@@ -34,7 +34,9 @@ internal fun DrawerShortcuts(onBrowser: () -> Unit, onTeach: () -> Unit, onCalls
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Shortcut(MikaIcons.Globe, stringResource(R.string.drawer_browser), "drawer-browser", onBrowser, Modifier.weight(1f))
         Shortcut(MikaIcons.Hand, stringResource(R.string.teach_title), "drawer-teach", onTeach, Modifier.weight(1f))
-        Shortcut(MikaIcons.Handset, stringResource(R.string.drawer_calls), "drawer-calls", onCalls, Modifier.weight(1f))
+        if (com.superline.app.Product.UPSTREAM_UPDATES) {
+            Shortcut(MikaIcons.Handset, stringResource(R.string.drawer_calls), "drawer-calls", onCalls, Modifier.weight(1f))
+        }
     }
 }
 

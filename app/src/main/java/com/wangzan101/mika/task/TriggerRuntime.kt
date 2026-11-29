@@ -2,6 +2,7 @@ package com.wangzan101.mika.task
 
 import com.wangzan101.mika.i18n.tr
 import com.superline.app.reminders.canDeliverMedicalReminder
+import com.superline.core.personal.hasInboxReminder
 import com.superline.core.personal.personalReminderId
 import com.superline.core.personal.recordPersonalReminder
 import android.app.AlarmManager
@@ -50,6 +51,10 @@ object TriggerRuntime {
         if (replaceExisting) check(store.edit(definition)) { tr(R.string.trigger_deleted) }
         else store.upsert(definition)
         engine(context, store).rearm(System.currentTimeMillis())
+        return guideExactAlarm(context)
+    }
+
+    private fun guideExactAlarm(context: Context): Scheduled {
         val granted = canScheduleExactly(context)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // 只有通知真的发出去了才算提示过;没发出去下次再试
@@ -67,6 +72,24 @@ object TriggerRuntime {
         }
         if (ConversationStore.shared(context).turns(definition.threadId).any { it.runId == "reminder:${definition.id}" }) return
         schedule(context, definition)
+    }
+
+    // superline: The authoritative snapshot replaces future plans within its seven-day window.
+    @Synchronized internal fun reconcileManagedReminders(
+        context: Context,
+        owner: String,
+        snapshotStartedAt: Long,
+        upcoming: List<TriggerDefinition>,
+    ) {
+        val native = store(context)
+        val changes = com.superline.app.reminders.reconcileReminderPlans(owner, snapshotStartedAt, native.all(), upcoming) { id ->
+            native.windows().any { it.triggerId == id && it.state == TriggerWindowState.Delivered } ||
+                ConversationStore.shared(context).turns(id).any { it.runId == "reminder:$id" }
+        }
+        native.reconcileReminders(changes)
+        if (changes.upsert.isNotEmpty() || changes.remove.isNotEmpty()) rearm(context)
+        // A first sync may precede notification permission. Retry the guide until it can be shown.
+        if (upcoming.isNotEmpty()) guideExactAlarm(context)
     }
 
     // superline: A durable plan or saved delivery is required before dropping an inbox copy.
@@ -306,7 +329,7 @@ object TriggerRuntime {
             val dueAt = if (managed) trigger.nextAtMs else key.substringAfterLast(':').toLong()
             app.personalConversations.reminderTarget(trigger.threadId, messageId).update { state ->
                 // superline: A visible inbox row can still be waiting for its native alert.
-                inboxAlreadyDelivered = state.messages.any { it.id == messageId && it.systemType !in setOf("local_reminder", "pending_native_reminder") }
+                inboxAlreadyDelivered = state.hasInboxReminder(messageId)
                 state.recordPersonalReminder(messageId, text, dueAt, System.currentTimeMillis())
             }
         }
@@ -317,7 +340,8 @@ object TriggerRuntime {
             conversations.append(trigger.threadId, Turn(trigger.goal, text, "succeeded", runId = runId))
         }
         if (!inboxAlreadyDelivered && (firstDelivery || !managed)) notifyLocal(context, if (messageId != null) "personal-main" else trigger.threadId,
-            identity, tr(R.string.trigger_reminder), text, onlyAlertOnce = managed)
+            identity, trigger.goal.takeIf { managed && it != text } ?: tr(R.string.trigger_reminder),
+            text, onlyAlertOnce = managed)
         store.mark(key, TriggerWindowState.Delivered)
         store.retireDeliveredOneShots()
     }

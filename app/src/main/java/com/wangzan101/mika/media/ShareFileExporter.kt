@@ -15,7 +15,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 /**
- * 分享前把工作区里的一个文件(图片、视频)复制到「下载/Mika/share」:MediaStore 的 content URI 可以被对方 App 读取,
+ * Copies a workspace file to the installed product’s share folder and exposes it as a MediaStore URI.
  * 不需要 FileProvider,也不需要存储权限。复制出来的是独立的一份,任务结束、工作区被清理后对方仍能读。
  */
 class ShareFileExporter(private val context: Context) {

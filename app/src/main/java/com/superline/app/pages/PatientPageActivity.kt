@@ -61,7 +61,6 @@ class PatientPageActivity : ComponentActivity() {
         val installation = (application as MikaApp).managedInstallation
         if (installation.patientPageTitle(selectedPage) == null) return finish()
         // The chat that shows the same records is not secure-flagged; debug builds keep pages capturable for acceptance.
-        if (!com.wangzan101.mika.BuildConfig.DEBUG) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             val enabled by installation.medicalEnabled.collectAsState()
             LaunchedEffect(enabled) { if (!enabled) finish() }

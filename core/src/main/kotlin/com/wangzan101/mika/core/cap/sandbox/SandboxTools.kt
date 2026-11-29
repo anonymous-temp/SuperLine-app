@@ -158,7 +158,7 @@ internal class SandboxTools(
             } }))
             put("truncated", page.truncated)
             if (page.entries.isEmpty() && !page.truncated && (path == null || path == "/folders"))
-                put("hint", "To grant a folder, use Mika settings > Device folders.")
+                put("hint", "To grant a folder, use the app’s settings > Device folders.")
         })
     }
 

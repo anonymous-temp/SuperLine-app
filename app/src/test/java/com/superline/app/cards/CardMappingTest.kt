@@ -18,7 +18,7 @@ class CardMappingTest {
         val chart = CardDto.decode(id, fixture.last().jsonObject)
         assertEquals(listOf(2.0, 1.8), chart.recovery?.current?.median)
         assertNull(chart.recovery?.scenario)
-        assertTrue(chart.plainText().contains("估计"))
+        assertFalse(chart.plainText().contains("估计"))
     }
 
     @Test fun newsWithoutDisclaimerCarriesCheckedFiguresAndSkipsBrokenOnes() {

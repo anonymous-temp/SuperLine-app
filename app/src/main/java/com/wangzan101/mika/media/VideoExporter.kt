@@ -14,7 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 
-/** 把一段视频存到手机的「影片/Mika」(MediaStore.Video,不需要存储权限)。 */
+/** Saves a video in the installed product’s folder in Movies. */
 class VideoExporter(private val context: Context) {
     suspend fun save(input: InputStream, mime: String, name: String): SavedVideo = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver

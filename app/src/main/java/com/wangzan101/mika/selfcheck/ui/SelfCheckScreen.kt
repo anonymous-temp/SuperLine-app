@@ -154,7 +154,7 @@ object SelfCheckCopy {
  * 另有一段手动的熄屏自检:主屏熄屏且锁定后验证任务用的那一套还灵不灵;开始之前先在页面上说明步骤。
  */
 @Composable
-fun SelfCheckScreen(status: SystemStatus, onBack: () -> Unit) {
+fun SelfCheckScreen(status: SystemStatus, onBack: () -> Unit, onFeedback: (() -> Unit)? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as MikaApp
     val current = rememberUpdatedState(status)
@@ -179,10 +179,16 @@ fun SelfCheckScreen(status: SystemStatus, onBack: () -> Unit) {
         },
         onCancel = { job?.cancel() },
         onCopy = { copyReport(context, render(state), tr(R.string.selfcheck_copied)) },
-        onGithub = {
+        onGithub = onFeedback?.let { feedback ->
+            {
+                copyReport(context, render(state), tr(R.string.selfcheck_copied))
+                feedback()
+            }
+        } ?: {
             copyReport(context, render(state), tr(R.string.selfcheck_github_copied))
             openInBrowser(context, SelfCheckReport.issueUrl(MikaLinks.NEW_ISSUE, state.facts))
         },
+        managedFeedback = onFeedback != null,
         onBack = onBack,
         canStart = !screenOffRunning,
         screenOffContent = {
@@ -248,6 +254,7 @@ fun SelfCheckContent(
     onBack: () -> Unit,
     canStart: Boolean = true,
     screenOffContent: (@Composable () -> Unit)? = null,
+    managedFeedback: Boolean = false,
 ) {
     val running = state.phase == SelfCheckState.Phase.Running
     PageScaffold(stringResource(R.string.selfcheck_title), onBack) {
@@ -286,10 +293,8 @@ fun SelfCheckContent(
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MikaButton(stringResource(R.string.selfcheck_copy), onCopy, Modifier.weight(1f).testTag("selfcheck-copy"))
-                // superline: Keep diagnostic copying while hiding the upstream feedback action.
-                if (com.superline.app.Product.UPSTREAM_UPDATES) {
-                    MikaButton(stringResource(R.string.selfcheck_github), onGithub, Modifier.weight(1f).testTag("selfcheck-github"), kind = ButtonKind.Tonal)
-                }
+                val feedbackLabel = if (managedFeedback) R.string.superline_selfcheck_feedback else R.string.selfcheck_github
+                MikaButton(stringResource(feedbackLabel), onGithub, Modifier.weight(1f).testTag("selfcheck-github"), kind = ButtonKind.Tonal)
             }
             FooterNote(stringResource(R.string.selfcheck_report_note))
         }

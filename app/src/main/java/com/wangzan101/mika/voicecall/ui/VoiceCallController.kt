@@ -168,9 +168,14 @@ class VoiceCallController(
             showPage()
             return
         }
+        val personal = deps.personalCall() != null
+        val company = personal && deps.companyListener() != null
+        if (deps.managed && !company) {
+            stage = null
+            return
+        }
         if (standard()) {
-            val personal = deps.personalCall() != null
-            if (cascade.blocker(CallUse.InApp, personal, personal && deps.companyListener() != null) != null) {
+            if (cascade.blocker(CallUse.InApp, personal, company, systemVoice = deps.managed) != null) {
                 stage = VoiceCallStage.Gate(VoiceCallGateStage.NeedListenSpeak)
                 return
             }
@@ -205,7 +210,7 @@ class VoiceCallController(
     /** 系统权限框的结果:给了直接开;没给且不再询问,换「去设置」。 */
     fun onPermissionResult(granted: Boolean) {
         if (granted) {
-            openCall()
+            start()
         } else {
             markMicDenied()
             stage = VoiceCallStage.Gate(
@@ -217,7 +222,7 @@ class VoiceCallController(
     /** 回到前台时重查:在设置里开了权限就直接开。 */
     fun onResume() {
         val current = stage
-        if (current is VoiceCallStage.Gate && (current.stage == VoiceCallGateStage.NeedPermission || current.stage == VoiceCallGateStage.PermissionDenied) && micGranted()) openCall()
+        if (current is VoiceCallStage.Gate && (current.stage == VoiceCallGateStage.NeedPermission || current.stage == VoiceCallGateStage.PermissionDenied) && micGranted()) start()
     }
 
     /** 收起:通话页退出页面栈。通话还活着就接着通(前台服务保活);失败不重试的落 Ended 收场;已结束的直接拆掉。 */
@@ -319,6 +324,7 @@ class VoiceCallController(
                             background = if (personal == null) deps.desks.background(conversation) else null,
                             customBrain = personal,
                             customListener = if (personal == null) null else deps.companyListener(),
+                            systemVoice = deps.managed,
                         ).also { currentRealtime = it }
                     } catch (e: VoiceModelError) {
                         throw VolcRealtimeException(VolcRealtimeException.Kind.AUTH)
@@ -466,6 +472,7 @@ class VoiceCallDeps(
     val frames: (String) -> StateFlow<Bitmap?>? = { null },
     val personalCall: () -> PersonalCallBrain? = { null },
     val companyListener: () -> ((StreamingRecorder) -> SpeechSession)? = { null },
+    val managed: Boolean = false,
 )
 
 // superline: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.

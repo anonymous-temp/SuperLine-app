@@ -64,7 +64,7 @@ val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-re
 val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     from("src/main/res")
     into(managedResourcesDir)
-    val wordmark = Regex("(?i)Mika|米卡|мика|میکا")
+    val wordmark = Regex("(?i)Mika|米卡|мика|میکا|小茵|Super-Line")
     val webUrl = Regex("https?://[^\\s<]+")
     val stringElement = Regex("(<(?:string|item)\\b[^>]*>)([^<]*)(</(?:string|item)>)")
     filesMatching("values*/strings*.xml") {
@@ -75,7 +75,7 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
                 val (start, content, end) = element.destructured
                 val key = resourceName.find(start)?.groupValues?.get(1)
                 val urls = webUrl.findAll(content).map { it.range }.toList()
-                val translated = wordmark.replace(content) { name ->
+                val translated = if (key == "superline_license_attribution") content else wordmark.replace(content) { name ->
                     if (urls.any { name.range.first in it }) name.value else "superline"
                 }
                 val copy = if (!usePlainChinese) translated else when (key) {
@@ -105,8 +105,8 @@ android {
         buildConfigField("String", "SUPERLINE_SCHEDULE_ACTION", "\"$scheduleAction\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 101
-        versionName = "1.0.1"
+        versionCode = 102
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false

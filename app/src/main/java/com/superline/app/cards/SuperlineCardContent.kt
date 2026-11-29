@@ -249,7 +249,7 @@ private fun RecoveryPlot(chart: RecoveryCard) {
         listOfNotNull(chart.start?.pads, chart.goal)).max().coerceAtLeast(1.0))
     var showWeeks by remember(chart) { mutableStateOf(false) }
 
-    Body("估计 · 每天用几片尿垫", strong = true)
+    Body("每天用几片尿垫", strong = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.height(132.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(label(maxPads), style = MikaType.Hint, color = colors.ink3)
@@ -316,7 +316,7 @@ private fun RecoveryPlot(chart: RecoveryCard) {
     }
     chart.summary().forEach { Body(it) }
     if (chart.weeks.size > 1) {
-        ListRow(null, if (showWeeks) "收起每周估计" else "查看每周估计", onClick = { showWeeks = !showWeeks }) { RowChevron() }
+        ListRow(null, if (showWeeks) "收起每周预测" else "查看每周预测", onClick = { showWeeks = !showWeeks }) { RowChevron() }
         if (showWeeks) chart.weeks.forEachIndexed { i, week ->
             Body("第 ${label(week)} 周 · " + chart.bands.joinToString("；") {
                 "${it.label}每天大约 ${label(it.median[i])} 片（${label(it.low[i])} 到 ${label(it.high[i])} 片）"

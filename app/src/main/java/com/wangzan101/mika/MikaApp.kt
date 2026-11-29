@@ -773,6 +773,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     // is created on first use, so none of them has read the files that are removed here.
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        if (!com.superline.app.Product.UPSTREAM_UPDATES) {
+            com.wangzan101.mika.core.prompt.Prompts.installBundledCopy(com.superline.app.Product::managedCopy)
+        }
         com.superline.app.epoch.ContentEpochStart.run(base)
     }
 

@@ -111,7 +111,7 @@ private fun PersonaPage(store: PersonaStore, onBack: () -> Unit, onManage: () ->
         GroupCard {
             InputRow(
                 stringResource(R.string.persona_nickname), nickname, { nickname = it.replace('\n', ' ') },
-                placeholder = PersonaPrompt.DEFAULT_NICKNAME, first = true, modifier = Modifier.testTag("persona-nickname"),
+                placeholder = com.superline.app.Product.installedAssistant, first = true, modifier = Modifier.testTag("persona-nickname"),
             )
         }
         if (nicknameOk) FooterNote(stringResource(R.string.persona_nickname_about))

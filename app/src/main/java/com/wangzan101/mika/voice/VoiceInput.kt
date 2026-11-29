@@ -87,8 +87,8 @@ class VoiceInput internal constructor(
         if (voiceModels.stt.migrated && settings.choice.value != SpeechChoice.Company) startMigrated(language) else startLegacy(language)
 
     // superline: Calls reuse the selected company recognizer with audio from the call recorder.
-    internal fun companyCallListener(): ((StreamingRecorder) -> SpeechSession)? {
-        if (settings.choice.value != SpeechChoice.Company) return null
+    internal fun companyCallListener(useProvisioned: Boolean = false): ((StreamingRecorder) -> SpeechSession)? {
+        if (!useProvisioned && settings.choice.value != SpeechChoice.Company) return null
         val config = companyConfig() ?: return null
         return { recorder -> startCompany(config.url, config.finishTimeoutMs, recorder) }
     }

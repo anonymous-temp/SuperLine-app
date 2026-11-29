@@ -32,7 +32,7 @@ object DeskPrompt {
     }
 
     /** 电话里的前台提示词:[brief] 是这通电话的任务简报,[policy] 是通话规则,都逐字填入。 */
-    fun phone(brief: String, policy: String): String =
+    fun phone(brief: String, policy: String, assistant: String = PersonaPrompt.DEFAULT_NICKNAME): String =
         LlmBrain.SPOKEN_STYLE + "\n\n" +
-            Prompts.fill(Prompts.role("front_desk_phone"), mapOf("brief" to brief, "policy" to policy))
+            Prompts.fill(Prompts.role("front_desk_phone"), mapOf("brief" to brief, "policy" to policy, "assistant" to PersonaPrompt.nickname(assistant)))
 }

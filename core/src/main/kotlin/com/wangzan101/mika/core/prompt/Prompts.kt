@@ -10,11 +10,21 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Prompts {
     private val cache = ConcurrentHashMap<String, String>()
+    @Volatile private var bundledCopy: (String) -> String = { it }
+
+    /** Set once at application startup, before the runtime caches assembled prompts. */
+    fun installBundledCopy(transform: (String) -> String) {
+        bundledCopy = transform
+    }
+
+    /** App-authored copy can use the installed brand without modifying any user input. */
+    fun authored(text: String): String = bundledCopy(text)
 
     /** 资源原文(去掉首尾空白)。 */
     fun read(path: String): String = cache.getOrPut(path) {
-        checkNotNull(Prompts::class.java.getResourceAsStream("/prompts/$path")) { "missing prompts/$path" }
+        val raw = checkNotNull(Prompts::class.java.getResourceAsStream("/prompts/$path")) { "missing prompts/$path" }
             .bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+        authored(raw)
     }
 
     fun system(name: String): String = read("system/$name.md")

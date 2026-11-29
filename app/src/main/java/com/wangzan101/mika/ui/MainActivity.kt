@@ -116,6 +116,7 @@ import com.wangzan101.mika.voicecall.ui.rememberVoiceCallController
 import com.wangzan101.mika.voicecall.VoiceCallService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import com.wangzan101.mika.about.ui.AboutCopy
 import com.wangzan101.mika.about.ui.AboutScreen
 import com.wangzan101.mika.about.ui.LicensesScreen
@@ -684,6 +685,13 @@ private fun MikaRoot(
             }
         } else null,
     )
+    var hasSystemVoice by remember { mutableStateOf(false) }
+    LaunchedEffect(managed) {
+        if (managed) voiceCallResumed.collectLatest { resumed ->
+            if (resumed) hasSystemVoice = com.wangzan101.mika.voice.SystemTtsDiscovery.engines(context).isNotEmpty()
+        }
+    }
+    val managedVoiceAvailable = managed && personalCall != null && installation.companyVoice() != null && hasSystemVoice
     val voiceCallDeps = remember(app) {
         VoiceCallDeps(
             context = context,
@@ -694,7 +702,8 @@ private fun MikaRoot(
             foregroundResumed = voiceCallResumed,
             desks = app.desks,
             personalCall = { personalCall },
-            companyListener = app.voice::companyCallListener,
+            companyListener = { app.voice.companyCallListener(useProvisioned = managed) },
+            managed = managed,
             conversationId = { app.chat.ui.value.conversationId },
             newConversation = { app.chat.claimConversation() },
             deskParent = { ConversationStore.shared(context).deskParent(it) },
@@ -927,7 +936,7 @@ private fun MikaRoot(
                             phoneReady = com.superline.app.personal.drawerPhoneStatus(check) == com.superline.app.personal.DrawerPhoneStatus.Available,
                             onSetupPhone = { onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup) },
                             voice = app.voice,
-                            onVoiceCall = { localVoiceCall++ },
+                            onVoiceCall = if (!managed || managedVoiceAvailable) ({ localVoiceCall++ }) else null,
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id ->
                                 app.chat.openPersonalTask(id)
@@ -1007,7 +1016,7 @@ private fun MikaRoot(
                                 nav.push(Route.Teach)
                             },
                             // 入口常驻:没配凭据/协议不兼容时进的是门禁页(说明 + 去配置),不静默消失
-                            onVoiceCall = { localVoiceCall++ },
+                            onVoiceCall = if (!managed) ({ localVoiceCall++ }) else null,
                             openDeskRun = { id, phase ->
                                 voiceCallScope.launch {
                                     val live = app.taskState.runs.value.firstOrNull { it.conversationId == id }?.runId?.value
@@ -1017,7 +1026,7 @@ private fun MikaRoot(
                                     if (run == null) app.chat.openConversation(id) else { runId = run; nav.push(Route.Run) }
                                 }
                             },
-                            openCallSettings = { nav.push(Route.CallMode) },
+                            openCallSettings = if (!managed) ({ nav.push(Route.CallMode) }) else null,
                         )
                     }
                     var installUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -1059,6 +1068,7 @@ private fun MikaRoot(
                 autonomous = autonomous, onAutonomous = app.approvalControl::setAutonomous,
                 updateVersion = updateState.update?.version.takeIf { Product.UPSTREAM_UPDATES }, onOpenAbout = { nav.push(Route.About) },
                 onOpenVoiceCatalog = { nav.push(Route.VoiceServices) },
+                onSelfCheckFeedback = if (managed) ({ nav.push(Route.Feedback) }) else null,
                 mcpServers = app.mcpServers,
                 medicalEnabled = medical.takeIf { managed },
                 onMedicalEnabled = installation::setMedicalEnabled,
@@ -1067,11 +1077,11 @@ private fun MikaRoot(
                 openPause = openPause, onPauseOpened = { openPause = false }) }
         }
         // 设置里点进去的独立页面同样用简约列表样式
-        Route.Models -> com.wangzan101.mika.ui.components.PlainListTheme { ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenVoice = { nav.push(Route.VoiceModel) }, onOpenImage = { nav.push(Route.ImageModel) }, onOpenVideo = { nav.push(Route.VideoModel) }, onOpenUsage = { nav.push(Route.Usage) }, onOpenVoiceCatalog = { nav.push(Route.VoiceServices) }, onOpenCallMode = { nav.push(Route.CallMode) }) }
+        Route.Models -> com.wangzan101.mika.ui.components.PlainListTheme { ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenVoice = { nav.push(Route.VoiceModel) }, onOpenImage = { nav.push(Route.ImageModel) }, onOpenVideo = { nav.push(Route.VideoModel) }, onOpenUsage = { nav.push(Route.Usage) }, onOpenVoiceCatalog = { nav.push(Route.VoiceServices) }, onOpenCallMode = if (!managed) ({ nav.push(Route.CallMode) }) else null) }
         Route.VoiceModel -> com.wangzan101.mika.ui.components.PlainListTheme { VoiceModelScreen(store, onBack = back, onOpenServices = { nav.push(Route.VoiceServices) }) }
         Route.VoiceCall -> VoiceCallScreen(voiceCall, onGone = { nav.leave(Route.VoiceCall) })
-        Route.CallMode -> com.wangzan101.mika.ui.components.PlainListTheme { CallModeScreen(onBack = back, onOpenStt = { nav.push(Route.SpeechModel) }, onOpenTts = { nav.push(Route.VoiceModel) }, onOpenRealtime = { nav.push(Route.RealtimeVoice) }) }
-        Route.RealtimeVoice -> com.wangzan101.mika.ui.components.PlainListTheme { RealtimeVoiceScreen(store, onBack = back, onOpenCalls = { nav.push(Route.Calls) }, onOpenServices = { nav.push(Route.VoiceServices) }) }
+        Route.CallMode -> if (managed) LaunchedEffect(Unit) { back() } else com.wangzan101.mika.ui.components.PlainListTheme { CallModeScreen(onBack = back, onOpenStt = { nav.push(Route.SpeechModel) }, onOpenTts = { nav.push(Route.VoiceModel) }, onOpenRealtime = { nav.push(Route.RealtimeVoice) }) }
+        Route.RealtimeVoice -> if (managed) LaunchedEffect(Unit) { back() } else com.wangzan101.mika.ui.components.PlainListTheme { RealtimeVoiceScreen(store, onBack = back, onOpenCalls = { nav.push(Route.Calls) }, onOpenServices = { nav.push(Route.VoiceServices) }) }
         Route.VoiceServices -> com.wangzan101.mika.ui.components.PlainListTheme { VoiceServicesScreen(store, onBack = back, onOpenCustom = { nav.push(Route.VoiceCatalog) }) }
         Route.VoiceCatalog -> com.wangzan101.mika.ui.components.PlainListTheme { VoiceCatalogScreen(com.wangzan101.mika.voice.model.VoiceModelEnvironment.get(context), onBack = back) }
         Route.ImageModel -> com.wangzan101.mika.ui.components.PlainListTheme { ImageModelScreen(store, onBack = back) }
@@ -1080,7 +1090,7 @@ private fun MikaRoot(
         Route.Usage -> com.wangzan101.mika.ui.components.PlainListTheme { UsageScreen(app.usage, store, onBack = back) }
         Route.SpeechModel -> com.wangzan101.mika.ui.components.PlainListTheme { SpeechModelScreen(store, onBack = back, onOpenServices = { nav.push(Route.VoiceServices) }) }
         Route.About -> com.wangzan101.mika.ui.components.PlainListTheme { AboutScreen(
-            versionName = BuildConfig.VERSION_NAME, build = BuildConfig.GIT_HASH, beta = BuildConfig.BETA,
+            versionName = BuildConfig.VERSION_NAME, build = if (managed) BuildConfig.VERSION_CODE.toString() else BuildConfig.GIT_HASH, beta = BuildConfig.BETA,
             update = updateState,
             issueUrl = remember {
                 MikaLinks.issueUrl(
@@ -1220,7 +1230,7 @@ private fun MikaRoot(
             onBack = { nav.back() },
         )
         Route.Screens -> ScreensScreen(app.taskState, onBack = back, onOpenConversation = ::openChatFromEntry)
-        Route.Calls -> CallSettingsScreen(app.calls, onBack = back, initialHistoryCallId = focusedCallHistoryId,
+        Route.Calls -> if (managed) LaunchedEffect(Unit) { back() } else CallSettingsScreen(app.calls, onBack = back, initialHistoryCallId = focusedCallHistoryId,
             openStandbyChecklist = requestedCallStandby, onStandbyChecklistOpened = onCallStandbyOpened,
             onOpenVoiceCatalog = { nav.push(Route.VoiceServices) })
     }
@@ -1282,7 +1292,7 @@ private fun MikaRoot(
     }
 
     // 通话的宿主在导航外面:通话页是页面栈里的一页,离开它通话接着通(服务保活),随时能回去
-    VoiceCallHost(voiceCall, voiceCallSignal + localVoiceCall, showPage = { nav.bringToTop(Route.VoiceCall) }, hidePage = { nav.leave(Route.VoiceCall) }, onGoConfigure = { gate ->
+    VoiceCallHost(voiceCall, (if (managed) 0 else voiceCallSignal) + localVoiceCall, showPage = { nav.bringToTop(Route.VoiceCall) }, hidePage = { nav.leave(Route.VoiceCall) }, onGoConfigure = { gate ->
         // 标准通话缺的是听和说的模型,去「通话方式」;实时通话缺凭据,去电话页的语音设置
         nav.push(if (gate == com.wangzan101.mika.voicecall.ui.VoiceCallGateStage.NeedListenSpeak) Route.CallMode else Route.Calls)
     })

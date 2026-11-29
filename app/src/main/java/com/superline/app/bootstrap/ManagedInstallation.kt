@@ -143,6 +143,16 @@ class ManagedInstallation(private val app: MikaApp) {
                     }
                 }
         }
+        managedScope.launch {
+            combine(bootstrap.state, layer.sessions) { state, session -> session.takeIf { state is BootstrapState.Ready } }
+                .distinctUntilChanged().collectLatest { session ->
+                    if (session == null) return@collectLatest
+                    while (currentCoroutineContext().isActive) {
+                        recoverScheduledReminders()
+                        kotlinx.coroutines.delay(com.superline.app.reminders.REMINDER_REFRESH_MS)
+                    }
+                }
+        }
     }
 
     internal fun companyVoice(): CompanyVoiceConfig? = CompanyVoiceConfig.read(app)
@@ -307,24 +317,37 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
-    // Recover pending receipts after a lost HTTP response or an upgrade from inbox-only reminders.
+    private val reminderRefresh = com.superline.app.reminders.ReminderRefresh(android.os.SystemClock::elapsedRealtime)
+
     private suspend fun recoverScheduledReminders() {
+        val api = client ?: return
         val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
+        fun current() = isMedicalSession(session) && memoryOwner() == owner
         try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                reminders.recoverAll(owner, { isMedicalSession(session) }) { cursor ->
-                    withTimeoutOrNull(8_000) {
-                        app.mcpServers.managedInternalCall("today", buildJsonObject {
-                            cursor?.let { put("reminder_cursor", it) }
-                        })
+            reminderRefresh.run(owner, session, ::current) {
+                val startedAt = System.currentTimeMillis()
+                val payload = try {
+                    api.upcomingReminders()
+                } catch (e: com.superline.app.net.SuperlineHttpError) {
+                    if (e.status != 404) throw e
+                    // The old server can still restore receipts during a staged deployment.
+                    reminders.recoverAll(owner, ::current) { cursor ->
+                        withTimeoutOrNull(8_000) {
+                            app.mcpServers.managedInternalCall("today", buildJsonObject {
+                                cursor?.let { put("reminder_cursor", it) }
+                            })
+                        }
                     }
+                    return@run
                 }
+                val upcoming = com.superline.app.reminders.upcomingReminderPlans(owner, payload)
+                if (current()) com.wangzan101.mika.task.TriggerRuntime.reconcileManagedReminders(app, owner, startedAt, upcoming)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            android.util.Log.w("SuperLineReminders", "Could not restore local reminders")
+            android.util.Log.w("SuperLineReminders", "Could not refresh local reminders")
         }
     }
 

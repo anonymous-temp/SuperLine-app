@@ -70,7 +70,7 @@ data class CardDto(
 ) {
     fun plainText() = buildList {
         add(title)
-        recovery?.let { add("估计"); addAll(it.summary()) }
+        recovery?.let { addAll(it.summary()) }
         trialPlain?.let(::add)
         trialFitLabel?.let(::add)
         news?.let { facts ->
@@ -268,7 +268,6 @@ data class CardDto(
             }
 
         private fun recovery(data: JsonObject): RecoveryCard {
-            require(data.text("note") == "估计")
             val weeks = data.numbers("weeks")
             require(weeks.isNotEmpty() && weeks.zipWithNext().all { (a, b) -> a < b })
             fun band(values: JsonObject, label: String): RecoveryBand {

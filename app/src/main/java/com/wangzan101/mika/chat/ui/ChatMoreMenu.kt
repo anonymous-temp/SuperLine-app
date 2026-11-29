@@ -50,7 +50,7 @@ internal fun ChatMoreMenu(
     onNew: () -> Unit,
     onRecords: () -> Unit,
     onTasks: () -> Unit,
-    onCallSettings: () -> Unit,
+    onCallSettings: (() -> Unit)?,
     /** 放在顶栏共用的玻璃块里:只画图标,不自带底。 */
     bare: Boolean = false,
 ) {
@@ -72,7 +72,9 @@ internal fun ChatMoreMenu(
             MenuRow(R.string.chat_new, MikaIcons.New, "chat-menu-new", enabled = canSwitch) { open = false; onNew() }
             MenuRow(R.string.voicecall_records, MikaIcons.Clock, "chat-menu-records") { open = false; onRecords() }
             MenuRow(R.string.chat_menu_tasks, MikaIcons.ListChecks, "chat-menu-tasks") { open = false; onTasks() }
-            MenuRow(R.string.voicecall_settings, MikaIcons.Handset, "chat-menu-call-settings") { open = false; onCallSettings() }
+            if (onCallSettings != null) {
+                MenuRow(R.string.voicecall_settings, MikaIcons.Handset, "chat-menu-call-settings") { open = false; onCallSettings() }
+            }
         }
     }
 }

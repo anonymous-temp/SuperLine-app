@@ -87,10 +87,9 @@ class ManagedProxyModel(private val delegate: StreamingChatModel) : StreamingCha
             ?: safeConfirmationText(tool.parametersJsonSchema),
     )
 
-    private fun productText(text: String): String = safeConfirmationText(BRAND.replace(text, Product.NAME))
+    private fun productText(text: String): String = safeConfirmationText(Product.managedCopy(text))
 
     private companion object {
-        val BRAND = Regex("(?<![A-Za-z0-9_./])Mika(?![A-Za-z0-9_/-])")
         val partialToken = Regex("(?:c|cf|cfm|cfm_[A-Za-z0-9_-]{0,31})$")
     }
 }
