@@ -295,8 +295,7 @@ class PersonalAgentTest {
         val task = store.state.value.tasks.single()
         val instruction = actions.started.single().second
         assertTrue(instruction.contains("帮我查一下手机的安卓版本"))
-        assertTrue(instruction.contains("执行目标：\n$goal"))
-        assertTrue(instruction.endsWith("帮我查一下手机的安卓版本"))
+        assertTrue(instruction.endsWith("执行目标：\n$goal"))
         assertEquals(goal, task.goal)
         assertEquals("查看安卓版本", actions.titles.single())
         assertEquals(actions.titles.single(), task.title)
@@ -350,7 +349,7 @@ class PersonalAgentTest {
         assertTrue("服务端事项由聊天助手接手" in instruction)
         assertTrue("执行目标：\n$phoneGoal" in instruction)
         assertTrue("用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n$original" in instruction)
-        assertFalse(serverAction in instruction.substringBefore("用户原话"))
+        assertFalse(serverAction in instruction.substringAfter("执行目标："))
         assertEquals(0, imports)
 
         agent.updateTask(task.id, "completed", result = result)

@@ -875,8 +875,9 @@ class PersonalAgent(
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
                 val executionGoal = if (managedTasks && source.role == "user") {
                     "本任务只完成下列可在执行端办理的目标。完成条件只按这个目标判断；" +
-                        "服务端事项由聊天助手接手，勿尝试执行或把它们列为验收条件。\n执行目标：\n$goal\n\n" +
-                        "用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n${source.text}"
+                        "服务端事项由聊天助手接手，勿尝试执行或把它们列为验收条件。\n\n" +
+                        "用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n${source.text}\n\n" +
+                        "执行目标：\n$goal"
                 } else goal
                 try { actions.start(task.conversationId, executionGoal, title) }
                 catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
