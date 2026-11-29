@@ -229,7 +229,7 @@ class ShellService(
             val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
                 .flatMap(::packagesOf).toSet()
             if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(packages, displayId, myUser)) return START_IN_USE_BY_OTHER
+            if (onOtherOwnDisplay(packages, displayId)) return START_IN_USE_BY_OTHER
             packages.singleOrNull()?.let { pkg ->
                 val move = moveBackgroundTask(displayId, pkg, myUser)
                 if (move != null && move != START_OK) return move
@@ -268,8 +268,8 @@ class ShellService(
         val candidates = activitiesFor(intent, ShareIntent.TYPE) ?: return START_ERROR
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
-            if (inUseOnMainScreen(packageName, myUser)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(listOf(packageName), displayId, myUser)) return START_IN_USE_BY_OTHER
+            if (inUseOnMainScreen(packageName)) return START_IN_USE_ON_MAIN
+            if (onOtherOwnDisplay(listOf(packageName), displayId)) return START_IN_USE_BY_OTHER
             val move = moveBackgroundTask(displayId, packageName, myUser)
             if (move != null && move != START_OK) return move
         } catch (t: Throwable) {
@@ -304,8 +304,8 @@ class ShellService(
         val candidates = activitiesFor(intent, mime) ?: return START_ERROR
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
-            if (inUseOnMainScreen(packageName, myUser)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(listOf(packageName), displayId, myUser)) return START_IN_USE_BY_OTHER
+            if (inUseOnMainScreen(packageName)) return START_IN_USE_ON_MAIN
+            if (onOtherOwnDisplay(listOf(packageName), displayId)) return START_IN_USE_BY_OTHER
             val move = moveBackgroundTask(displayId, packageName, myUser)
             if (move != null && move != START_OK) return move
         } catch (t: Throwable) {
@@ -347,7 +347,7 @@ class ShellService(
             val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
                 .flatMap(::packagesOf).toSet()
             if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(packages, displayId, myUser)) return START_IN_USE_BY_OTHER
+            if (onOtherOwnDisplay(packages, displayId)) return START_IN_USE_BY_OTHER
             packages.singleOrNull()?.let { pkg ->
                 val move = moveBackgroundTask(displayId, pkg, myUser)
                 if (move != null && move != START_OK) return move
