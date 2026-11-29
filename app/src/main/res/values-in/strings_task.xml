@@ -94,4 +94,8 @@
     <string name="task_video_submitted">Tugas video dikirim</string>
     <string name="task_video_queued">Tugas video dalam antrean</string>
     <string name="task_video_running">Membuat video…</string>
+    <string name="managed_phone_unsupported">Kontrol ponsel memerlukan Android 12 atau versi yang lebih baru.</string>
+    <string name="managed_task_failed">Tugas ini belum selesai. Anda dapat memeriksa riwayat tugas sebelum mencoba lagi.</string>
+    <string name="managed_task_stopped">Tugas dihentikan. Anda dapat melihat apa yang terjadi di riwayat tugas.</string>
+    <string name="managed_task_work_limit">Tugas ini mencapai batas pemrosesan. Anda dapat melihat bagian yang sudah selesai di riwayat tugas.</string>
 </resources>

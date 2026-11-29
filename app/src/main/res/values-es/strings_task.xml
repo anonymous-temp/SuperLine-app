@@ -100,4 +100,8 @@
     <string name="task_video_submitted">Tarea de vídeo enviada</string>
     <string name="task_video_queued">Tarea de vídeo en cola</string>
     <string name="task_video_running">Generando vídeo…</string>
+    <string name="managed_phone_unsupported">El control del teléfono requiere Android 12 o una versión posterior.</string>
+    <string name="managed_task_failed">No pude completar esta tarea. Puedes revisar el historial de la tarea antes de volver a intentarlo.</string>
+    <string name="managed_task_stopped">Detuve la tarea. Puedes consultar lo ocurrido en su historial.</string>
+    <string name="managed_task_work_limit">Esta tarea alcanzó su límite de procesamiento. Puedes consultar en el historial qué se completó.</string>
 </resources>

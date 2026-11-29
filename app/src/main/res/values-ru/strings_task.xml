@@ -103,4 +103,8 @@
     <string name="task_video_submitted">Задача видео отправлена</string>
     <string name="task_video_queued">Задача видео в очереди</string>
     <string name="task_video_running">Создаётся видео…</string>
+    <string name="managed_phone_unsupported">Для управления телефоном нужен Android 12 или новее.</string>
+    <string name="managed_task_failed">Не удалось завершить задачу. Перед повторной попыткой можно посмотреть её историю.</string>
+    <string name="managed_task_stopped">Задача остановлена. Посмотреть, что произошло, можно в истории задачи.</string>
+    <string name="managed_task_work_limit">Задача достигла предела обработки. Что удалось сделать, можно посмотреть в истории задачи.</string>
 </resources>

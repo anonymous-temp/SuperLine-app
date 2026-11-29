@@ -97,4 +97,8 @@
     <string name="task_video_submitted">کار ویدیو ارسال شد</string>
     <string name="task_video_queued">کار ویدیو در صف است</string>
     <string name="task_video_running">در حال ساخت ویدیو…</string>
+    <string name="managed_phone_unsupported">کنترل گوشی به اندروید ۱۲ یا نسخه‌ای جدیدتر نیاز دارد.</string>
+    <string name="managed_task_failed">این کار کامل نشد. پیش از تلاش دوباره می‌توانید پیشرفت را در تاریخچهٔ کار ببینید.</string>
+    <string name="managed_task_stopped">کار متوقف شد. می‌توانید پیشرفت را در تاریخچهٔ کار ببینید.</string>
+    <string name="managed_task_work_limit">این کار به سقف پردازش رسید. می‌توانید بخش‌های انجام‌شده را در تاریخچهٔ کار ببینید.</string>
 </resources>

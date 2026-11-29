@@ -97,4 +97,8 @@
     <string name="task_video_submitted">Video işi gönderildi</string>
     <string name="task_video_queued">Video işi sırada</string>
     <string name="task_video_running">Video oluşturuluyor…</string>
+    <string name="managed_phone_unsupported">Telefon kontrolü için Android 12 veya daha yeni bir sürüm gerekir.</string>
+    <string name="managed_task_failed">Bu görev tamamlanamadı. Yeniden denemeden önce görev geçmişinden ilerlemeyi kontrol edebilirsiniz.</string>
+    <string name="managed_task_stopped">Görev durduruldu. Neler olduğunu görev geçmişinden görebilirsiniz.</string>
+    <string name="managed_task_work_limit">Bu görev işlem sınırına ulaştı. Tamamlanan bölümleri görev geçmişinden görebilirsiniz.</string>
 </resources>
