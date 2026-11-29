@@ -52,6 +52,22 @@ class PersonalReadToolsTest {
         }.specs.isEmpty())
     }
 
+    /** A tool the server adds later reaches the conversation by its annotations, without an app release. */
+    @Test fun aNewServerToolIsOfferedByItsAnnotations() {
+        val record = mcpToolDescriptor(Json.parseToJsonElement(
+            """{"name":"condition_record","inputSchema":{"type":"object","properties":{"spec_id":{"type":"string"},"request_id":{"type":"string"}},"required":["spec_id","request_id"]},"annotations":{"readOnlyHint":false}}"""
+        ).jsonObject)
+        val lookup = mcpToolDescriptor(Json.parseToJsonElement(
+            """{"name":"new_lookup","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}"""
+        ).jsonObject)
+        val turn = snapshot(listOf(record, lookup, record.copy(name = "mem_remember"), lookup.copy(name = "doc_recognize")))
+        assertEquals(setOf("condition_record", "new_lookup"), turn.specs.map { it.name }.toSet())
+        assertEquals(setOf("condition_record"), turn.writes)
+        val schema = Json.parseToJsonElement(turn.specs.single { it.name == "condition_record" }.parametersJsonSchema).jsonObject
+        assertFalse("request_id" in schema.getValue("properties").jsonObject)
+        assertTrue(schema["required"]?.jsonArray.orEmpty().none { it.jsonPrimitive.content == "request_id" })
+    }
+
     @Test fun blocksUnknownNamesAndIdentityArgumentsAndPreservesArrays() = runBlocking {
         val requests = mutableListOf<JsonObject>()
         val turn = snapshot(catalogue) { _, _, args ->

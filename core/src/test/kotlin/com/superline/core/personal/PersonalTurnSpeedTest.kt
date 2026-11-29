@@ -19,7 +19,7 @@ class PersonalTurnSpeedTest {
         val finished = mutableListOf<String>()
         val paired = mutableListOf<String>()
         val running = mutableSetOf<String>()
-        dispatchPersonalTools(calls, { !PersonalToolRegistry.writes(it.name) }, { call ->
+        dispatchPersonalTools(calls, { !PersonalToolRegistry.confirmed(it.name) }, { call ->
             if (PersonalToolRegistry.confirmed(call.name)) assertTrue(running.isEmpty())
             running += call.name
             delay(if (call.name == "ledger_query") 30 else 10)

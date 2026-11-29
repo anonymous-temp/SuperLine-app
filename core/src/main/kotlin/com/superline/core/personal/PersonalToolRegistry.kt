@@ -17,26 +17,37 @@ fun interface PersonalToolRegistry {
     suspend fun snapshot(): ReadToolTurn
 
     companion object {
-        private val readNames = setOf(
-            "patient_snapshot", "health_overview", "ledger_query", "ledger_timeline", "scale_due", "status_read", "forecast", "baseline",
-            "peers_compare", "symptom_triage", "sched_constraints", "sched_rollout", "mem_open",
-            "mem_recall", "mem_list", "news_search", "news_for_me", "trial_prescreen", "trial_match_result",
-            "kb_literature", "kb_guideline", "kb_label", "kb_insurance", "today",
-        )
-        // superline: Patient record writes run in the conversation. Each call gets one request ID, so a
-        // retry in the same patient turn reuses the same write identifier.
-        private val writeNames = setOf(
-            "checkin", "scale_submit", "ledger_add", "ledger_correct", "report_import", "booking_propose", "reminder_set",
-            "news_feedback",
-        )
+        // superline: A server tool's kind comes from its own annotations, so a tool the server adds (for example
+        // condition_record or appointment_record) reaches the conversation without an app release. Only the
+        // tools the app runs natively are left out by name: memory writes go through the app's memory tools,
+        // and documents through the attachment flow.
+        private val appNative = setOf("doc_recognize", "mem_remember", "mem_forget", "mem_update")
         // Submissions still reach the server only through the native confirmation card.
         private val confirmNames = setOf("booking_submit", "trial_match_start")
         private val reservedArguments = setOf(
             "patient", "patient_id", "token", "confirm_token", "request_id", "authorization", "url", "api_key",
         )
 
-        fun writes(name: String) = name in writeNames || name in confirmNames
         fun confirmed(name: String) = name in confirmNames
+
+        internal enum class Kind { Read, Write, Confirm }
+
+        /** Read, write or confirmed submission, decided by the descriptor's annotations; null leaves it out. */
+        internal fun kindOf(descriptor: McpToolDescriptor): Kind? {
+            val a = descriptor.annotations
+            if (descriptor.name in appNative) return null
+            if (descriptor.name in confirmNames) {
+                return if (a.superlineConfirm == true && a.readOnlyHint != true) Kind.Confirm else null
+            }
+            if (a.superlineConfirm != null || a.destructiveHint == true || a.openWorldHint == true) return null
+            return when (a.readOnlyHint) {
+                true -> Kind.Read
+                false -> Kind.Write
+                null -> null
+            }
+        }
+
+        internal fun writes(descriptor: McpToolDescriptor) = kindOf(descriptor).let { it == Kind.Write || it == Kind.Confirm }
 
         fun snapshot(
             serverId: String,
@@ -50,21 +61,14 @@ fun interface PersonalToolRegistry {
             val tools = unique.filter { descriptor ->
                 val name = descriptor.name
                 val annotations = descriptor.annotations
-                val allowed = when (name) {
-                    in readNames -> annotations.readOnlyHint == true && annotations.destructiveHint != true &&
-                        annotations.openWorldHint != true && annotations.superlineConfirm == null
-                    in writeNames -> annotations.readOnlyHint == false && annotations.destructiveHint != true &&
-                        annotations.openWorldHint != true && annotations.superlineConfirm == null
-                    in confirmNames -> annotations.superlineConfirm == true && annotations.readOnlyHint != true
-                    else -> false
-                }
+                val allowed = kindOf(descriptor) != null
                 serverId == "superline" && allowed && !annotations.malformedRisk && name !in localNames &&
                     (allowedTools == null || name in allowedTools) && (memoryEnabled || !name.startsWith("mem_")) &&
                     descriptor.inputSchema.text("type") == "object" &&
                     modelProperties(descriptor).keys.none { it in reservedArguments }
             }
             return ReadToolTurn(tools.map { ToolSpec(it.name, it.description, modelSchema(it).toString()) },
-                tools.filter { writes(it.name) }.mapTo(mutableSetOf()) { it.name }) { call, patient ->
+                tools.filter { writes(it) }.mapTo(mutableSetOf()) { it.name }) { call, patient ->
                 val descriptor = tools.firstOrNull { it.name == call.name } ?: return@ReadToolTurn unavailableRead()
                 val args = runCatching { Json.parseToJsonElement(call.argsJson) as? JsonObject }.getOrNull()
                     ?: return@ReadToolTurn unavailableRead()
@@ -73,7 +77,7 @@ fun interface PersonalToolRegistry {
                 if (args.keys.any { it !in properties && it != "reason" && !(name in patientRecordTools && it == "source_text") }) {
                     return@ReadToolTurn unavailableRead()
                 }
-                if (!writes(name)) {
+                if (!writes(descriptor)) {
                     val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("superline查询本轮所需资料")))
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
@@ -124,7 +128,7 @@ internal fun canonicalJson(value: JsonElement): JsonElement = when (value) {
 /** The schema the model sees: the request ID of a write belongs to the app, never to the model. */
 private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
     val schema = descriptor.inputSchema
-    if (!PersonalToolRegistry.writes(descriptor.name)) return schema
+    if (!PersonalToolRegistry.writes(descriptor)) return schema
     return JsonObject(schema + buildMap {
         put("properties", modelProperties(descriptor))
         (schema["required"] as? JsonArray)?.let { required ->
@@ -135,7 +139,7 @@ private fun modelSchema(descriptor: McpToolDescriptor): JsonObject {
 
 private fun modelProperties(descriptor: McpToolDescriptor): JsonObject {
     val properties = descriptor.inputSchema["properties"] as? JsonObject ?: JsonObject(emptyMap())
-    return if (PersonalToolRegistry.writes(descriptor.name)) JsonObject(properties - ownedArguments(descriptor)) else properties
+    return if (PersonalToolRegistry.writes(descriptor)) JsonObject(properties - ownedArguments(descriptor)) else properties
 }
 
 /** The `maxLength` the tool's schema gives `source_text`, if it gives one. */
