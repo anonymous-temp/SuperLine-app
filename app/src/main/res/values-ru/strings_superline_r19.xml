@@ -1,3 +1,4 @@
 <resources>
     <string name="task_phone_not_set_up">Phone control isn’t set up yet, so this couldn’t be done.</string>
+    <string name="superline_account_title">Аккаунт и восстановление</string>
 </resources>

@@ -1297,7 +1297,8 @@ private fun MikaRoot(
         nav.push(if (gate == com.wangzan101.mika.voicecall.ui.VoiceCallGateStage.NeedListenSpeak) Route.CallMode else Route.Calls)
     })
 
-    var showLanguagePrompt by rememberSaveable { mutableStateOf(!AppLanguage.hasPrompted(context)) }
+    // superline: the managed app follows the phone's language and does not open with a language picker.
+    var showLanguagePrompt by rememberSaveable { mutableStateOf(!managed && !AppLanguage.hasPrompted(context)) }
     if (showLanguagePrompt && onboarding == null) {
         LanguagePromptDialog(
             initial = AppLanguage.current(context),

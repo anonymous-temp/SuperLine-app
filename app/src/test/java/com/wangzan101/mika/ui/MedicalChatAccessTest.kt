@@ -57,7 +57,7 @@ class MedicalChatAccessTest {
         for (word in listOf("taskOnly", "taskDetail", "answerOnly", "forceSteer")) assertFalse(word, word in screen)
         // R16: no pill leads back to or out of an ordinary chat any more.
         assertFalse("return-to-personal" in screen)
-        assertFalse("回到superline" in screen)
+        assertFalse("回到 SuperLine" in screen)
         assertFalse("forceSteer" in ui.resolve("../chat/ui/ChatViewModel.kt").readText())
         val main = ui.resolve("MainActivity.kt").readText()
         for (word in listOf("taskDetail", "delegatedTaskIds")) assertFalse(word, word in main)

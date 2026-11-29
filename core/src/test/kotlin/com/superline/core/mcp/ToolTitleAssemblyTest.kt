@@ -28,7 +28,7 @@ class ToolTitleAssemblyTest {
         val registered = mutableListOf<Triple<String, String, String?>>()
         val capability = McpCapability(McpConnection(endpoint, onToolTitle = { assigned, original, title ->
             registered += Triple(assigned, original, title)
-        }), "mcp:superline")
+        }), "mcp:SuperLine")
         val actual = capability.tools().map { it.def.name }
         assertEquals(actual, registered.map { it.first })
         assertEquals(listOf(long, "same_a", "same-a"), registered.map { it.second })

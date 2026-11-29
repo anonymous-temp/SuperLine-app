@@ -6,6 +6,19 @@ import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.wangzan101.mika.ui.components.ListRow
+import com.wangzan101.mika.ui.components.RowChevron
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.wangzan101.mika.ui.components.GroupCard
+import com.wangzan101.mika.ui.components.Hairline
+import com.wangzan101.mika.ui.components.IconTile
+import com.wangzan101.mika.ui.theme.MikaIcons
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -106,59 +119,86 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
             error = null
         }
     }
+    val c = MikaTheme.colors
     PageBackground {
-        Column(
-            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(MikaSpace.Page),
-            verticalArrangement = Arrangement.spacedBy(MikaSpace.S16, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            XiaoyinAvatar(96.dp)
-            Text(
-                when {
-                    deleted -> "账号和数据已删除"
-                    account.deletionPending -> "删除账号数据"
-                    recovering -> "用恢复码找回"
-                    else -> "你好，我是superline"
-                },
-                style = MikaType.Title,
-                color = MikaTheme.colors.ink,
-            )
-            if (recovering) {
-                Text("找回后，原设备将退出账号。", color = MikaTheme.colors.ink2)
-                OutlinedTextField(
-                    value = code, onValueChange = { code = it.take(80); error = null },
-                    modifier = Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-                    label = { Text("恢复码") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                )
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Same header as Mika's own welcome page: logo, name, one plain sentence.
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 48.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    XiaoyinAvatar(80.dp, Modifier.shadow(14.dp, CircleShape, clip = false))
+                    Text(
+                        when {
+                            deleted -> "账号和数据已删除"
+                            account.deletionPending -> "删除账号数据"
+                            recovering -> "用恢复码找回"
+                            else -> com.superline.app.Product.NAME
+                        },
+                        Modifier.padding(top = 20.dp), style = MikaType.LargeTitle, color = c.ink, textAlign = TextAlign.Center,
+                    )
+                    val lead = when {
+                        deleted || account.deletionPending -> null
+                        recovering -> "输入换手机前抄下的恢复码。找回后，原来的手机会退出账号。"
+                        else -> "记病程、看变化、替你跑腿的健康助手"
+                    }
+                    if (lead != null) Text(lead, Modifier.padding(top = 8.dp), style = MikaType.Value, color = c.ink2, textAlign = TextAlign.Center)
+                }
+                if (recovering) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.take(80); error = null },
+                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp), enabled = !busy, singleLine = true,
+                        label = { Text("恢复码") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    )
+                } else if (!account.deletionPending && !deleted) {
+                    GroupCard(Modifier.padding(top = 28.dp)) {
+                        WELCOME_FEATURES.forEachIndexed { i, f -> WelcomeFeature(f.first, f.second, f.third, first = i == 0) }
+                    }
+                }
+                error?.let {
+                    Text(it, Modifier.padding(top = 16.dp), style = MikaType.Body, color = c.bad, textAlign = TextAlign.Center)
+                }
+                if (deleted) Column(Modifier.padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    FinishAccountDeletion(account)
+                }
             }
-            if (!account.deletionPending) {
-                ConsentCheckbox(checked, { checked = it }, { document = it }, enabled = !busy && version != null)
-                if (legalFailed) TextButton({ retry++ }) { Text("无法获取协议版本，重试") }
-                else if (version == null) Text("正在加载协议…", color = MikaTheme.colors.ink2)
-            }
-            error?.let { Text(it, color = MikaTheme.colors.ink) }
-            if (deleted) FinishAccountDeletion(account)
-            else if (busy) PatientLoadingDots()
-            else MikaButton(
-                when {
-                    account.deletionPending -> "重试"
-                    recovering -> "找回账号"
-                    else -> "开始使用"
-                },
-                { submit(recovering) },
-                enabled = account.deletionPending || canConnect,
-            )
-            if (!account.deletionPending && !busy) {
-                MikaButton(
-                    if (recovering) "返回" else "已有账号？用恢复码找回",
-                    {
-                        recovering = !recovering
-                        code = ""
-                        error = null
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (!account.deletionPending && !deleted) {
+                    ConsentCheckbox(checked, { checked = it }, { document = it }, enabled = !busy && version != null)
+                    if (legalFailed) TextButton({ retry++ }) { Text("协议没加载出来，点这里重试") }
+                    else if (version == null) Text("正在加载协议…", Modifier.padding(vertical = 6.dp), style = MikaType.Hint, color = c.ink3)
+                }
+                if (deleted) Unit
+                else if (busy) PatientLoadingDots()
+                else MikaButton(
+                    when {
+                        account.deletionPending -> "重试"
+                        recovering -> "找回账号"
+                        else -> "开始使用"
                     },
-                    kind = ButtonKind.Text,
-                    enabled = recovering || agreed,
+                    { submit(recovering) },
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    enabled = account.deletionPending || canConnect,
                 )
+                if (!account.deletionPending && !busy && !deleted) {
+                    MikaButton(
+                        if (recovering) "返回" else "已有账号？用恢复码找回",
+                        {
+                            recovering = !recovering
+                            code = ""
+                            error = null
+                        },
+                        Modifier.fillMaxWidth(),
+                        kind = ButtonKind.Text,
+                    )
+                }
             }
         }
     }
@@ -194,36 +234,49 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
 
     LaunchedEffect(account) { loadCode() }
     BackHandler(deleting) {}
+    val c = MikaTheme.colors
     PageScaffold(title = "账号与恢复", onBack = { if (!deleting) onBack() }) {
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(MikaSpace.S16),
-        ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MikaSpace.S16)) {
             if (!retryDelete && !deleting) {
-                Text("恢复码", style = MikaType.Title, color = MikaTheme.colors.ink)
-                Text("换手机时，用最新的恢复码找回账号。", color = MikaTheme.colors.ink2)
-                if (loading) PatientLoadingDots()
-                code?.let { displayed ->
-                    Text(displayed, style = MikaType.Title, color = MikaTheme.colors.ink)
-                    Text("请抄下来或截图保存，换手机时要用", color = MikaTheme.colors.ink2)
-                    MikaButton("复制恢复码", {
-                        val clip = ClipData.newPlainText("恢复码", displayed)
-                        clip.description.extras = PersistableBundle().apply {
-                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                GroupCard {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("恢复码", style = MikaType.Caption, color = c.ink2)
+                        if (loading) PatientLoadingDots()
+                        code?.let { displayed ->
+                            Text(
+                                displayed, Modifier.padding(top = 6.dp),
+                                style = MikaType.Title.copy(fontSize = 22.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace),
+                                color = c.ink,
+                            )
+                            Text(
+                                "换手机时，在新手机上点「已有账号？用恢复码找回」，输入这串码。请抄下来或截图保存。",
+                                Modifier.padding(top = 8.dp), style = MikaType.Caption, color = c.ink2,
+                            )
+                            MikaButton("复制恢复码", {
+                                val clip = ClipData.newPlainText("恢复码", displayed)
+                                clip.description.extras = PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                }
+                                app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                                Toast.makeText(app, "已复制", Toast.LENGTH_SHORT).show()
+                            }, Modifier.fillMaxWidth().padding(top = 12.dp), kind = ButtonKind.Secondary)
                         }
-                        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                        Toast.makeText(app, "已复制", Toast.LENGTH_SHORT).show()
-                    }, kind = ButtonKind.Secondary)
-                    MikaButton("换一个恢复码", { confirmRotate = true }, kind = ButtonKind.Text)
+                        if (code == null && !loading) MikaButton("重试", { scope.launch { loadCode() } }, kind = ButtonKind.Text)
+                    }
                 }
-                if (code == null && !loading) MikaButton("重试", { scope.launch { loadCode() } }, kind = ButtonKind.Text)
+                if (code != null) GroupCard {
+                    ListRow(MikaIcons.Refresh, "换一个恢复码", subtitle = "旧的恢复码会立刻失效", first = true, onClick = { confirmRotate = true }) { RowChevron() }
+                }
             }
-            error?.let { Text(it, color = MikaTheme.colors.ink) }
-            if (deleting) Text("正在删除账号数据…", color = MikaTheme.colors.ink)
-            else MikaButton(
-                if (retryDelete) "重试删除" else "删除我的全部数据", { confirm = true },
-                kind = ButtonKind.Text, enabled = !loading,
-            )
+            error?.let { Text(it, style = MikaType.Body, color = c.bad) }
+            if (deleting) Text("正在删除账号数据…", color = c.ink)
+            else GroupCard {
+                ListRow(
+                    MikaIcons.Trash, if (retryDelete) "重试删除" else "删除我的全部数据",
+                    subtitle = "账号、记录和本机数据都会删除，无法恢复", first = true, titleColor = c.bad,
+                    onClick = if (loading) null else ({ confirm = true }),
+                ) { RowChevron() }
+            }
         }
     }
     if (confirmRotate) MikaDialog(
@@ -269,7 +322,7 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
 private fun FinishAccountDeletion(account: InstallationAccount) {
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    Text("清除本机资料后，重新打开 superline 即可开始使用。", color = MikaTheme.colors.ink2)
+    Text("清除本机资料后，重新打开 SuperLine 即可开始使用。", color = MikaTheme.colors.ink2)
     LaunchedEffect(account, attempt) {
         if (attempt == 0) delay(2_500)
         failed = runCatching { account.clearDeletedAccount() }.isFailure
@@ -289,4 +342,26 @@ private fun accountMessage(error: Exception, recovery: Boolean = false): String 
     429 -> "尝试次数过多，请稍后再试。"
     503 -> "服务暂时不可用，请稍后再试。"
     else -> "连接失败，请检查网络后重试。"
+}
+
+private val WELCOME_FEATURES = listOf(
+    Triple(MikaIcons.Doc, "记下病程", "化验单拍一张，指标、日期和高低自动记好"),
+    Triple(MikaIcons.Chart, "看懂变化", "指标走势、复查安排和提醒放在一处"),
+    Triple(MikaIcons.Apps, "替你跑腿", "去医院 App 查报告、查资料、约复查"),
+    Triple(MikaIcons.Book, "记得你", "说过的情况和习惯，下次不用再讲一遍"),
+)
+
+@Composable
+private fun WelcomeFeature(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, first: Boolean) {
+    val c = MikaTheme.colors
+    Column {
+        if (!first) Hairline(start = 0.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MikaType.Value.copy(fontWeight = FontWeight.SemiBold), color = c.ink)
+                Text(body, Modifier.padding(top = 2.dp), style = MikaType.Caption, color = c.ink2)
+            }
+        }
+    }
 }

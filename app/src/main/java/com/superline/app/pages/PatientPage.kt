@@ -4,10 +4,10 @@ import com.superline.app.bootstrap.ManagedPage
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-enum class PatientPage(val key: String, val title: String) {
-    Trajectory("trajectory", "我的轨迹"),
-    Memory("memory", "我的记忆"),
-    ForYou("foryou", "与你相关");
+enum class PatientPage(val key: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Trajectory("trajectory", "我的轨迹", com.wangzan101.mika.ui.theme.MikaIcons.Chart),
+    Memory("memory", "我的记忆", com.wangzan101.mika.ui.theme.MikaIcons.Book),
+    ForYou("foryou", "与你相关", com.wangzan101.mika.ui.theme.MikaIcons.Star);
 
     val path get() = "/m/$key"
 }

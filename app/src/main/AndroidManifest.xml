@@ -351,11 +351,16 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- superline: Managed inbox delivery while the app is in the background. -->
+        <!-- superline: Managed inbox delivery while the app is in the background. specialUse like Mika's own
+             long-running services: Android 15 caps dataSync at about 6 hours a day. -->
         <service
             android:name="com.superline.app.inbox.InboxService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the patient's reminders and follow-up messages arriving while the app is in the background" />
+        </service>
 
         <!-- 网页上传:把暂存的上传文件以只读 content:// 地址交给内置浏览器的文件选择框,不对外导出。
              FileProvider 要求 grantUriPermissions=true,否则进程启动时就抛异常;

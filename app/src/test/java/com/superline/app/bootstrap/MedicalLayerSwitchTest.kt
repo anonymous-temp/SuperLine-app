@@ -74,7 +74,7 @@ class MedicalLayerSwitchTest {
                 val enabled = { layer.enabled.value }
                 val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                     managedUrl = { config.mcp.url }, managedLayerEnabled = enabled)
-                store.add(McpServerConfig(id = ManagedSettings.MCP_ID, name = "superline", url = config.mcp.url,
+                store.add(McpServerConfig(id = ManagedSettings.MCP_ID, name = "SuperLine", url = config.mcp.url,
                     allowLocalHttp = true, trust = "trust-annotations"), FAKE_TOKEN).getOrThrow()
 
                 val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))

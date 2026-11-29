@@ -1,3 +1,4 @@
 <resources>
     <string name="task_phone_not_set_up">Telefon denetimi henüz kurulmadığı için bu işlem yapılamadı.</string>
+    <string name="superline_account_title">Hesap ve kurtarma</string>
 </resources>

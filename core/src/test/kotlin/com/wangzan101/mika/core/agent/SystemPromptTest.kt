@@ -32,7 +32,7 @@ class SystemPromptTest {
     @Test fun loadsIdentityAndPhoneRules() {
         val p = rules()
         assertTrue(SystemPrompt.identity().startsWith("You are Mika"))
-        assertTrue(SystemPrompt.managedIdentity("You are superline").startsWith("You are superline"))
+        assertTrue(SystemPrompt.managedIdentity("You are SuperLine").startsWith("You are SuperLine"))
         assertTrue("virtual display" in p)
         assertTrue("hand_to_user" in p && "ask_user" in p && "end_not_done" in p)
         assertFalse("adb" in p.lowercase())

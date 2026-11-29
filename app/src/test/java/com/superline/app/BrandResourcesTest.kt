@@ -60,7 +60,7 @@ class BrandResourcesTest {
                     assertFalse("${relative.path}/$key", upstream.containsMatchIn(url.replace(value, "")))
                 }
                 assertFalse("$relative/$key", "小茵" in value || "Super-Line" in value)
-                if (key == "app_name") assertEquals("superline", value)
+                if (key == "app_name") assertEquals("SuperLine", value)
             }
         }
     }

@@ -78,7 +78,7 @@ fun interface PersonalToolRegistry {
                     return@ReadToolTurn unavailableRead()
                 }
                 if (!writes(descriptor)) {
-                    val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("superline查询本轮所需资料")))
+                    val clean = JsonObject(args - "reason" + ("reason" to JsonPrimitive("SuperLine 查询本轮所需资料")))
                     return@ReadToolTurn parseReadResult(execute(serverId, name, clean))
                 }
                 // The confirmation gate supplies the request ID of a protected submission itself.
@@ -89,7 +89,7 @@ fun interface PersonalToolRegistry {
                 val identity = JsonArray(listOf(JsonPrimitive(patient.messageId), JsonPrimitive(name), business))
                 val requestId = "pw-" + UUID.nameUUIDFromBytes(identity.toString().toByteArray(Charsets.UTF_8))
                 val noted = if (name == "ledger_correct") business
-                    else JsonObject(business + ("reason" to JsonPrimitive("superline按本人本轮的话办理")))
+                    else JsonObject(business + ("reason" to JsonPrimitive("SuperLine 按本人本轮的话办理")))
                 val clean = JsonObject(noted + ("request_id" to JsonPrimitive(requestId)))
                 parseWriteResult(execute(serverId, name, clean))
             }

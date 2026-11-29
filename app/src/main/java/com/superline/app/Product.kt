@@ -1,7 +1,7 @@
 package com.superline.app
 
 object Product {
-    const val NAME = "superline"
+    const val NAME = "SuperLine"
     const val ASSISTANT = NAME
     private val managedBuild = com.wangzan101.mika.BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
     internal val installedName: String get() = if (managedBuild) NAME else "Mika"

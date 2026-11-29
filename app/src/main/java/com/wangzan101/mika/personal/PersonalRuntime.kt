@@ -464,6 +464,6 @@ internal fun personalMemoryText(items: List<MemoryItem>, max: Int = PERSONAL_MEM
 /** An identifier (letters, digits, `_`, `.`, `-`) rather than words to read. */
 private fun isToolId(text: String) = text.isNotEmpty() && text.all { it.isLetterOrDigit() && it.code < 128 || it in "_.-" }
 
-internal const val PERSONAL_INFERRED_MARK = "(superline自己归纳的,不是用户说的)"
+internal const val PERSONAL_INFERRED_MARK = "(SuperLine 自己归纳的,不是用户说的)"
 private const val PERSONAL_MEMORY_ITEMS = 40
 private const val PERSONAL_MEMORY_CHARS = 6500

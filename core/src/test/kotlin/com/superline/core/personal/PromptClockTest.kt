@@ -24,7 +24,7 @@ class PromptClockTest {
         }.iterator()
         val prompts = mutableListOf<String>()
         val taskPrompts = mutableListOf<String>()
-        val context = PersonalPromptContext("你叫superline，称呼患者周叔。", "周叔，我是superline。", dates::next)
+        val context = PersonalPromptContext("你叫 SuperLine，称呼患者周叔。", "周叔，我是 SuperLine。", dates::next)
         val store = object : PersonalStore {
             override val state = MutableStateFlow(PersonalState())
             override fun update(change: (PersonalState) -> PersonalState) { state.value = change(state.value) }
@@ -40,7 +40,7 @@ class PromptClockTest {
             override val capabilities = Capabilities(true, false, 32_768, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 prompts += system
-                return ModelReply(listOf(Part.Text("我是superline")), StopReason.EndTurn, null)
+                return ModelReply(listOf(Part.Text("我是 SuperLine")), StopReason.EndTurn, null)
             }
         }
         val agent = PersonalAgent(store, backgroundScope, { model }, actions, { 0L },
@@ -50,7 +50,7 @@ class PromptClockTest {
             runCurrent()
         }
         assertTrue(store.state.value.greetingShown)
-        assertEquals("周叔，我是superline。", store.state.value.messages.first().text)
+        assertEquals("周叔，我是 SuperLine。", store.state.value.messages.first().text)
         assertEquals(3, prompts.size)
         val supplied = listOf("本轮服务端日期：2026-11-18", "本轮服务端日期：2026-11-20", PersonalPromptContext.DATE_UNAVAILABLE)
         val taskModel = object : ChatModel by model {
@@ -72,7 +72,7 @@ class PromptClockTest {
             assertFalse(prompts[index].contains("当前当地时间"))
             assertFalse(prompts[index].contains("1970"))
         }
-        assertEquals(1, store.state.value.messages.count { it.text == "周叔，我是superline。" })
+        assertEquals(1, store.state.value.messages.count { it.text == "周叔，我是 SuperLine。" })
         val messages = store.state.value.messages.drop(1)
         val serverDays = listOf("2026-11-18", "2026-11-18", "2026-11-20", "2026-11-20", null, null)
         assertEquals(serverDays, messages.map { it.conversationDay(managed = true, ZoneOffset.UTC)?.toString() })

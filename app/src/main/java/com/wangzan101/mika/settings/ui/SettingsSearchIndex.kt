@@ -35,6 +35,7 @@ internal object SettingsSearchIndex {
         SettingsSearchEntry("personas", SettingsDestination.Personas, R.string.persona_title, listOf(PREFERENCES), SettingsRequirement.Personas),
         SettingsSearchEntry("notifications", Page(SettingsPage.Notifications), R.string.notifications_title, listOf(PREFERENCES)),
 
+        SettingsSearchEntry("superline_account", Page(SettingsPage.SuperlineAccount), R.string.superline_account_title, listOf(DATA), SettingsRequirement.ManagedAccount),
         SettingsSearchEntry("memory", SettingsDestination.Memory, R.string.memory_and_skills, listOf(DATA), SettingsRequirement.Memory),
         SettingsSearchEntry("backup", Page(SettingsPage.Backup), R.string.backup_title, listOf(DATA)),
         SettingsSearchEntry("auto_archive", SettingsDestination.AutoArchive, R.string.settings_auto_archive, listOf(DATA)),
@@ -64,8 +65,6 @@ internal object SettingsSearchIndex {
     val unindexedPages: Map<SettingsPage, String> = mapOf(
         SettingsPage.Home to "设置首页本身,搜索框就在这一页",
         SettingsPage.Calls to "设置首页已没有这一行,通话设置从「实时语音」进入;搜索不另开一条到不了的旧路",
-        // superline: the managed account page exists only on a managed installation and has no translated title.
-        SettingsPage.SuperlineAccount to "只在 superline 托管安装里出现的「账号与恢复」页,在设置首页「数据」组第一行",
     )
 
     /** 在 [have] 这些能力下设置里看得到的条目。 */

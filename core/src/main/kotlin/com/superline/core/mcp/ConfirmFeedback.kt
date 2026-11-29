@@ -4,7 +4,7 @@ package com.superline.core.mcp
 object ConfirmFeedback {
     const val Dismissed = "患者把确认卡关掉了，没有做选择，什么都没有提交。简单问一句是否还需要，不要自行再次发起。"
     const val Confirmed = "已经确认过了，不要再让患者确认。"
-    const val NoCard = "当前无法显示确认卡。请告诉患者打开 superline 后再办，不要在聊天里代替确认。"
+    const val NoCard = "当前无法显示确认卡。请告诉患者打开 SuperLine 后再办，不要在聊天里代替确认。"
     const val TimedOut = "确认卡已超时。请告诉患者确认已超时，不要自行再次发起。"
     const val Changed = "确认卡上的内容已变化，本次没有提交。请简短说明，不要自行再次发起。"
     const val Invalid = "这次确认已失效，本次没有提交。请简短说明，不要自行再次发起。"

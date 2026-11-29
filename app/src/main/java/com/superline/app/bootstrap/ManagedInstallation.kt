@@ -123,6 +123,10 @@ class ManagedInstallation(private val app: MikaApp) {
         val bootstrap = coordinator ?: return
         managedScope.launch {
             account?.ready?.first { it }
+            sendCrashReports()
+        }
+        managedScope.launch {
+            account?.ready?.first { it }
             bootstrap.ensureReady()
             while (currentCoroutineContext().isActive) {
                 val state = bootstrap.state.value
@@ -152,6 +156,27 @@ class ManagedInstallation(private val app: MikaApp) {
                         kotlinx.coroutines.delay(com.superline.app.reminders.REMINDER_REFRESH_MS)
                     }
                 }
+        }
+    }
+
+    /** superline: crash notes from earlier runs go to the operator inbox as feedback (no chat content). */
+    private suspend fun sendCrashReports() {
+        val api = client ?: return
+        val reports = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.superline.app.diag.CrashReports.pending(app)
+        }
+        for (report in reports) {
+            val body = kotlinx.serialization.json.buildJsonObject {
+                put("kind", kotlinx.serialization.json.JsonPrimitive("crash"))
+                put("text", kotlinx.serialization.json.JsonPrimitive(report.text))
+                put("app_version", kotlinx.serialization.json.JsonPrimitive(com.wangzan101.mika.BuildConfig.VERSION_NAME))
+                put("android_version", kotlinx.serialization.json.JsonPrimitive("Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})"))
+            }
+            val sent = runCatching { api.sendFeedback(body) }
+                .onFailure { android.util.Log.w("SuperlineCrash", "crash report not sent", it) }
+                .isSuccess
+            if (!sent) return
+            runCatching { report.markSent() }
         }
     }
 
@@ -266,7 +291,8 @@ class ManagedInstallation(private val app: MikaApp) {
         else app.mcpServers.managedInternalCall(name, args)
     }
 
-    private val managedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private val managedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO +
+        com.superline.app.diag.CrashReports.handler("managed"))
     private var cardCache: com.superline.app.cards.CardRepository? = null
 
     @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {

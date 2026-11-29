@@ -59,12 +59,50 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(valida
 
 val superlineApplicationId = if (openEnrollment || superlineDeviceToken.startsWith("enroll_")) "com.superline.mobile" else "com.superline.app"
 
+// superline: the product name as people see it (owner, 2026-11-29: 「SuperLine」).
+val BRAND = "SuperLine"
+
+/**
+ * superline: Chinese copy reads with full-width punctuation and a space between Chinese and a Latin word.
+ * Upstream writes ASCII `,;:?!()` inside Chinese sentences; this only touches marks that follow (or, for an
+ * opening parenthesis, touch) a Chinese character, so times, versions, URLs and format specifiers stay as they are.
+ */
+fun chineseTypography(text: String): String {
+    fun han(ch: Char?) = ch != null && (Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN || ch in "」』）》】”。")
+    val wide = mapOf(',' to '，', ';' to '；', ':' to '：', '?' to '？', '!' to '！')
+    val out = StringBuilder()
+    var open = 0
+    var i = 0
+    while (i < text.length) {
+        val ch = text[i]
+        val prev = out.lastOrNull()
+        val next = text.getOrNull(i + 1)
+        when {
+            ch in wide && han(prev) && !(ch == ':' && next == '/') -> {
+                out.append(wide.getValue(ch))
+                while (text.getOrNull(i + 1) == ' ') i++
+            }
+            ch == '(' && (han(prev) || han(next)) -> { open++; out.append('（') }
+            ch == ')' && (open > 0 || han(prev)) -> { if (open > 0) open--; out.append('）') }
+            else -> out.append(ch)
+        }
+        i++
+    }
+    // A space between Chinese and the product name, as upstream writes 「打开 Mika 的无障碍」.
+    return out.toString()
+        .replace(Regex("(?<=\\p{IsHan})$BRAND"), " $BRAND")
+        .replace(Regex("$BRAND(?=\\p{IsHan})"), "$BRAND ")
+}
+
 // superline: Keep upstream translations as source resources. Managed variants use the product's vocabulary.
 val managedResourcesDir = layout.buildDirectory.dir("generated/superline/main-res")
 val managedResources = tasks.register<Sync>("syncSuperlineResources") {
     from("src/main/res")
     into(managedResourcesDir)
-    val wordmark = Regex("(?i)Mika|米卡|мика|میکا|小茵|Super-Line")
+    // The rewrite rules live in this script, not in the copied files: without this input Gradle keeps the old output.
+    inputs.file(project.buildFile)
+    inputs.property("brand", BRAND)
+    val wordmark = Regex("(?i)Mika|米卡|мика|میکا|小茵|Super-Line|(?<![/A-Za-z0-9_])superline(?![/A-Za-z0-9_])")
     val webUrl = Regex("https?://[^\\s<]+")
     val stringElement = Regex("(<(?:string|item)\\b[^>]*>)([^<]*)(</(?:string|item)>)")
     filesMatching("values*/strings*.xml") {
@@ -76,12 +114,12 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
                 val key = resourceName.find(start)?.groupValues?.get(1)
                 val urls = webUrl.findAll(content).map { it.range }.toList()
                 val translated = if (key == "superline_license_attribution") content else wordmark.replace(content) { name ->
-                    if (urls.any { name.range.first in it }) name.value else "superline"
+                    if (urls.any { name.range.first in it }) name.value else BRAND
                 }
                 val copy = if (!usePlainChinese) translated else when (key) {
-                    "chat_empty_prompt" -> "想让superline帮你做什么？"
-                    "drawer_personal" -> "和superline聊天"
-                    else -> translated.replace("您", "你").replace("演示", "示例")
+                    "chat_empty_prompt" -> "想让 $BRAND 帮你做什么？"
+                    "drawer_personal" -> "和 $BRAND 聊天"
+                    else -> chineseTypography(translated.replace("您", "你").replace("演示", "示例"))
                 }
                 start + copy + end
             }
@@ -105,8 +143,8 @@ android {
         buildConfigField("String", "SUPERLINE_SCHEDULE_ACTION", "\"$scheduleAction\"")
         minSdk = 29
         targetSdk = 35
-        versionCode = 102
-        versionName = "1.0.2"
+        versionCode = 103
+        versionName = "1.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false

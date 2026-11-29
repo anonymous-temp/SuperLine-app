@@ -158,7 +158,7 @@ fun ChatDrawer(
             DrawerShortcuts(onBrowser, onTeach, onCalls, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             if (patientPages.isNotEmpty()) Column(Modifier.padding(horizontal = 12.dp)) {
                 patientPages.forEach { (page, title) ->
-                    NavEntry(MikaIcons.Heart, title, onClick = { onPatientPage(page) })
+                    NavEntry(page.icon, title, onClick = { onPatientPage(page) })
                 }
             }
             if (permanent) onShowScreen?.let {

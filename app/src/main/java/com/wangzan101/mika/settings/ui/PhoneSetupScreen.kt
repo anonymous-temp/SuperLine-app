@@ -294,11 +294,8 @@ fun PhoneSetupContent(
             TopBar(PhoneSetupCopy.BAR_TITLE, MikaIcons.Back, onClose, stringResource(R.string.back))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                 // superline: Patients are told up front that this developer-style flow is meant for a helper.
-                val medicalSetup by com.superline.app.MedicalLayer.observe(LocalContext.current).collectAsState()
-                if (medicalSetup) Text(
-                    "这一步请家人或服务人员帮你弄", Modifier.padding(bottom = 10.dp),
-                    style = MikaType.Caption, color = MikaTheme.colors.ink2,
-                )
+                val setupContext = LocalContext.current
+                val medicalSetup by remember(setupContext) { com.superline.app.MedicalLayer.observe(setupContext) }.collectAsState()
                 if (view.phase == SetupPhase.Unavailable) {
                     // 这个环境没有能起助手的路:只说明,不列走不通的步骤
                     GroupCard {
@@ -318,9 +315,10 @@ fun PhoneSetupContent(
                         )
                     } else {
                         Text(
-                            PhoneSetupCopy.INTRO, Modifier.padding(top = 4.dp, bottom = 16.dp),
+                            if (medicalSetup) SUPERLINE_INTRO else PhoneSetupCopy.INTRO, Modifier.padding(top = 4.dp, bottom = if (medicalSetup) 4.dp else 16.dp),
                             style = MikaType.Body, color = c.ink2,
                         )
+                        if (medicalSetup) Text(SUPERLINE_HELPER_NOTE, Modifier.padding(bottom = 16.dp), style = MikaType.Caption, color = c.ink3)
                     }
                     GroupCard {
                         SetupStep.entries.forEach { step ->
@@ -410,8 +408,9 @@ private fun StepRow(step: SetupStep, mark: StepMark, current: Boolean, first: Bo
                         fontWeight = if (mark == StepMark.Current || mark == StepMark.Failed) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (mark == StepMark.Todo || mark == StepMark.Skipped) c.ink3 else c.ink,
                     )
-                    if (mark == StepMark.Done) RowValue(copy.done, ValueTone.Ok)
-                    if (mark == StepMark.Skipped) RowValue(PhoneSetupCopy.ACCESSIBILITY_SKIPPED)
+                    // superline: the status sits at the row end; RowValue's weight split the row in half.
+                    if (mark == StepMark.Done) Text(copy.done, Modifier.padding(start = 8.dp), style = MikaType.Caption, color = c.ok, maxLines = 1)
+                    if (mark == StepMark.Skipped) Text(PhoneSetupCopy.ACCESSIBILITY_SKIPPED, Modifier.padding(start = 8.dp), style = MikaType.Caption, color = c.ink3, maxLines = 1)
                 }
                 if (!current) Text(copy.brief, Modifier.padding(top = 2.dp), style = MikaType.Caption, color = if (mark == StepMark.Todo) c.ink3 else c.ink2)
                 body()
@@ -563,19 +562,18 @@ private fun AutoReadHint() {
 @Composable
 private fun NotifyGuide() {
     val c = MikaTheme.colors
-    val icons = listOf(MikaIcons.Phone, MikaIcons.Bell, MikaIcons.Key)
     Column(
         Modifier.padding(top = 10.dp).fillMaxWidth().background(c.accentSoft, MikaShapes.Chip)
             .padding(12.dp).testTag("setup-pairing-guide"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         PhoneSetupCopy.NOTIFY_GUIDE.forEachIndexed { i, line ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(22.dp).background(c.accent, CircleShape), contentAlignment = Alignment.Center) {
-                    Text("${i + 1}", style = MikaType.Hint.copy(fontWeight = FontWeight.Bold), color = c.onAccent)
+            // superline: the guide reads at the step's own text size, one numbered line per action.
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.padding(top = 1.dp).size(16.dp).background(c.accent, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("${i + 1}", style = MikaType.Micro.copy(fontWeight = FontWeight.Bold), color = c.onAccent)
                 }
-                Icon(icons[i], null, Modifier.size(18.dp), tint = c.accent)
-                Text(line, Modifier.weight(1f), style = MikaType.Body.copy(fontWeight = FontWeight.Medium), color = c.ink)
+                Text(line, Modifier.weight(1f), style = MikaType.Caption, color = c.ink)
             }
         }
     }
@@ -715,3 +713,7 @@ fun PhoneSetupLine(onOpen: () -> Unit) {
         )
     }
 }
+
+// superline: a shorter lead for patients; the steps below carry the details.
+private val SUPERLINE_INTRO get() = "让 ${com.superline.app.Product.NAME} 替你操作手机上的 App，要用安卓自带的「无线调试」。配对一次就好，之后它自己连接，不用电脑。"
+private const val SUPERLINE_HELPER_NOTE = "不设置也能聊天、记病程和查资料。第一次设置可以请家人帮忙；开发者选项里没提到的开关不要动。"

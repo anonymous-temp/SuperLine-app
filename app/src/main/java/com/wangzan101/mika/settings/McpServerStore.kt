@@ -650,7 +650,7 @@ class McpServerStore(
     private fun oauthPage(ok: Boolean): String = if (ok) {
         "<html><body><h3>superline: 登录成功</h3><p>Sign-in complete. You can return to superline.</p></body></html>"
     } else {
-        "<html><body><h3>superline: 登录失败</h3><p>Sign-in failed. Return to superline and try again.</p></body></html>"
+        "<html><body><h3>superline: 登录失败</h3><p>Sign-in failed. Return to SuperLine and try again.</p></body></html>"
     }
 
     private fun loadServers(): List<McpServerConfig> = runCatching {

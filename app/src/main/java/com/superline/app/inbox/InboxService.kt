@@ -18,7 +18,7 @@ class InboxService : Service() {
         val notifications = InboxNotifier(this)
         notifications.prepareChannels()
         try {
-            startForeground(InboxNotifier.SERVICE_ID, notifications.ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(InboxNotifier.SERVICE_ID, notifications.ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (_: IllegalStateException) {
             stopSelf()
             return START_NOT_STICKY
@@ -45,9 +45,14 @@ class InboxService : Service() {
     }
 
     companion object {
+        /**
+         * Started as a plain service while the activity is visible, then promoted with startForeground. A service
+         * started with startForegroundService that stops before startForeground (the system can refuse it, for example
+         * when Android 15's daily foreground allowance is used up) makes Android kill the whole app.
+         */
         internal fun startFrom(activity: Activity) {
             try {
-                activity.startForegroundService(Intent(activity, InboxService::class.java))
+                activity.startService(Intent(activity, InboxService::class.java))
             } catch (_: IllegalStateException) {
                 // The activity can lose visibility just before the platform receives the request.
             } catch (_: SecurityException) {

@@ -220,7 +220,7 @@ class HttpMcpEndpoint private constructor(
             http: OkHttpClient = OkHttpClient(),
             headers: Map<String, String> = emptyMap(),
             timeoutSec: Int = 60,
-            clientName: String = "superline",
+            clientName: String = "SuperLine",
             clientVersion: String = "1",
             protocolVersion: String = PROTOCOL_VERSION,
         ): Result<HttpMcpEndpoint> = runCatching {

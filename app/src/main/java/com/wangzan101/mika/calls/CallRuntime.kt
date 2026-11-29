@@ -328,9 +328,9 @@ class CallRuntime(internal val app: MikaApp) {
             if (!settings.state.value.enabled) return@withLock report("请先开启 AI 电话")
             if (work != null || liveCalls().isNotEmpty()) return@withLock report("请在没有通话时准备 AI 电话")
             if (!access.supported) return@withLock report("电话伴侣模式需要 Android 12 及以上、主用户及运营商通话功能")
-            if (!access.hasPhonePermissions()) return@withLock report("请允许 superline 的电话权限")
+            if (!access.hasPhonePermissions()) return@withLock report("请允许 SuperLine 的电话权限")
             if (managedCallPresent() != false) return@withLock report("Android 正在通话或无法确认空闲，请稍后再准备")
-            val helper = shell ?: return@withLock report("请先连接 superline 内置助手")
+            val helper = shell ?: return@withLock report("请先连接 SuperLine 内置助手")
             configuring = true
             publish()
             try {

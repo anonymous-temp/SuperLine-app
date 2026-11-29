@@ -30,6 +30,8 @@ internal enum class SettingsRequirement {
     Developer,
     /** 「个人助手设为首屏」打开着。 */
     PersonalStart,
+    /** superline: a managed installation has the account and recovery page. */
+    ManagedAccount,
     Personas,
     Memory,
 }

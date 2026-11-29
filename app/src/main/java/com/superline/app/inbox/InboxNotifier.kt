@@ -21,15 +21,15 @@ internal class InboxNotifier(private val context: Context) {
 
     fun prepareChannels() {
         manager.createNotificationChannels(listOf(
-            NotificationChannel(SYNC, "superline在线", NotificationManager.IMPORTANCE_MIN),
-            NotificationChannel(MESSAGES, "superline的消息", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(SYNC, "SuperLine 在线", NotificationManager.IMPORTANCE_MIN),
+            NotificationChannel(MESSAGES, "SuperLine 的消息", NotificationManager.IMPORTANCE_DEFAULT),
         ))
     }
 
     fun ongoing(): Notification = Notification.Builder(context, SYNC)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(Product.ASSISTANT)
-        .setContentText("superline在，有消息会提醒你")
+        .setContentText("SuperLine 在，有消息会提醒你")
         .setVisibility(Notification.VISIBILITY_SECRET)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
@@ -46,7 +46,7 @@ internal class InboxNotifier(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(Icon.createWithResource(context, R.drawable.superline_launcher))
             .setContentTitle(Product.ASSISTANT)
-            .setContentText("superline有一条新消息")
+            .setContentText("SuperLine 有一条新消息")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)

@@ -300,6 +300,7 @@ fun SettingsScreen(
         if (rootState.suPresent) add(SettingsRequirement.Root)
         if (showDeveloper) add(SettingsRequirement.Developer)
         if (personalStart) add(SettingsRequirement.PersonalStart)
+        if (account != null) add(SettingsRequirement.ManagedAccount)
         if (onOpenPersonas != null) add(SettingsRequirement.Personas)
         if (onOpenMemory != null) add(SettingsRequirement.Memory)
     }
@@ -703,7 +704,7 @@ internal fun SettingsContent(
         GroupLabel(stringResource(R.string.settings_data))
         GroupCard {
             onOpenAccount?.let {
-                ListRow(MikaIcons.Shield, "账号与恢复", first = true, onClick = it) { RowChevron() }
+                ListRow(MikaIcons.Shield, stringResource(R.string.superline_account_title), first = true, onClick = it) { RowChevron() }
             }
             onOpenMemory?.let {
                 ListRow(MikaIcons.Heart, stringResource(R.string.memory_and_skills), first = onOpenAccount == null, onClick = it) { RowChevron() }

@@ -43,11 +43,11 @@ fun BootstrapScreen(state: BootstrapState, retry: () -> Unit) {
             when (state) {
                 BootstrapState.Connecting -> {
                     XiaoyinAvatar(96.dp)
-                    Text("superline马上就好", style = MikaType.Title, color = MikaTheme.colors.ink)
+                    Text("SuperLine 马上就好", style = MikaType.Title, color = MikaTheme.colors.ink)
                     PatientLoadingDots()
                 }
                 is BootstrapState.Failed -> StateCard(
-                    MikaIcons.Info, "连不上superline",
+                    MikaIcons.Info, "连不上 SuperLine",
                     if (state.reason == BootstrapFailure.Connection) "检查一下网络再试" else "请让服务人员帮你重新设置一下",
                     tone = TileTone.Warn,
                 ) {

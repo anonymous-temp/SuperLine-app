@@ -105,7 +105,8 @@ class SuperlineClient(
         val patient = root.obj("patient")
         val id = patient.string("id").also { require(it.matches(Regex("P[0-9]{6}"))) }
         val assistant = root.obj("assistant")
-        require(assistant.string("name") == Product.ASSISTANT)
+        // superline: an identifier; servers send "superline" (1.0.2 required that exact value). People see Product.NAME.
+        require(assistant.string("name").equals(Product.ASSISTANT, ignoreCase = true))
         val model = root.obj("model")
         val main = model.string("main").also { require(modelId(it)) }
         require(model.string("api_key") == token())
@@ -404,7 +405,7 @@ class SuperlineClient(
     }
 }
 
-class SuperlineHttpError(val status: Int, internal val uploadMessage: String? = null) : IOException("superline request failed")
+class SuperlineHttpError(val status: Int, internal val uploadMessage: String? = null) : IOException("SuperLine request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
 fun singleUseConnections() = ConnectionPool(0, 1, TimeUnit.SECONDS)

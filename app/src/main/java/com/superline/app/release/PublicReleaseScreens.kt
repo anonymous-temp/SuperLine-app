@@ -42,7 +42,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,17 +66,19 @@ internal fun ConsentCheckbox(
     onOpen: (LegalDocument) -> Unit,
     enabled: Boolean = true,
 ) {
-    val styles = TextLinkStyles(style = SpanStyle(color = MikaTheme.colors.accent, textDecoration = TextDecoration.Underline))
+    val styles = TextLinkStyles(style = SpanStyle(color = MikaTheme.colors.accent))
+    val plain = TextLinkStyles(style = SpanStyle(color = MikaTheme.colors.ink2))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChecked, enabled = enabled, modifier = Modifier.semantics {
             contentDescription = "我已阅读并同意用户协议和隐私政策"
         })
+        // Tapping the sentence ticks the box too; only the two titles open the documents.
         Text(buildAnnotatedString {
-            append("我已阅读并同意")
+            withLink(LinkAnnotation.Clickable("agree", plain) { if (enabled) onChecked(!checked) }) { append("我已阅读并同意") }
             withLink(LinkAnnotation.Clickable("terms", styles) { onOpen(LegalDocument.Terms) }) { append("《用户协议》") }
-            append("和")
+            withLink(LinkAnnotation.Clickable("and", plain) { if (enabled) onChecked(!checked) }) { append("和") }
             withLink(LinkAnnotation.Clickable("privacy", styles) { onOpen(LegalDocument.Privacy) }) { append("《隐私政策》") }
-        }, color = MikaTheme.colors.ink)
+        }, style = com.wangzan101.mika.ui.theme.MikaType.Caption, color = MikaTheme.colors.ink2)
     }
 }
 

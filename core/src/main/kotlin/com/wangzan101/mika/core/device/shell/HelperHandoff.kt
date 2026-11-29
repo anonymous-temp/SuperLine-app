@@ -88,23 +88,23 @@ object HelperHandoff {
         val again = usbCommand(scriptPath)
         return """
             |#!/system/bin/sh
-            |# Written by superline. Starts superline's phone helper from a computer: $again
+            |# Written by superline. Starts SuperLine's phone helper from a computer: $again
             |if [ "${'$'}(id -u)" != "$SHELL_UID" ]; then
             |  echo "Run this from a computer over USB: $again"
             |  exit 1
             |fi
             |if [ ! -f ${quote(apkPath)} ]; then
-            |  echo "superline was updated or reinstalled. Open superline once, then run this command again."
+            |  echo "SuperLine was updated or reinstalled. Open SuperLine once, then run this command again."
             |  exit 1
             |fi
             |n=${quote(nonce)}
             |(echo "${'$'}n" | CLASSPATH=${quote(apkPath)} nohup setsid app_process /system/bin --nice-name=$name $HELPER_CLASS ${quote(packageName)} $appUid ${quote(certPin)} >/dev/null 2>&1 &)
             |sleep 2
             |if pidof $name >/dev/null 2>&1; then
-            |  echo "superline helper starting... Open superline to confirm phone control is ready."
+            |  echo "SuperLine helper starting... Open SuperLine to confirm phone control is ready."
             |  echo "On most phones it keeps running after you unplug the cable. After a phone restart, or if phone control stopped after unplugging, plug in and run this command again."
             |else
-            |  echo "superline helper did not start. Open superline once, then run this command again."
+            |  echo "SuperLine helper did not start. Open SuperLine once, then run this command again."
             |  exit 1
             |fi
             |""".trimMargin()
@@ -133,9 +133,9 @@ object HelperHandoff {
             |#!/system/bin/sh
             |# Written by superline. The phone helper is connected, so this file holds no start code.
             |if pidof $name >/dev/null 2>&1; then
-            |  echo "superline helper is already running. Nothing to do."
+            |  echo "SuperLine helper is already running. Nothing to do."
             |else
-            |  echo "superline helper is not running. Open superline once, then run this command again: ${usbCommand(scriptPath)}"
+            |  echo "SuperLine helper is not running. Open SuperLine once, then run this command again: ${usbCommand(scriptPath)}"
             |  exit 1
             |fi
             |""".trimMargin()

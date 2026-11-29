@@ -52,7 +52,7 @@ class ManagedReadToolsTest {
             var medical = true
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                 managedUrl = { url }, managedLayerEnabled = { medical })
-            val cfg = McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
+            val cfg = McpServerConfig(id = "superline", name = "SuperLine", url = url, allowLocalHttp = true,
                 trust = "trust-annotations")
             store.add(cfg, FAKE_TOKEN).getOrThrow()
             // The socket dispatcher runs on wall time.
@@ -120,7 +120,7 @@ class ManagedReadToolsTest {
                 }
             }
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") }, managedUrl = { url })
-            store.add(McpServerConfig(id = "superline", name = "superline", url = url, allowLocalHttp = true,
+            store.add(McpServerConfig(id = "superline", name = "SuperLine", url = url, allowLocalHttp = true,
                 trust = "trust-annotations"), FAKE_TOKEN).getOrThrow()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {

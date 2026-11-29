@@ -28,7 +28,7 @@ internal class InboxRuntime(
     private val nativeReminder: (Long) -> Boolean,
     private val restoreReminders: suspend () -> Unit,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.superline.app.diag.CrashReports.handler("inbox"))
     private val visible = MutableStateFlow<Set<Activity>>(emptySet())
     private val startedService = MutableStateFlow(false)
     private val defaultNetwork = MutableStateFlow<Network?>(null)

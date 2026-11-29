@@ -144,7 +144,8 @@ internal class AttachmentStatus {
 
 /** Process-wide holder: one recognition at a time, independent of any activity or composition. */
 internal object AttachmentSession {
-    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate +
+        com.superline.app.diag.CrashReports.handler("attachment"))
     val status = AttachmentStatus()
 }
 

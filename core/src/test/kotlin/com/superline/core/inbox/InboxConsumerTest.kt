@@ -263,7 +263,7 @@ class InboxConsumerTest {
     }
 
     companion object {
-        private val PersonWithGreeting = PersonalPromptContext("你叫superline。", "周叔，我是superline。") {
+        private val PersonWithGreeting = PersonalPromptContext("你叫 SuperLine。", "周叔，我是 SuperLine。") {
             val serverAt = OffsetDateTime.parse("2026-11-20T08:30:00+08:00")
             PersonalServerTime(serverAt.toLocalDate(), "2026-11-20", serverAt)
         }

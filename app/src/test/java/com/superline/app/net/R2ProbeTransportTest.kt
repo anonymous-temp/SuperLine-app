@@ -70,7 +70,7 @@ class R2ProbeTransportTest {
                         },
                     )
                 })
-            val config = McpServerConfig(id = "superline", name = "superline", url = url,
+            val config = McpServerConfig(id = "superline", name = "SuperLine", url = url,
                 allowLocalHttp = true, trust = "trust-annotations")
             store.add(config, FAKE_TOKEN).getOrThrow()
             server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}"""))
@@ -101,7 +101,7 @@ class R2ProbeTransportTest {
             val url = server.loopbackUrl("/mcp").toString()
             val store = McpServerStore(tmp.root, AesGcmKeyCipher { SecretKeySpec(ByteArray(32), "AES") },
                 managedUrl = { url })
-            val config = McpServerConfig(id = "superline", name = "superline", url = url,
+            val config = McpServerConfig(id = "superline", name = "SuperLine", url = url,
                 allowLocalHttp = true, trust = "trust-annotations")
             store.add(config, FAKE_TOKEN).getOrThrow()
             server.enqueue(MockResponse().setBody("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}"""))

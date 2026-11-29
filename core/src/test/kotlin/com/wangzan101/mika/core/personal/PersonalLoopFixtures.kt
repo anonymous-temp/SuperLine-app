@@ -88,7 +88,7 @@ internal object LoopFixtures {
     const val PROPOSAL = "prop_0123456789ab"
     val TOKEN = "cfm_" + "Z".repeat(32)
     private val time = OffsetDateTime.parse("2026-11-24T09:00:00+08:00")
-    val context = PersonalPromptContext("你叫superline。", "") { PersonalServerTime(time.toLocalDate(), "本轮服务端日期：2026-11-24", time) }
+    val context = PersonalPromptContext("你叫 SuperLine。", "") { PersonalServerTime(time.toLocalDate(), "本轮服务端日期：2026-11-24", time) }
     val catalogue = Json.parseToJsonElement(
         checkNotNull(LoopFixtures::class.java.getResource("/superline/tools.json")).readText(),
     ).jsonObject.getValue("tools").jsonArray.map { mcpToolDescriptor(it.jsonObject) }

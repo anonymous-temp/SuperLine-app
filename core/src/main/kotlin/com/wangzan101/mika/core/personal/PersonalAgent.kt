@@ -737,8 +737,8 @@ class PersonalAgent(
                 if (followup == null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
                 when (e) {
                     is ModelError.Auth -> "这台手机的登录失效了，请找工作人员。"
-                    is ModelError.RateLimited -> "现在找superline的人多，等一会儿再试。"
-                    else -> "superline这会儿没回上，等一会儿再试。"
+                    is ModelError.RateLimited -> "现在找 SuperLine 的人多，等一会儿再试。"
+                    else -> "SuperLine 这会儿没回上，等一会儿再试。"
                 }
             } else e.message ?: "没回上，等一会儿再发一次。"
             store.update { it.copy(messages = it.messages + entry("assistant", message, error = true, serverTime = serverTime,
@@ -939,7 +939,7 @@ class PersonalAgent(
         val persona = promptContext?.identity.orEmpty().trim()
         val opening = when {
             persona.isNotEmpty() -> "$PERSONA_OPENING\n$persona\n"
-            assistantName != null -> "你是$assistantName，是用户长期交流的个人助手。"
+            assistantName != null -> "你是 $assistantName，是用户长期交流的个人助手。"
             else -> UPSTREAM_IDENTITY
         }
         val base = """
@@ -979,7 +979,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
     companion object {
         /** How a build without a managed installation introduces itself: upstream's sentence, unchanged. */
-        private const val UPSTREAM_IDENTITY = "你是superline，是用户长期交流的个人助手。"
+        private const val UPSTREAM_IDENTITY = "你是 SuperLine，是用户长期交流的个人助手。"
         /** Opens the base prompt in place of an identity when the managed persona follows it. */
         internal const val PERSONA_OPENING = "先说明你的身份，再说明怎样和这位长期交流的用户接话。"
         private const val HISTORY_LIMIT = 40

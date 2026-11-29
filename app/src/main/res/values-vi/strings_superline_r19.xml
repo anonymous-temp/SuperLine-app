@@ -1,3 +1,4 @@
 <resources>
     <string name="task_phone_not_set_up">Điều khiển điện thoại chưa được thiết lập nên không thể thực hiện việc này.</string>
+    <string name="superline_account_title">Tài khoản và khôi phục</string>
 </resources>
