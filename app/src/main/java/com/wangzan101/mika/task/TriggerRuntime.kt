@@ -87,10 +87,9 @@ object TriggerRuntime {
                 ConversationStore.shared(context).turns(id).any { it.runId == "reminder:$id" }
         }
         native.reconcileReminders(changes)
-        if (changes.upsert.isNotEmpty() || changes.remove.isNotEmpty()) {
-            rearm(context)
-            if (changes.upsert.isNotEmpty()) guideExactAlarm(context)
-        }
+        if (changes.upsert.isNotEmpty() || changes.remove.isNotEmpty()) rearm(context)
+        // A first sync may precede notification permission. Retry the guide until it can be shown.
+        if (upcoming.isNotEmpty()) guideExactAlarm(context)
     }
 
     // superline: A durable plan or saved delivery is required before dropping an inbox copy.
