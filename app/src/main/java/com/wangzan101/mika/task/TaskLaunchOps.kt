@@ -286,9 +286,10 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
         run.end(end)
         val managedFailure = com.superline.app.bootstrap.ManagedInstallation.enabled &&
             end is TaskState.Failed && !run.phoneNotReady && !run.phoneUnsupported && !run.conditionCheck
-        val failureCopy = if (managedFailure && end is TaskState.Failed) {
-            if (end.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted) end.reason
-            else try {
+        val failureCopy = if (managedFailure && end is TaskState.Failed) when {
+            end.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted -> end.reason
+            end.kind == FailKind.TokenLimit -> tr(R.string.managed_task_work_limit)
+            else -> try {
                 run.checkpointSummary(end.reason) ?: tr(R.string.managed_task_failed)
             } catch (e: CancellationException) {
                 throw e

@@ -100,4 +100,5 @@
     <string name="managed_phone_unsupported">Phone control needs Android 12 or later.</string>
     <string name="managed_task_failed">I couldn’t finish this task. Open the task history to check what happened before trying again.</string>
     <string name="managed_task_stopped">I stopped the task. You can check what happened in the task history.</string>
+    <string name="managed_task_work_limit">This task reached its work limit. You can check what was completed in the task history.</string>
 </resources>
