@@ -357,6 +357,8 @@ class TaskRun(
         if (++phoneMisses >= 2) loop?.cancel() ?: job?.cancel()
     }
 
+    @Volatile internal var phoneUnsupported = false
+
     @Volatile var phoneNotReady = false
         internal set
     /** 已接上的手机侧;浮层恢复声音据此找到当前目标 App,收尾时清空。 */
@@ -796,7 +798,7 @@ class TaskRun(
     fun hasStopMaterial(draft: String?): Boolean = runState.hasStopMaterial(draft)
 
     /** 真正失败后的断点交代:只按记录拼,不再请模型,也不把短失败原因改写成成功。 */
-    suspend fun checkpointSummary(): String? = runTeardown.checkpointSummary()
+    suspend fun checkpointSummary(failure: String? = null): String? = runTeardown.checkpointSummary(failure)
 
     /**
      * 用户停止之后:按这次已经做了的事写几行交代(见 [StopSummary]),只读运行记录,不再操作任何东西。

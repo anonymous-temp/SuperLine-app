@@ -225,9 +225,15 @@ class ShellService(
         val candidates = activitiesFor(intent, null) ?: return START_ERROR
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
-            val onMain = tasksOn(Display.DEFAULT_DISPLAY).flatMap(::packagesOf).toSet()
-            if (ShellLinks.inUse(candidates.map { it.first }.distinct(), onMain)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(candidates.map { it.first }.distinct(), displayId)) return START_IN_USE_BY_OTHER
+            val packages = candidates.map { it.first }.distinct()
+            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
+                .flatMap(::packagesOf).toSet()
+            if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
+            if (onOtherOwnDisplay(packages, displayId)) return START_IN_USE_BY_OTHER
+            packages.singleOrNull()?.let { pkg ->
+                val move = moveBackgroundTask(displayId, pkg, myUser)
+                if (move != null && move != START_OK) return move
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "cannot inspect main-screen tasks", t)
             return START_ERROR
@@ -264,6 +270,8 @@ class ShellService(
         try {
             if (inUseOnMainScreen(packageName)) return START_IN_USE_ON_MAIN
             if (onOtherOwnDisplay(listOf(packageName), displayId)) return START_IN_USE_BY_OTHER
+            val move = moveBackgroundTask(displayId, packageName, myUser)
+            if (move != null && move != START_OK) return move
         } catch (t: Throwable) {
             Log.e(TAG, "cannot inspect main-screen tasks", t)
             return START_ERROR
@@ -298,6 +306,8 @@ class ShellService(
         try {
             if (inUseOnMainScreen(packageName)) return START_IN_USE_ON_MAIN
             if (onOtherOwnDisplay(listOf(packageName), displayId)) return START_IN_USE_BY_OTHER
+            val move = moveBackgroundTask(displayId, packageName, myUser)
+            if (move != null && move != START_OK) return move
         } catch (t: Throwable) {
             Log.e(TAG, "cannot inspect main-screen tasks", t)
             return START_ERROR
@@ -333,9 +343,15 @@ class ShellService(
         val candidates = activitiesFor(intent, intent.type) ?: return START_ERROR
         if (candidates.isEmpty()) return START_UNRESOLVED
         try {
-            val onMain = tasksOn(Display.DEFAULT_DISPLAY).flatMap(::packagesOf).toSet()
-            if (ShellLinks.inUse(candidates.map { it.first }.distinct(), onMain)) return START_IN_USE_ON_MAIN
-            if (onOtherOwnDisplay(candidates.map { it.first }.distinct(), displayId)) return START_IN_USE_BY_OTHER
+            val packages = candidates.map { it.first }.distinct()
+            val onMain = tasksOn(Display.DEFAULT_DISPLAY).filter(mainScreenUse())
+                .flatMap(::packagesOf).toSet()
+            if (ShellLinks.inUse(packages, onMain)) return START_IN_USE_ON_MAIN
+            if (onOtherOwnDisplay(packages, displayId)) return START_IN_USE_BY_OTHER
+            packages.singleOrNull()?.let { pkg ->
+                val move = moveBackgroundTask(displayId, pkg, myUser)
+                if (move != null && move != START_OK) return move
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "cannot inspect main-screen tasks", t)
             return START_ERROR

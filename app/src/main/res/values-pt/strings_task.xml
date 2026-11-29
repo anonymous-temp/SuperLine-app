@@ -100,4 +100,8 @@
     <string name="task_video_submitted">Tarefa de vídeo enviada</string>
     <string name="task_video_queued">Tarefa de vídeo na fila</string>
     <string name="task_video_running">Gerando vídeo…</string>
+    <string name="managed_phone_unsupported">O controle do celular requer Android 12 ou uma versão posterior.</string>
+    <string name="managed_task_failed">Não consegui concluir esta tarefa. Você pode consultar o histórico da tarefa antes de tentar de novo.</string>
+    <string name="managed_task_stopped">Interrompi a tarefa. Você pode consultar o que aconteceu no histórico.</string>
+    <string name="managed_task_work_limit">Esta tarefa atingiu o limite de processamento. Você pode consultar no histórico o que foi concluído.</string>
 </resources>

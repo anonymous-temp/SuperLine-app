@@ -9,6 +9,11 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Generate a per-installation bearer while retaining the R18 credential on private builds. */
 internal object InstallationBearer {
+    fun hasIdentity(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("superline-device", Context.MODE_PRIVATE)
+        return prefs.contains("bearer") || prefs.contains("nonce")
+    }
+
     @Synchronized fun get(context: Context): String {
         if (BuildConfig.SUPERLINE_OPEN_ENROLLMENT) {
             val prefs = context.getSharedPreferences("superline-device", Context.MODE_PRIVATE)

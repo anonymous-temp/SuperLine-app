@@ -295,11 +295,72 @@ class PersonalAgentTest {
         val task = store.state.value.tasks.single()
         val instruction = actions.started.single().second
         assertTrue(instruction.contains("帮我查一下手机的安卓版本"))
-        assertTrue(instruction.endsWith(goal))
+        assertTrue(instruction.endsWith("执行目标：\n$goal"))
         assertEquals(goal, task.goal)
         assertEquals("查看安卓版本", actions.titles.single())
         assertEquals(actions.titles.single(), task.title)
         assertEquals("查看安卓版本", store.state.value.messages.single { it.role == "task" }.text)
+    }
+
+    @Test fun managedPhoneTaskKeepsServerWorkOutOfItsCompletionAndResumesTheOriginalTurnOnce() = runTest {
+        val store = Store()
+        val actions = Actions()
+        val original = "请在手机里查看化验单，并把读到的结果记到病程。"
+        val phoneGoal = "打开报告并逐项返回读到的结果。"
+        val serverAction = "把报告结果记到病程"
+        val result = "报告有两项，已逐项读出。"
+        val descriptor = mcpToolDescriptor(Json.parseToJsonElement(
+            """{"name":"report_import","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}}"""
+        ).jsonObject)
+        var imports = 0
+        val registry = PersonalToolRegistry {
+            PersonalToolRegistry.snapshot("superline", listOf(descriptor), emptySet(), null, true) { _, name, arguments ->
+                assertEquals("report_import", name)
+                assertTrue("request_id" in arguments)
+                imports++
+                McpResult("""{"ok":true,"data":{"written":2}}""")
+            }
+        }
+        var invocation = 0
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(true, false, 128_000, false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+                when (invocation++) {
+                    0 -> call("phone", "delegate_task",
+                        """{"title":"查看化验单","goal":"$phoneGoal","server_followup":"$serverAction"}""")
+                    1 -> text("我先查看化验单。")
+                    2 -> {
+                        assertTrue(system.contains(result))
+                        assertTrue(system.contains(serverAction))
+                        assertEquals(original, flatten(listOf(messages.last())))
+                        assertFalse(tools.any { it.name == "delegate_task" })
+                        call("record", "report_import", "{}")
+                    }
+                    else -> text("已把结果记到病程。")
+                }
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, actions, managedTasks = true, toolRegistry = registry)
+        agent.send(original)
+        runCurrent()
+        val task = store.state.value.tasks.single()
+        val instruction = actions.started.single().second
+
+        assertTrue("完成条件只按这个目标判断" in instruction)
+        assertTrue("服务端事项由聊天助手接手" in instruction)
+        assertTrue("执行目标：\n$phoneGoal" in instruction)
+        assertTrue("用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n$original" in instruction)
+        assertFalse(serverAction in instruction.substringAfter("执行目标："))
+        assertEquals(0, imports)
+
+        agent.updateTask(task.id, "completed", result = result)
+        agent.updateTask(task.id, "completed", result = result)
+        runCurrent()
+
+        assertEquals(1, imports)
+        assertEquals(1, actions.started.size)
+        assertTrue(store.state.value.tasks.single().followupClaimed)
+        assertEquals(listOf(original), store.state.value.messages.filter { it.role == "user" }.map { it.text })
+        assertEquals("已把结果记到病程。", store.state.value.messages.last().text)
     }
 
     @Test fun explicitAmendmentTargetsOwnedTaskWithoutCreatingNewOne() = runTest {

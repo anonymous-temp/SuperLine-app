@@ -1,6 +1,9 @@
 package com.wangzan101.mika.task
 
 import android.util.Log
+import com.superline.app.bootstrap.ManagedInstallation
+import com.wangzan101.mika.R
+import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.BuildConfig
 import com.wangzan101.mika.chat.ConversationStore
 import com.wangzan101.mika.task.ConfirmationNotifier
@@ -66,7 +69,7 @@ internal class RunTeardown(
     private val provenance: () -> RunProvenance,
 ) {
     /** 真正失败后的断点交代:只按记录拼,不再请模型,也不把短失败原因改写成成功。 */
-    suspend fun checkpointSummary(): String? {
+    suspend fun checkpointSummary(failure: String? = null): String? {
         val k = kit()
         val runId = state._runId.value
         val recorded = withContext(Dispatchers.IO) {
@@ -79,9 +82,15 @@ internal class RunTeardown(
             }
         }
         val events = recorded?.takeIf { StopSummary.worthSaying(it, null) } ?: synchronized(state.activityLog) { state.activityLog.toList() }
-        if (!StopSummary.worthSaying(events, null)) return null
+        if (!StopSummary.worthSaying(events, null) && failure == null) return null
         val lang = com.wangzan101.mika.i18n.AppLanguage.resolved(service).tag
         val labels = ToolLabels(knownTools())
+        if (failure != null) {
+            val (main, light) = if (k != null) k.model to k.light else snapshot()?.let { it.main to it.light } ?: (null to null)
+            return StopSummary(light ?: main, main, language = lang).managedSummary(
+                k?.agent?.taskText ?: goal, events, null, failure, labels::label,
+            ) { ConfirmationNotifier.appLabel(service, it) }
+        }
         return StopSummary.plain(k?.agent?.taskText ?: goal, events, null, labels::label, {
             ConfirmationNotifier.appLabel(service, it)
         }, language = lang)
@@ -101,7 +110,11 @@ internal class RunTeardown(
         val (main, light) = if (k != null) k.model to k.light else snapshot()?.let { it.main to it.light } ?: (null to null)
         val lang = com.wangzan101.mika.i18n.AppLanguage.resolved(service).tag
         val labels = ToolLabels(knownTools())
-        return StopSummary(light ?: main, main, language = lang).summarize(k?.agent?.taskText ?: goal, events, draft, labels::label) {
+        val writer = StopSummary(light ?: main, main, language = lang)
+        if (ManagedInstallation.enabled) return writer.managedSummary(
+            k?.agent?.taskText ?: goal, events, draft, null, labels::label,
+        ) { ConfirmationNotifier.appLabel(service, it) } ?: tr(R.string.managed_task_stopped)
+        return writer.summarize(k?.agent?.taskText ?: goal, events, draft, labels::label) {
             ConfirmationNotifier.appLabel(service, it)
         }
     }

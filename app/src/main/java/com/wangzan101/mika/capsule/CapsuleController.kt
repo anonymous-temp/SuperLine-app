@@ -221,7 +221,7 @@ class CapsuleController(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun start() {
-        val screen = DeviceStateWatcher(context) { -1 }
+        val screen = DeviceStateWatcher(context)
         // 用户点了「完全退出」:按开关关着算,直到用户重新打开 Mika([resume] 清掉标记后再亮出来)
         val mode = combine(flags.capsuleModeChanges(), flags.quitChanges()) { m, quit -> if (quit) CapsuleMode.Off else m }
         val fullscreen = combine(flags.capsuleHideFullscreenChanges(), ScreenAccessibility.instance, mode) { enabled, service, m ->

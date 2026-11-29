@@ -94,4 +94,8 @@
     <string name="task_video_submitted">Đã gửi tác vụ video</string>
     <string name="task_video_queued">Tác vụ video đang chờ</string>
     <string name="task_video_running">Đang tạo video…</string>
+    <string name="managed_phone_unsupported">Tính năng điều khiển điện thoại cần Android 12 trở lên.</string>
+    <string name="managed_task_failed">Tác vụ chưa hoàn thành. Bạn có thể kiểm tra lịch sử tác vụ trước khi thử lại.</string>
+    <string name="managed_task_stopped">Tác vụ đã dừng. Bạn có thể xem những gì đã xảy ra trong lịch sử tác vụ.</string>
+    <string name="managed_task_work_limit">Tác vụ đã chạm giới hạn xử lý. Bạn có thể xem phần đã hoàn thành trong lịch sử tác vụ.</string>
 </resources>

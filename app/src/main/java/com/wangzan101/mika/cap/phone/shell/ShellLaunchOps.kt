@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
+import android.view.Display
 import com.wangzan101.mika.core.screen.uistate.AppCopies
 import com.wangzan101.mika.cap.phone.shell.ShellService.Companion.TAG
 import com.wangzan101.mika.cap.phone.shell.ShellService.Companion.PER_USER_RANGE
@@ -44,6 +45,7 @@ internal fun ShellService.start(displayId: Int, packageName: String, userId: Int
     }
     // 上次任务留下的那个任务还在主屏后面:整个挪回来,接着那一页做,不另开一个从头来
     if (resumeKept(displayId, packageName, userId)) return START_OK
+    moveBackgroundTask(displayId, packageName, userId)?.let { return it }
     val intent = launchIntent(packageName, userId) ?: return START_NOT_FOUND
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
@@ -68,6 +70,21 @@ internal fun ShellService.start(displayId: Int, packageName: String, userId: Int
     }
     if (ok) START_OK else START_ERROR
 }
+
+// Super-Line: Move an existing background task before an intent can reuse it on the main display.
+internal fun ShellService.moveBackgroundTask(displayId: Int, packageName: String, userId: Int): Int? =
+    try {
+        val row = tasksOn(Display.DEFAULT_DISPLAY).firstOrNull { isCopy(it, packageName, userId) }
+        when {
+            row == null -> null
+            mainScreenUse()(row) -> START_IN_USE_ON_MAIN
+            moveRoot(TASK_INFO.getField("taskId").getInt(row), displayId) -> START_OK
+            else -> START_ERROR
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not move background task", e)
+        START_ERROR
+    }
 
 /**
  * 像桌面那样打开另一份用户 [userId] 里的启动页 [component]:ILauncherApps.startActivityAsUser(LauncherApps.startMainActivity

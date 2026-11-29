@@ -22,12 +22,44 @@ import com.wangzan101.mika.cap.phone.shell.ShellService.Companion.resolveTargetU
 import com.wangzan101.mika.cap.phone.shell.ShellService.Companion.sameCopy
 
 // 助手服务:任务栈查询、挪屏、留在后台与收尾关闭
-/** 该包在主屏有可见任务,或者就是主屏最上面的任务。[userId] 不为空时只看那份用户里的(见 [sameCopy])。 */
-internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = null): Boolean {
-    val visibleField = runCatching { TASK_INFO.getField("isVisible") }.getOrNull()
-    return tasksOn(Display.DEFAULT_DISPLAY).withIndex().any { (index, task) ->
-        isCopy(task, packageName, userId) && (visibleField?.getBoolean(task) ?: (index == 0))
+// Super-Line: A background task on the default display is still available to the agent.
+internal fun taskInUseOnMain(displayId: Int, visible: Boolean, resumed: Boolean): Boolean =
+    displayId == Display.DEFAULT_DISPLAY && (visible || resumed)
+
+private fun taskBoolean(task: Any, field: String): Boolean? =
+    runCatching { task.javaClass.getField(field).getBoolean(task) }.getOrNull()
+        ?: runCatching { task.javaClass.getMethod(field).invoke(task) as? Boolean }.getOrNull()
+
+private val resumedActivityLine =
+    Regex("""^\s*(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]\s*ActivityRecord\{[^}]*\bt(\d+)\b""")
+
+internal fun resumedTaskIds(output: String): Set<Int> = output.lineSequence().mapNotNull { line ->
+    resumedActivityLine.find(line)?.groupValues?.get(1)?.toIntOrNull()
+}.toSet()
+
+/** Check a group of tasks against one Activity Manager snapshot of resumed activities, if needed. */
+internal fun ShellService.mainScreenUse(): (Any) -> Boolean {
+    val resumed by lazy {
+        val (exit, output) = sh("dumpsys", "-t", "1", "activity", "activities")
+        if (exit == 0) resumedTaskIds(output) else null
     }
+    val display = TASK_INFO.getField("displayId")
+    val id = TASK_INFO.getField("taskId")
+    return { row ->
+        val displayId = display.getInt(row)
+        if (displayId != Display.DEFAULT_DISPLAY) false else {
+            val visible = taskBoolean(row, "isVisible")
+            val active = if (visible == true) false else taskBoolean(row, "isResumed")
+                ?: resumed?.contains(id.getInt(row))
+            check(active != null || visible != null) { "Task visibility unavailable" }
+            taskInUseOnMain(displayId, visible == true, active == true)
+        }
+    }
+}
+
+internal fun ShellService.inUseOnMainScreen(packageName: String, userId: Int? = null): Boolean {
+    val inUse = mainScreenUse()
+    return tasksOn(Display.DEFAULT_DISPLAY).any { isCopy(it, packageName, userId) && inUse(it) }
 }
 
 /**
@@ -215,14 +247,14 @@ internal fun ShellService.keepBehind(row: Any): Behind {
     return Behind.HIDDEN
 }
 
-/** [ids] 里此刻还在主屏上的任务,和它们看不看得见;读不到 isVisible 时按「是不是主屏最上面的任务」看(那里的任务按最近使用排,只作退路)。 */
+/** The relevant tasks still on the main display and whether the user can see or use them. */
 internal fun ShellService.seenOnMain(ids: Set<Int>): List<SettleBehind.Seen> {
     if (ids.isEmpty()) return emptyList()
     val idField = TASK_INFO.getField("taskId")
-    val visibleField = runCatching { TASK_INFO.getField("isVisible") }.getOrNull()
-    return tasksOn(Display.DEFAULT_DISPLAY).withIndex().mapNotNull { (index, row) ->
+    val inUse = mainScreenUse()
+    return tasksOn(Display.DEFAULT_DISPLAY).mapNotNull { row ->
         val id = idField.getInt(row)
-        if (id !in ids) null else SettleBehind.Seen(id, onMain = true, visible = visibleField?.getBoolean(row) ?: (index == 0))
+        if (id !in ids) null else SettleBehind.Seen(id, onMain = true, visible = inUse(row))
     }
 }
 
@@ -305,13 +337,13 @@ internal fun ShellService.keptOnMain(packageName: String, userId: Int): List<Any
     if (ids.isEmpty()) return emptyList()
     val idField = TASK_INFO.getField("taskId")
     val displayField = TASK_INFO.getField("displayId")
-    val visibleField = runCatching { TASK_INFO.getField("isVisible") }.getOrNull()
     val all = allTasks()
     // 已经不在的任务不再记着
     synchronized(kept) { kept.keys.retainAll(all.map { idField.getInt(it) }.toSet()) }
+    val inUse = mainScreenUse()
     return all.filter { t ->
         idField.getInt(t) in ids && displayField.getInt(t) == Display.DEFAULT_DISPLAY && isCopy(t, packageName, userId) &&
-            visibleField?.getBoolean(t) != true
+            !inUse(t)
     }
 }
 

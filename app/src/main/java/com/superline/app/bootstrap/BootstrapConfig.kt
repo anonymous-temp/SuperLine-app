@@ -18,6 +18,7 @@ data class BootstrapConfig(
     val medicalLayer: MedicalLayerConfig? = null,
     val voice: ManagedVoice? = null,
     val documents: ManagedDocuments? = null,
+    val apiBase: String? = null,
 ) {
     @Serializable data class Patient(val id: String, val alias: String)
     @Serializable data class Assistant(val personaPrompt: String, val greeting: String? = null)

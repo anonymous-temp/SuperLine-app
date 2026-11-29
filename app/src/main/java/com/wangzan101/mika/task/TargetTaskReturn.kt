@@ -22,6 +22,7 @@ internal suspend fun restoreTargetApp(
         val display = shell.displayOfTask(app.taskId)
         if (display >= 0) {
             if (display == agentDisplay || (fromMainOnly && display != Display.DEFAULT_DISPLAY)) return true
+            // Resume and takeover return already have the user's permission to move the target back.
             if (moveBack(app.taskId)) return true
             // App 可能恰好在查询与挪动之间重启。只在旧任务确实消失时按包名找。
             val after = shell.displayOfTask(app.taskId)

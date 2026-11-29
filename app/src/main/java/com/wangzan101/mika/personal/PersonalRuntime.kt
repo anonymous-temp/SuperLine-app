@@ -141,6 +141,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         val agent = PersonalAgent(store, slotScope, { app.tasks.modelFactory(app, ModelSession.of("personal-main")) }, actions,
             promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
             managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
+            phoneSupported = android.os.Build.VERSION.SDK_INT >= com.wangzan101.mika.settings.Prerequisites.MIN_SDK,
             actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
             // superline: With no persona in force the managed chat still answers to the product's assistant name.
             assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },

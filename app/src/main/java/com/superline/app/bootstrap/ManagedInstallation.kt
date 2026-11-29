@@ -46,16 +46,25 @@ import com.wangzan101.mika.settings.modelFor
 import com.wangzan101.mika.settings.providerKey
 import com.wangzan101.mika.settings.removeProvider
 import com.wangzan101.mika.setup.ui.OnboardingState
-import java.security.MessageDigest
 
 class ManagedInstallation(private val app: MikaApp) {
-    internal val token = InstallationBearer.get(app)
-    private val baseUrl = BuildConfig.SUPERLINE_BASE_URL
-    private val client = runCatching { SuperlineClient(baseUrl, { token }) }.getOrNull()
+    private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
+    private val builtInBase = BuildConfig.SUPERLINE_BASE_URL
+    private val hasLegacyState = prefs.all.isNotEmpty() || InstallationBearer.hasIdentity(app)
+    internal val token by lazy { InstallationBearer.get(app) }
+    private val localScope = InstallationScope.load(
+        prefs.getString("scope_seed", null),
+        builtInBase.takeIf { hasLegacyState },
+        { token },
+    ) { if (enabled) check(prefs.edit().putString("scope_seed", it).commit()) }
+    private val client = if (!enabled) null else {
+        val builtIn = runCatching { SuperlineClient(builtInBase, { token }) }.getOrNull()
+        prefs.getString("api_base", null)?.let { base -> runCatching { builtIn?.atBase(base) }.getOrNull() } ?: builtIn
+    }
+    internal val apiBase: String get() = client?.apiBase ?: builtInBase
     internal val publicRelease = client?.let { com.superline.app.release.PublicRelease(app, it) }
     internal val account = client?.let { InstallationAccount(app, it, token, checkNotNull(publicRelease)) }
-    private val prefs = app.getSharedPreferences("superline-installation", Context.MODE_PRIVATE)
-    private val installationScope = scopeOf(baseUrl, token)
+    private val installationScope = localScope.installation
     private val layer = MedicalLayerState(enabled, prefs.getBoolean("medical_layer_enabled", true)) { value ->
         prefs.edit().putBoolean("medical_layer_enabled", value).commit()
     }
@@ -92,7 +101,11 @@ class ManagedInstallation(private val app: MikaApp) {
     val coordinator = client?.let {
         BootstrapCoordinator(it, checkNotNull(bootstrapSettings), installationScope,
             onReady = ::provision, onUnavailable = { provision(null) },
-            onCheckFailure = { android.util.Log.w("SuperLineBootstrap", "check_failed=$it") })
+            onCheckFailure = { android.util.Log.w("SuperLineBootstrap", "check_failed=$it") }).apply {
+            installationEndpoint = InstallationEndpoint(it, builtInBase) { base ->
+                check(prefs.edit().putString("api_base", base).commit())
+            }
+        }
     }
 
     init {
@@ -216,7 +229,7 @@ class ManagedInstallation(private val app: MikaApp) {
     internal val mcpUrl: String? get() = config?.mcp?.url ?: client?.managedMcpUrl
 
     internal fun memoryOwner(config: BootstrapConfig? = this.config): String? =
-        config?.patient?.id?.let { scopeOf(baseUrl, "$token\n$it") }
+        config?.patient?.id?.let(localScope::patient)
 
     internal suspend fun submitTurn(turn: com.superline.core.personal.PersonalOutboxTurn): Boolean {
         val session = medicalSession()?.takeIf { memoryOwner() == turn.owner } ?: return false
@@ -329,8 +342,6 @@ class ManagedInstallation(private val app: MikaApp) {
 
     companion object {
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
-        private fun scopeOf(url: String, token: String): String = MessageDigest.getInstance("SHA-256")
-            .digest("$url\n$token".toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
 

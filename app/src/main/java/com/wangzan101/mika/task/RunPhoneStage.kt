@@ -68,7 +68,7 @@ internal suspend fun TaskRun.assemblePhone(a: RunAssembly): RunPhone {
     val pace = AppPacePlan(hooked ?: FeatureFlags.get(service).operatingPace(), if (hooked == null) FeatureFlags.get(service).appPaceOverrides() else emptyMap())
     // 助手是否连着;没接上手机之前当作连着(网页、沙箱的步骤不看它)
     val shellUp = MutableStateFlow(true)
-    val states = DeviceStateWatcher(service) { id -> phone?.shell?.topTaskId(id) ?: -1 }.also { watcher = it }
+    val states = DeviceStateWatcher(service).also { watcher = it }
 
     val phoneScreen = LazyPhoneScreen(metrics.widthPixels, metrics.heightPixels,
         listApps = { withContext(Dispatchers.IO) { launchableApps(service.packageManager, service.packageName) } },
@@ -105,7 +105,13 @@ internal suspend fun TaskRun.connectPhone(a: RunAssembly, appAccess: com.wangzan
     val resources = a.resources
     val side = a.side
     // 版本要求只属于手机操作;旧系统仍可聊天、使用网页和沙箱,也不应被引导去配对不支持的助手。
-    if (Build.VERSION.SDK_INT < Prerequisites.MIN_SDK) throw PhoneUnavailable(TaskService.TOO_OLD)
+    if (Build.VERSION.SDK_INT < Prerequisites.MIN_SDK) {
+        if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
+            phoneUnsupported = true
+            throw PhoneUnavailable(tr(R.string.managed_phone_unsupported), LazyPhoneScreen.PHONE_ANDROID_UNSUPPORTED)
+        }
+        throw PhoneUnavailable(TaskService.TOO_OLD)
+    }
     val conn = connection ?: phoneServices.sharedShell.acquire().also { connection = it }
     val shell = withTimeoutOrNull(SHELL_WAIT_MS) { conn.shell.filterNotNull().first() }
         ?: run {

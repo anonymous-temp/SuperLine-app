@@ -109,4 +109,8 @@
     <string name="task_video_submitted">تم إرسال مهمة الفيديو</string>
     <string name="task_video_queued">مهمة الفيديو في قائمة الانتظار</string>
     <string name="task_video_running">جارٍ إنشاء الفيديو…</string>
+    <string name="managed_phone_unsupported">يتطلب التحكم في الهاتف نظام Android 12 أو إصدارًا أحدث.</string>
+    <string name="managed_task_failed">تعذّر إكمال المهمة. يمكنك مراجعة ما حدث في سجل المهمة قبل المحاولة مجددًا.</string>
+    <string name="managed_task_stopped">توقفت المهمة. يمكنك مراجعة ما حدث في سجل المهمة.</string>
+    <string name="managed_task_work_limit">بلغت المهمة حد المعالجة. يمكنك مراجعة ما اكتمل في سجل المهمة.</string>
 </resources>
