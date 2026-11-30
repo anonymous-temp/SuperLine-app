@@ -69,7 +69,7 @@ class MedicalChatAccessTest {
         val main = ui.resolve("MainActivity.kt").readText()
         assertFalse("onReturnToPersonal" in main)
         // The pencil of the drawer and of a task view start a conversation with superline.
-        assertTrue("onNewConversation = if (medical && personalRuntime != null)" in main)
+        assertTrue("openPersonalChat() }.takeIf { medical && personalRuntime != null }" in main)
         assertTrue("onPersonalNew = personalRuntime?.takeIf { medical }" in main)
         // 「和superline聊天」 is the layer-off entry; with the layer on the list replaces it.
         assertTrue("xiaoyin = personalRuntime?.takeIf { medical }" in main)
@@ -78,7 +78,7 @@ class MedicalChatAccessTest {
         assertTrue("if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE" in screen)
         // Settings › 记忆 opens the one memory page; what Mika keeps beside it is the skills page.
         assertTrue("PatientPageActivity.open(context, PatientPage.Memory)" in main)
-        assertTrue("onOpenSkills = if (medical)" in main)
+        assertTrue("onOpenSkills = { nav.push(Route.Memory) }.takeIf { medical }" in main)
     }
 
     @Test fun drawerRowsOfTheConversationsWithXiaoyinCarryTheirOwnIdsAndFollowTheSearch() {

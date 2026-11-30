@@ -423,7 +423,7 @@ fun PersonalAgentScreen(
             PersonalTaskSheet(task, onDismiss = { selectedTask = null },
                 onOpen = { selectedTask = null; onOpenTask(task.conversationId) },
                 onStop = { runtime.stop(task.id) },
-                onReplay = if (hasReplay) ({ selectedTask = null; replayTask = task.conversationId }) else null)
+                onReplay = { selectedTask = null; replayTask = task.conversationId }.takeIf { hasReplay })
         }
     }
     replayTask?.let { id ->

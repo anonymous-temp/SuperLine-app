@@ -185,7 +185,7 @@ fun PhoneOpsScreen(
                     MikaIcons.Close, PhoneSetupCopy.UNPAIR,
                     titleColor = if (paired) MikaTheme.colors.bad else MikaTheme.colors.ink3,
                     tone = if (paired) TileTone.Bad else TileTone.Neutral,
-                    onClick = if (paired) ({ confirmUnpair = true }) else null,
+                    onClick = { confirmUnpair = true }.takeIf { paired },
                 )
             }
             DetailNote(

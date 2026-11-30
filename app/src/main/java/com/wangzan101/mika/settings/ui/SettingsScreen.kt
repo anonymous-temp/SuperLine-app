@@ -330,7 +330,7 @@ fun SettingsScreen(
                 ?: roles.mainGroup?.let { id -> groups.firstOrNull { it.id == id }?.name },
             onBack = onBack, onProblem = onProblem, onOpenModels = onOpenModels,
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
-            onOpenPhoneSetup = if (medicalEnabled != null) ({ onFix(Fix.OpenPhoneSetup) }) else null,
+            onOpenPhoneSetup = { onFix(Fix.OpenPhoneSetup) }.takeIf { medicalEnabled != null },
             medicalEnabled = medicalEnabled,
             onOpenCalls = { page = SettingsPage.Calls },
             wechatState = wechatState, wechatBound = wechat.store.account() != null,

@@ -188,7 +188,7 @@ fun ProactiveScreen(onBack: () -> Unit) {
                     ListRow(
                         null, stringResource(R.string.proactive_helper_grant),
                         (grantMessage ?: R.string.proactive_helper_unavailable.takeIf { !helperUsable })?.let { stringResource(it) },
-                        onClick = if (helperUsable && !granting) ({ confirmGrant = true }) else null,
+                        onClick = { confirmGrant = true }.takeIf { helperUsable && !granting },
                     ) {
                         if (granting) CircularProgressIndicator(Modifier.size(20.dp).testTag("proactive-helper-grant-busy"), strokeWidth = 2.dp)
                     }

@@ -560,11 +560,11 @@ fun ChatScreen(
             },
             onEditQueued = { id -> vm.editQueued(id)?.let { editRequest++ } },
             onStartQueued = vm::startQueued,
-            onPlus = if (ui.attachEnabled) ({
+            onPlus = {
                 focusManager.clearFocus()
                 keyboardController?.hide()
                 showPlus = true
-            }) else null,
+            }.takeIf { ui.attachEnabled },
             // 接了前台时随时能加附件;没接前台时附件跟着一件直接开跑的任务走,这条会话自己在跑任务时加不了(见 [ChatSession.canAttach])
             attachBlocked = ui.attachEnabled && !ui.importing && vm.deskFor(ui.conversationId) == null && ui.composer != ComposerMode.Idle,
             attachments = ui.attachments,
@@ -644,10 +644,10 @@ fun ChatScreen(
                 },
                 onToggle = vm::toggleAttachment,
                 onFull = { Toast.makeText(context, AttachCopy.FULL, Toast.LENGTH_SHORT).show() },
-                onDeviceFiles = if (FeatureFlags.get(context).deviceFiles()) ({
+                onDeviceFiles = {
                     showPlus = false
                     deviceBrowserConversation = vm.libraryTargetConversation()
-                }) else null,
+                }.takeIf { FeatureFlags.get(context).deviceFiles() },
                 onPaste = {
                     val pasted = readClipboardText(context)
                     if (pasted.isNullOrBlank()) {
@@ -659,10 +659,10 @@ fun ChatScreen(
                         editRequest++
                     }
                 },
-                onTeach = if (ui.composer == ComposerMode.Idle) ({
+                onTeach = {
                     showPlus = false
                     onOpenTeach(vm.ui.value.input.trim())
-                }) else null,
+                }.takeIf { ui.composer == ComposerMode.Idle },
                 onChecklists = { showPlus = false; showChecklists = true },
                 onWorkflows = { showPlus = false; showWorkflows = true },
                 tasks = recommendedTasks,
@@ -755,15 +755,15 @@ fun ChatScreen(
             val retryTurn = vm.retryTurn(m.key)
             MessageMenu(
                 m, progress = { lift.value },
-                onSaveTask = if (recommendationStore != null && m.from == QuoteMessage.From.You && m.text.isNotBlank()) ({
+                onSaveTask = {
                     closeMenu { saveTaskPrompt = m.text }
-                }) else null,
-                onSaveChecklist = if (checklistStore != null && m.from == QuoteMessage.From.Mika && m.text.isNotBlank() && ui.conversationId != null) ({
+                }.takeIf { recommendationStore != null && m.from == QuoteMessage.From.You && m.text.isNotBlank() },
+                onSaveChecklist = {
                     closeMenu {
                         checklistIncoming = ChecklistSource(ui.conversationId!!, m.key, m.text)
                         showChecklists = true
                     }
-                }) else null,
+                }.takeIf { checklistStore != null && m.from == QuoteMessage.From.Mika && m.text.isNotBlank() && ui.conversationId != null },
                 onCopy = { closeMenu { copyMessage(context, m.text) } },
                 onQuote = { closeMenu { vm.quote(m.from, m.text) } },
                 onSelect = {
@@ -816,10 +816,10 @@ fun ChatScreen(
                         }
                     }
                 } },
-                onEdit = if (pending != null && canEdit && editableSteer(pending.text)) ({ closeMenu {
-                    vm.editSteer(pending.id)?.let { editRequest++ }
-                } }) else null,
-                onWithdraw = pending?.let { n -> ({ closeMenu { vm.withdrawSteer(n.id) } }) },
+                onEdit = { closeMenu {
+                    pending?.let { n -> vm.editSteer(n.id)?.let { editRequest++ } }
+                } }.takeIf { pending != null && canEdit && editableSteer(pending.text) },
+                onWithdraw = { closeMenu { pending?.let { n -> vm.withdrawSteer(n.id) } } }.takeIf { pending != null },
             )
         }
     }

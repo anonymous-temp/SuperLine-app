@@ -674,6 +674,10 @@ private fun MikaRoot(
     val personasOn = FeatureFlags.get(context).persona()
     // 通话入口:输入栏常驻听筒按钮;信号一涨就亮出通话页(直开 extra 或按钮都行)
     var localVoiceCall by remember { mutableIntStateOf(0) }
+    // superline: Keep the callback outside the conditional Compose call sites. With Kotlin 2.1.20, a lambda written inside
+    // if/else as a composable argument shares its group key with the next one; when the condition flips on screen (here:
+    // the phone's speech engine is found on resume) it reads the neighbour's slots and the app crashes (ClassCastException).
+    val requestLocalVoiceCall: () -> Unit = remember { { localVoiceCall++ } }
     val voiceCallScope = rememberCoroutineScope()
     val voiceCallResumed = remember { MutableStateFlow(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { voiceCallResumed.value = true }
@@ -936,7 +940,7 @@ private fun MikaRoot(
                             phoneReady = com.superline.app.personal.drawerPhoneStatus(check) == com.superline.app.personal.DrawerPhoneStatus.Available,
                             onSetupPhone = { onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup) },
                             voice = app.voice,
-                            onVoiceCall = if (!managed || managedVoiceAvailable) ({ localVoiceCall++ }) else null,
+                            onVoiceCall = requestLocalVoiceCall.takeIf { !managed || managedVoiceAvailable },
                             onOpenDrawer = openDrawer,
                             onOpenTask = { id ->
                                 app.chat.openPersonalTask(id)
@@ -946,9 +950,9 @@ private fun MikaRoot(
                             // superline: The profile and drawer use the same managed memory page.
                             showTaskHistory = openPersonalTasks,
                             onTaskHistoryOpened = { openPersonalTasks = false },
-                            onPatientMemory = if (medical && installation.patientPageTitle(PatientPage.Memory) != null) {
-                                { PatientPageActivity.open(context, PatientPage.Memory) }
-                            } else null,
+                            // superline: Choose with takeIf; a lambda inside if/else here crashed once its condition changed on screen.
+                            onPatientMemory = { PatientPageActivity.open(context, PatientPage.Memory) }
+                                .takeIf { medical && installation.patientPageTitle(PatientPage.Memory) != null },
                             onModels = { nav.push(Route.Models) },
                             onPickSpeech = { nav.push(Route.SpeechModel) },
                             sharedText = sharedPersonalText,
@@ -999,7 +1003,7 @@ private fun MikaRoot(
                             onOpenDrawer = openDrawer,
                             // superline: With the layer on this page is where superline's tasks are watched; superline heads it.
                             medical = medical,
-                            onNewConversation = if (medical && personalRuntime != null) ({ personalRuntime.startConversation(); openPersonalChat() }) else null,
+                            onNewConversation = { personalRuntime?.startConversation(); openPersonalChat() }.takeIf { medical && personalRuntime != null },
                             delegatedTaskTitle = app.managedPersonalTask(chatUi.conversationId)?.let { task ->
                                 com.superline.core.personal.managedTaskTitle(task.title)
                             },
@@ -1016,7 +1020,7 @@ private fun MikaRoot(
                                 nav.push(Route.Teach)
                             },
                             // 入口常驻:没配凭据/协议不兼容时进的是门禁页(说明 + 去配置),不静默消失
-                            onVoiceCall = if (!managed) ({ localVoiceCall++ }) else null,
+                            onVoiceCall = requestLocalVoiceCall.takeUnless { managed },
                             openDeskRun = { id, phase ->
                                 voiceCallScope.launch {
                                     val live = app.taskState.runs.value.firstOrNull { it.conversationId == id }?.runId?.value
@@ -1026,7 +1030,7 @@ private fun MikaRoot(
                                     if (run == null) app.chat.openConversation(id) else { runId = run; nav.push(Route.Run) }
                                 }
                             },
-                            openCallSettings = if (!managed) ({ nav.push(Route.CallMode) }) else null,
+                            openCallSettings = { nav.push(Route.CallMode) }.takeIf { !managed },
                         )
                     }
                     var installUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -1051,24 +1055,27 @@ private fun MikaRoot(
         }
         Route.Settings -> {
             val autonomous by app.approvals.autonomous.collectAsState()
+            // superline: Both memory callbacks are made before choosing, so no lambda sits inside the if/else (see requestLocalVoiceCall).
+            val openPatientMemory: () -> Unit = { PatientPageActivity.open(context, PatientPage.Memory) }
+            val openLocalMemory: () -> Unit = { nav.push(Route.Memory) }
             com.wangzan101.mika.ui.components.PlainListTheme { SettingsScreen(store, status, release, onFix, onBack = back,
                 // superline: Settings and the drawer open the same patient memory.
                 onOpenMemory = if (medical) {
-                    { PatientPageActivity.open(context, PatientPage.Memory) }.takeIf { installation.patientPageTitle(PatientPage.Memory) != null }
-                } else ({ nav.push(Route.Memory) }),
+                    openPatientMemory.takeIf { installation.patientPageTitle(PatientPage.Memory) != null }
+                } else openLocalMemory,
                 // superline: What Mika keeps beside memory (skills, what waits to be confirmed) stays reachable with the layer on.
-                onOpenSkills = if (medical) ({ nav.push(Route.Memory) }) else null,
+                onOpenSkills = { nav.push(Route.Memory) }.takeIf { medical },
                 onOpenModels = { nav.push(Route.Models) },
                 onOpenBrowser = { nav.push(Route.Browser) },
                 onOpenFiles = { filesFromDrawer = false; filesConversation = app.chat.ui.value.conversationId; nav.push(Route.Files) },
                 onOpenPersonal = { nav.show(Route.Personal) },
                 onOpenTaskHistory = { openPersonalTasks = true; openPersonalChat() },
                 onOpenPlans = { nav.push(Route.Plans) },
-                onOpenPersonas = if (personasOn) ({ nav.push(Route.Persona) }) else null,
+                onOpenPersonas = { nav.push(Route.Persona) }.takeIf { personasOn },
                 autonomous = autonomous, onAutonomous = app.approvalControl::setAutonomous,
                 updateVersion = updateState.update?.version.takeIf { Product.UPSTREAM_UPDATES }, onOpenAbout = { nav.push(Route.About) },
                 onOpenVoiceCatalog = { nav.push(Route.VoiceServices) },
-                onSelfCheckFeedback = if (managed) ({ nav.push(Route.Feedback) }) else null,
+                onSelfCheckFeedback = { nav.push(Route.Feedback) }.takeIf { managed },
                 mcpServers = app.mcpServers,
                 medicalEnabled = medical.takeIf { managed },
                 onMedicalEnabled = installation::setMedicalEnabled,
@@ -1077,7 +1084,7 @@ private fun MikaRoot(
                 openPause = openPause, onPauseOpened = { openPause = false }) }
         }
         // 设置里点进去的独立页面同样用简约列表样式
-        Route.Models -> com.wangzan101.mika.ui.components.PlainListTheme { ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenVoice = { nav.push(Route.VoiceModel) }, onOpenImage = { nav.push(Route.ImageModel) }, onOpenVideo = { nav.push(Route.VideoModel) }, onOpenUsage = { nav.push(Route.Usage) }, onOpenVoiceCatalog = { nav.push(Route.VoiceServices) }, onOpenCallMode = if (!managed) ({ nav.push(Route.CallMode) }) else null) }
+        Route.Models -> com.wangzan101.mika.ui.components.PlainListTheme { ModelsScreen(store, onBack = back, onOpenSpeech = { nav.push(Route.SpeechModel) }, onOpenVoice = { nav.push(Route.VoiceModel) }, onOpenImage = { nav.push(Route.ImageModel) }, onOpenVideo = { nav.push(Route.VideoModel) }, onOpenUsage = { nav.push(Route.Usage) }, onOpenVoiceCatalog = { nav.push(Route.VoiceServices) }, onOpenCallMode = { nav.push(Route.CallMode) }.takeIf { !managed }) }
         Route.VoiceModel -> com.wangzan101.mika.ui.components.PlainListTheme { VoiceModelScreen(store, onBack = back, onOpenServices = { nav.push(Route.VoiceServices) }) }
         Route.VoiceCall -> VoiceCallScreen(voiceCall, onGone = { nav.leave(Route.VoiceCall) })
         Route.CallMode -> if (managed) LaunchedEffect(Unit) { back() } else com.wangzan101.mika.ui.components.PlainListTheme { CallModeScreen(onBack = back, onOpenStt = { nav.push(Route.SpeechModel) }, onOpenTts = { nav.push(Route.VoiceModel) }, onOpenRealtime = { nav.push(Route.RealtimeVoice) }) }

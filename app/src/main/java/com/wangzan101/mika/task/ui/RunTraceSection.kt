@@ -103,7 +103,7 @@ private fun TraceEntryRow(archive: TraceArchive, row: TraceRow, worst: Boolean) 
         row.toolCallId?.let { appendLine().append(it) }
         if (attempt != null && !row.captured) appendLine().append(stringResource(R.string.trace_no_body))
     }
-    ListRow(null, title, detail, onClick = if (row.captured) ({ open = !open }) else null) {
+    ListRow(null, title, detail, onClick = { open = !open }.takeIf { row.captured }) {
         if (row.captured) RowChevron()
     }
     if (open) {

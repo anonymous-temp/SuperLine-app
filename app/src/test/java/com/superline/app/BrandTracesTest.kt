@@ -10,8 +10,9 @@ class BrandTracesTest {
         val about = source.resolve("about/ui/AboutScreen.kt").readText()
         val activity = source.resolve("ui/MainActivity.kt").readText()
 
-        // The stock copy and supported actions remain present for the upstream variant.
-        assertTrue(empty.contains("featured?.takeIf { !managed"))
+        // Mika's promotion cards stay off in every build; updates keep their upstream switch.
+        assertTrue(empty.contains("featured?.takeIf { com.superline.app.Product.UPSTREAM_PROMOS"))
+        assertTrue(!Product.UPSTREAM_PROMOS)
         assertTrue(about.contains("if (Product.UPSTREAM_UPDATES)"))
         assertTrue(activity.contains("if (Product.UPSTREAM_UPDATES)"))
     }

@@ -48,8 +48,8 @@ fun MainModelChip(ui: MainModelUi, busy: Boolean, onClick: () -> Unit, modifier:
                 Text(
                     when {
                         ui.fallback -> ui.label?.let { stringResource(R.string.chat_model_chip_fallback, it) }
-                        ui.override == null -> ui.label?.let { stringResource(R.string.chat_model_chip_follow_named, it) }
-                            ?: stringResource(R.string.chat_model_chip_follow)
+                        // superline: Following the default shows the product, not the model behind it.
+                        ui.override == null -> stringResource(R.string.chat_model_chip_follow_named, com.superline.app.Product.NAME)
                         ui.group -> ui.label?.let { stringResource(R.string.chat_model_chip_group, it) }
                         else -> ui.label?.let { stringResource(R.string.chat_model_chip_model, it) }
                     } ?: stringResource(R.string.chat_model_chip_follow),
@@ -92,9 +92,9 @@ fun MainModelSheet(
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
                 item(key = "follow") {
                     RadioRow(
-                        title = stringResource(R.string.chat_model_chip_follow),
-                        subtitle = ui.globalLabel?.let { stringResource(R.string.chat_model_follow_note, it) }
-                            ?: stringResource(R.string.chat_model_follow_none),
+                        // superline: The default is named by the product; the model behind it is not shown.
+                        title = stringResource(R.string.chat_model_chip_follow_named, com.superline.app.Product.NAME),
+                        subtitle = null,
                         selected = ui.override == null,
                         first = true,
                         onClick = { onPick(null); onDismiss() },

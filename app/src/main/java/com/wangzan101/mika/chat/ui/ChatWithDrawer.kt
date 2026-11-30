@@ -450,7 +450,7 @@ fun ChatWithDrawer(
                     // 与外层共用背景,让聊天卡片上下角的外侧阴影完整显示。
                     containerColor = Color.Transparent,
                     permanent = permanent,
-                    onShowScreen = if (screenAvailable) ({ preferConversations = false; vm.expandPip() }) else null,
+                    onShowScreen = { preferConversations = false; vm.expandPip() }.takeIf { screenAvailable },
                     onPersonal = { leave(onPersonal) },
                     onPlans = { leave(onPlans) },
                     onMemory = { leave(onMemory) },

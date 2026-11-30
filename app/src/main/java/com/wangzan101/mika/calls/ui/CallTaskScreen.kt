@@ -231,7 +231,7 @@ internal fun CallTaskScreen(
             else -> stringResource(R.string.calls_not_set)
         }
         ListRow(MikaIcons.Phone, stringResource(R.string.calls_sim),
-            onClick = if (editable) ({ showSims = true }) else null) {
+            onClick = { showSims = true }.takeIf { editable }) {
             RowValue(simValue, if (sim == null) ValueTone.Warn else ValueTone.Plain); RowChevron()
         }
     }

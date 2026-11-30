@@ -654,7 +654,7 @@ fun PagePanel(chat: PageChat, site: String, pageTitle: String, modifier: Modifie
         val stoppable = live && (content is CardContent.Working || content is CardContent.Question || content is CardContent.Held)
         if (hint != null) Column(Modifier.padding(top = 8.dp, bottom = 10.dp)) {
             chat.selection?.let { SelectionChip(it) { chat.selection = null } }
-            AskField(chat, hint, stop = if (stoppable) ({ card?.run?.key?.let(chat.actions::stop) }) else null)
+            AskField(chat, hint, stop = { card?.run?.key?.let(chat.actions::stop); Unit }.takeIf { stoppable })
         } else Box(Modifier.height(10.dp))
     }
 }

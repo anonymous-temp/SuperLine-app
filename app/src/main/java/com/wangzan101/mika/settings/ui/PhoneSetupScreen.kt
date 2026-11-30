@@ -324,7 +324,7 @@ fun PhoneSetupContent(
                         SetupStep.entries.forEach { step ->
                             StepRow(
                                 step, view.marks.getValue(step), current = step == view.current, first = step.ordinal == 0,
-                                onClick = if (revisitable(step)) ({ onRevisit(step) }) else null,
+                                onClick = { onRevisit(step) }.takeIf { revisitable(step) },
                             ) {
                                 if (step == view.current) CurrentStepBody(
                                     step, view, onStepAction, onFailureFix, onAllowNotifications, onOpenPairingChannel, headsUpLowered, onOpenHeadsUp,
@@ -681,7 +681,7 @@ fun PhoneHelperSection(status: BuiltinShellStatus, onRepair: () -> Unit, onUnpai
         val paired = status != BuiltinShellStatus.NotPaired
         ListRow(
             MikaIcons.Close, PhoneSetupCopy.UNPAIR,
-            titleColor = if (paired) MikaTheme.colors.bad else MikaTheme.colors.ink3, tone = if (paired) TileTone.Bad else TileTone.Neutral, onClick = if (paired) ({ confirming = true }) else null,
+            titleColor = if (paired) MikaTheme.colors.bad else MikaTheme.colors.ink3, tone = if (paired) TileTone.Bad else TileTone.Neutral, onClick = { confirming = true }.takeIf { paired },
         )
     }
     if (confirming) {

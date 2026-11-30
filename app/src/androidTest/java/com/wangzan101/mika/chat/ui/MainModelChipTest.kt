@@ -43,9 +43,9 @@ class MainModelChipTest {
         compose.onNodeWithText("组：主力兜底").assertIsDisplayed()
     }
 
-    @Test fun followingShowsTheSettingsMainModel() {
+    @Test fun followingShowsTheProductNotTheModel() {
         chip(MainModelUi(available = true, label = "DeepSeek V3"))
-        compose.onNodeWithText("跟随 · DeepSeek V3").assertIsDisplayed()
+        compose.onNodeWithText("跟随 · SuperLine").assertIsDisplayed()
     }
 
     @Test fun unavailableChoiceShowsTheFallbackAndNextTaskNote() {
@@ -63,7 +63,7 @@ class MainModelChipTest {
                     onPick = { picked = it }, onMore = {}, onDismiss = { closed = true })
             }
         }
-        compose.onNodeWithText("跟随设置").performClick()
+        compose.onNodeWithText("跟随 · SuperLine").performClick()
         compose.runOnIdle {
             assertNull(picked)
             assertTrue(closed)

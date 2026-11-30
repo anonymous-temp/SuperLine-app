@@ -100,7 +100,8 @@ internal fun EmptyState(
             Text(if (managed) com.superline.app.Product.ASSISTANT else ChatCopy.greeting(hour), Modifier.padding(top = 14.dp), style = EmptyGreeting, color = c.ink)
             if (!managed) Text(ChatCopy.EMPTY_VALUE, Modifier.padding(top = 6.dp), style = EmptyLead, color = c.ink3)
         }
-        ideas?.featured?.takeIf { !managed && it.isNotEmpty() }?.let { featured ->
+        // superline: Mika's own promotion cards (GitHub star, its author's 小红书, its beta group) never show in SuperLine.
+        ideas?.featured?.takeIf { com.superline.app.Product.UPSTREAM_PROMOS && it.isNotEmpty() }?.let { featured ->
             Spacer(Modifier.height(22.dp))
             FeaturedPager(featured, reduceMotion, onSend)
         }

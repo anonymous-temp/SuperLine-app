@@ -16,4 +16,7 @@ object Product {
 
     // superline: GitHub releases install a different application.
     val UPSTREAM_UPDATES: Boolean get() = !managedBuild
+
+    /** superline: Mika's promotion cards on the empty chat are off in every build, provisioned or not. */
+    const val UPSTREAM_PROMOS = false
 }

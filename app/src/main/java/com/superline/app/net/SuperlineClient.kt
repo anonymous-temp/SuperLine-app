@@ -99,7 +99,9 @@ class SuperlineClient(
 
     suspend fun bootstrap(): BootstrapConfig {
         // Bootstrap embeds the full persona and skill documents in the response.
-        val root = apiHttp.newCall(request("/app/v1/bootstrap").build()).read { response ->
+        // superline: The server sends the voice block only to apps that name a build at or above 104
+        // (1.0.2 and 1.0.3 crash when it appears; see ConditionalCallbackScanTest).
+        val root = apiHttp.newCall(request("/app/v1/bootstrap").header(APP_BUILD_HEADER, com.wangzan101.mika.BuildConfig.VERSION_CODE.toString()).build()).read { response ->
             Json.parseToJsonElement(responseText(response, 1024 * 1024L)).jsonObject
         }
         val patient = root.obj("patient")
@@ -392,6 +394,8 @@ class SuperlineClient(
         internal val managedHttp = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
             .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS)).retryOnConnectionFailure(false).build()
         private val bootstrapJson = Json { ignoreUnknownKeys = true }
+        /** The app's version code on the bootstrap request. */
+        const val APP_BUILD_HEADER = "X-SuperLine-Build"
         private const val MAX_GREETING_LENGTH = 200
         // Recognition (OCR and structuring) can take well over a minute; the server keeps working after the app gives up.
         const val UPLOAD_TIMEOUT_SECONDS = 120L

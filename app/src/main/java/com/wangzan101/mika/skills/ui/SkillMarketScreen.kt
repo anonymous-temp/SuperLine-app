@@ -48,7 +48,7 @@ internal fun SkillMarketScreen(onBack: () -> Unit, onImport: (String) -> String?
         SubPage(entry?.display ?: stringResource(R.string.market_title), back) {
             GroupLabel(stringResource(R.string.market_source))
             GroupCard {
-                ListRow(null, repo, first = true, onClick = if (entry == null) ({ editing = true }) else null) {
+                ListRow(null, repo, first = true, onClick = { editing = true }.takeIf { entry == null }) {
                     if (entry == null) RowChevron()
                 }
             }

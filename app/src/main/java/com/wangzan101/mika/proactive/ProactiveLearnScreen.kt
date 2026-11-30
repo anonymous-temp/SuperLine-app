@@ -697,14 +697,14 @@ private fun SpanLinePage(ui: KnowUi, page: KnowPage.SpanLine) {
                         val there = key in ui.data.dayKeys()
                         ListRow(
                             null, ui.dayText(key), if (there) daySub(ui, key) else stringResource(R.string.proactive_know_gone), first = first,
-                            onClick = if (there) ({ ui.open(KnowPage.Day(key)) }) else null,
+                            onClick = { ui.open(KnowPage.Day(key)) }.takeIf { there },
                         ) { if (there) RowChevron() }
                     } else {
                         val there = ui.data.span(SpanKind.Week, key) != null
                         ListRow(
                             null, ui.spanName(SpanKind.Week, key),
                             if (there) spanSub(ui, SpanKind.Week, key) else stringResource(R.string.proactive_know_gone), first = first,
-                            onClick = if (there) ({ ui.open(KnowPage.Span(SpanKind.Week, key)) }) else null,
+                            onClick = { ui.open(KnowPage.Span(SpanKind.Week, key)) }.takeIf { there },
                         ) { if (there) RowChevron() }
                     }
                 }

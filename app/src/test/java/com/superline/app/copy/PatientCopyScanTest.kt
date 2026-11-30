@@ -104,7 +104,7 @@ class PatientCopyScanTest {
 
     @Test fun exampleTitlesMatchTheirTexts() {
         val emptyChat = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/chat/ui/ChatEmptyState.kt").readText()
-        assertTrue("featured?.takeIf { !managed" in emptyChat)
+        assertTrue("featured?.takeIf { com.superline.app.Product.UPSTREAM_PROMOS" in emptyChat)
     }
 
     private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")
