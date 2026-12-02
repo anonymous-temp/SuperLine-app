@@ -69,8 +69,10 @@ class TaskEnvironment {
         }
         // superline: The managed task path keeps the installation proxy and omits local fallback routes.
         if (ManagedInstallation.enabled) {
-            return TaskModelSnapshot(main = (context.applicationContext as MikaApp).managedInstallation.model(),
-                light = null, vision = null)
+            // superline: When the server says the managed model takes screenshots, it is also the model that describes
+            // and locates on a screen the element list cannot read.
+            val main = (context.applicationContext as MikaApp).managedInstallation.model()
+            return TaskModelSnapshot(main = main, light = null, vision = main?.takeIf { it.capabilities.vision })
         }
         val captured = TaskModelSnapshot.capture(ProviderStore.get(context), session, mainOverride)
         return captured.copy(

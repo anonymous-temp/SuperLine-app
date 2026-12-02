@@ -22,7 +22,8 @@ data class BootstrapConfig(
 ) {
     @Serializable data class Patient(val id: String, val alias: String)
     @Serializable data class Assistant(val personaPrompt: String, val greeting: String? = null)
-    @Serializable data class Model(val baseUrl: String, val main: String, val options: List<String>)
+    // superline: `vision` is the server's word on whether the managed model takes screenshots (absent means no).
+    @Serializable data class Model(val baseUrl: String, val main: String, val options: List<String>, val vision: Boolean = false)
     @Serializable data class Mcp(val url: String, val allowLocalHttp: Boolean, val trustReadonly: Boolean)
     @Serializable data class Pages(val trajectory: String, val memory: String, val foryou: String)
 

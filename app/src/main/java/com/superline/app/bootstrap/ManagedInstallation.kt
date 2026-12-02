@@ -436,7 +436,7 @@ internal class ManagedModelFactory(
         val model = config()?.model ?: return null
         if (token.isBlank() || installedKey() != token) return null
         val target = TriageTarget(ManagedSettings.PROVIDER_ID, Product.NAME, model.main)
-        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl))
+        return TargetedModel(target, proxy.model(model.main, token, model.baseUrl, model.vision))
     }
 }
 
@@ -488,7 +488,7 @@ internal class ManagedSettings(
             Product.NAME, ProviderConfig.Kind.OpenAiCompat, model.baseUrl, token, listed,
             sessionHeader = null, managedId = PROVIDER_ID,
         )
-        check(providers.use(ModelRole.Main, provider.id, model.main, SuperlineClient.modelCapabilities))
+        check(providers.use(ModelRole.Main, provider.id, model.main, SuperlineClient.capabilitiesFor(model.vision)))
         check(providers.configFor(ModelRole.Main)?.let { it.providerId == provider.id && it.model == model.main } == true)
         check(providers.hasKey(provider.id) && providers.providerKey(provider.id) == token)
     }

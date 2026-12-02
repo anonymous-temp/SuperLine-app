@@ -106,7 +106,7 @@ class SuperlineClient(
         .addInterceptor { chain ->
             val request = chain.request()
             if (!allows(request.url, "/v1/chat/completions") || request.method != "POST") throw IOException("Invalid model route")
-            if ((request.body?.contentLength() ?: 0) > 2_000_000) throw IOException("Model request too large")
+            if ((request.body?.contentLength() ?: 0) > MAX_MODEL_REQUEST_BYTES) throw IOException("Model request too large")
             val response = chain.proceed(request)
             // superline: The proxy stamps its replies with the server's time; the prompt clock takes it as a reading.
             serverDateListener?.let { listener ->
@@ -189,7 +189,8 @@ class SuperlineClient(
                 personaPrompt = assistant.string("persona_prompt"),
                 greeting = assistant.optionalGreeting(),
             ),
-            model = BootstrapConfig.Model(endpoint(model.string("base_url"), "/v1"), main, (listOf(main) + options).distinct()),
+            model = BootstrapConfig.Model(endpoint(model.string("base_url"), "/v1"), main, (listOf(main) + options).distinct(),
+                vision = (model["vision"] as? JsonPrimitive)?.booleanOrNull == true),
             mcp = BootstrapConfig.Mcp(endpoint(mcp.string("url"), "/mcp"), lan, mcp.flag("trust_readonly")),
             pages = BootstrapConfig.Pages(
                 page(pages.string("trajectory"), "/m/trajectory"),
@@ -290,8 +291,8 @@ class SuperlineClient(
 
     private val modelBase get() = origin.resolve("/v1").toString()
 
-    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
-        endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, if (origin.isHttps) pooledModelHttp else plainModelHttp,
+    fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase, vision: Boolean = false) = ManagedProxyModel(OpenAiCompatModel(
+        endpoint(baseUrl, "/v1"), apiKey, name, capabilitiesFor(vision), if (origin.isHttps) pooledModelHttp else plainModelHttp,
         allowUnterminatedBufferedSse = false,
         managedError = ::managedDailyBudget,
     ))
@@ -492,6 +493,19 @@ class SuperlineClient(
         // so a change to the preset reaches the managed model too. A smaller window made every phone step compact away the
         // page it had just read.
         val modelCapabilities: Capabilities get() = ProviderPresets.all.first { "deepseek" in it.familyTokens }.capabilities
+
+        /**
+         * superline: The preset says the model takes no images; deepseek-flash has taken them since 2026-08-21. Whether an
+         * installation sends screenshots is the server's call (bootstrap `model.vision`), so it can be tried on one account
+         * and turned off again without a new build.
+         */
+        fun capabilitiesFor(vision: Boolean): Capabilities = if (vision) modelCapabilities.copy(vision = true) else modelCapabilities
+
+        /**
+         * superline: The largest model request the app sends. It was 2 MB, which a long phone task reached on its own
+         * (a history of about 570k tokens) and then failed as a model error; screenshots add to it. The server takes 16 MiB.
+         */
+        const val MAX_MODEL_REQUEST_BYTES = 12_000_000L
 
         const val SPEECH_MODEL = "superline-voice"
         const val SPEECH_PATH = "/v1/audio/speech"
