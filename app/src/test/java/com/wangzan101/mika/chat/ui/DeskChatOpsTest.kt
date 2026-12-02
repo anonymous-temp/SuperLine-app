@@ -21,11 +21,25 @@ import com.wangzan101.mika.core.frontdesk.DeskSurface
 import com.wangzan101.mika.core.frontdesk.DeskTaskPhase
 import com.wangzan101.mika.core.frontdesk.DeskTaskPort
 import com.wangzan101.mika.core.frontdesk.DeskToolExecutor
+import com.wangzan101.mika.core.frontdesk.DeskToolSet
 import com.wangzan101.mika.core.frontdesk.DeskTools
 import com.wangzan101.mika.core.frontdesk.DispatchOutcome
 import com.wangzan101.mika.core.frontdesk.FrontDesk
+import com.wangzan101.mika.core.frontdesk.LlmBrain
 import com.wangzan101.mika.core.frontdesk.ReplyContext
 import com.wangzan101.mika.core.frontdesk.ReportPolicy
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.Message
+import com.wangzan101.mika.core.model.ModelReply
+import com.wangzan101.mika.core.model.Part
+import com.wangzan101.mika.core.model.StopReason
+import com.wangzan101.mika.core.model.StreamingChatModel
+import com.wangzan101.mika.core.model.ToolSpec
+import com.wangzan101.mika.core.model.Usage
+import com.wangzan101.mika.core.model.usage.UsagePurpose
+import com.wangzan101.mika.core.model.usage.UsageSink
+import com.wangzan101.mika.core.model.usage.UsageSource
+import com.wangzan101.mika.core.model.usage.metered
 import com.wangzan101.mika.i18n.ChineseTexts
 import com.wangzan101.mika.settings.AccessibilityState
 import com.wangzan101.mika.settings.ModelChoice
@@ -334,8 +348,8 @@ class DeskChatOpsTest {
         runCurrent()
         h.port.states.getValue("child-1").value = TaskState.Succeeded("明早 8 点")
         runCurrent()
-        // 开始、办好都给了通话
-        assertEquals(listOf("child-1", "child-1"), heard)
+        // 办好了给了通话(当场就开始的不报开始)
+        assertEquals(listOf("child-1"), heard)
         assertTrue(brain.notices.isEmpty())
 
         handle.close()
@@ -347,7 +361,7 @@ class DeskChatOpsTest {
         // 通话挂了,聊天页接回来:结果原文写成一行汇报,不经前台模型
         assertTrue(brain.notices.isEmpty())
         assertEquals("后天 9 点", h.vm.ui.value.exchanges.last().deskReply)
-        assertEquals(listOf("child-1", "child-1"), heard)
+        assertEquals(listOf("child-1"), heard)
         assertTrue(h.sunk.isEmpty())
     }
 
@@ -451,7 +465,7 @@ class DeskChatOpsTest {
         val running = MutableStateFlow<TaskState>(TaskState.Running(1, "working"))
         val vm = ChatViewModel(backgroundScope, MutableStateFlow(TaskState.Idle), MutableStateFlow(Takeover.Stage.None), actions, store,
             io = StandardTestDispatcher(testScheduler), desk = deps, sandboxReady = MutableStateFlow(true),
-            parallelFlag = { true }, activeConversations = MutableStateFlow(listOf("child-1")),
+            activeConversations = MutableStateFlow(listOf("child-1")),
             runGoal = { "帮我订明天的日料" }, runState = { running }).also { runCurrent() }
         vm.pageShown(true)
         vm.switchTo("child-1")
@@ -541,6 +555,42 @@ class DeskChatOpsTest {
         // 没开老路径的任务,也没交给前台模型去回
         assertTrue(calls.isEmpty())
         assertEquals(listOf("帮我订明天的日料"), brain.replies)
+    }
+
+    // 两个 150 MiB 的附件各自不超过单个文件的上限,合计超过分支复制默认的总量:复制进子会话时两个都要收下,任务照样派出
+    @Test fun attachmentsLargerInTotalThanTheBranchCopyDefaultStillBecomeATask() = runTest {
+        val brain = ScriptBrain({ _, ctx -> ctx.say("好。") })
+        val files = listOf("/workspace/inbox/上半场.mp4" to (150L shl 20), "/workspace/inbox/下半场.mp4" to (150L shl 20))
+        val copies = mutableListOf<Pair<String, List<RetryAttachmentResult>>>()
+        // 按收到的总量算:请求的文件按顺序复制,放不下的记超限
+        val workspace = object : BranchWorkspace {
+            override suspend fun copyInbox(sourceId: String, targetId: String, maxBytes: Long): BranchCopyResult? = null
+            override suspend fun copyInboxForRetry(sourceId: String, targetId: String, paths: List<String>, maxBytes: Long): List<RetryAttachmentResult> {
+                var remaining = maxBytes
+                return paths.map { path ->
+                    val size = files.first { it.first == path }.second
+                    if (size > remaining) RetryAttachmentResult(path, RetryAttachmentStatus.OVER_LIMIT)
+                    else RetryAttachmentResult(path, RetryAttachmentStatus.COPIED, size).also { remaining -= size }
+                }.also { copies += targetId to it }
+            }
+        }
+        val h = harness(brain, importAttachments = { _, _ -> ImportResult(files, emptyList()) }, branchWorkspace = workspace)
+        h.vm.openConversation("c")
+        runCurrent()
+
+        h.vm.attach(listOf("content://x/上半场.mp4", "content://x/下半场.mp4"))
+        runCurrent()
+        h.vm.input("把这两段剪到一起")
+        assertTrue(h.vm.send(h.vm.ui.value.input, ok))
+        runCurrent()
+
+        assertEquals(1, h.port.dispatched.size)
+        assertEquals(listOf("child-1" to files.map { RetryAttachmentResult(it.first, RetryAttachmentStatus.COPIED, it.second) }), copies)
+        assertTrue(h.port.dispatched.single(), files.all { it.first in h.port.dispatched.single() })
+        assertEquals(listOf("child-1"), h.vm.ui.value.exchanges.last().deskTasks)
+        val saved = h.store.turns("c").last()
+        assertEquals(listOf("child-1"), saved.deskTasks)
+        assertNull(saved.note)
     }
 
     // 通话里写进这条会话的轮次,下一次在聊天页发话时前台就知道(和通话打开时用同一份会话记录),通话里说过的话也认作用户的原话
@@ -932,5 +982,58 @@ class DeskChatOpsTest {
         h.vm.openConversation("child-9")
         runCurrent()
         assertEquals("c", h.vm.ui.value.conversationId)
+    }
+
+    @Test fun deskReplyAndNoticeMeterTokensAndContextIntoConversation() = runTest {
+        var stepCall = 0
+        val model = object : StreamingChatModel {
+            override val name = "desk-model"
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 64_000, reasoning = false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>) = error("unused")
+            override suspend fun completeStreaming(
+                system: String, messages: List<Message>, tools: List<ToolSpec>, onText: (String) -> Unit,
+            ): ModelReply = when (++stepCall) {
+                1 -> ModelReply(
+                    listOf(Part.ToolCall("call-1", DeskTools.DISPATCH, """{"words":"帮我订票","title":"订票"}""")),
+                    StopReason.ToolUse, Usage(100, 12, 80, cacheReported = true),
+                )
+                2 -> {
+                    onText("好，我让后面去订。")
+                    ModelReply(listOf(Part.Text("好，我让后面去订。")), StopReason.EndTurn, Usage(120, 10, 100, cacheReported = true))
+                }
+                else -> {
+                    onText("没订成，缺少时间。")
+                    ModelReply(listOf(Part.Text("没订成，缺少时间。")), StopReason.EndTurn, Usage(80, 8, 20, cacheReported = true))
+                }
+            }
+        }.metered(UsageSource("p1", "Provider", "desk-model", UsagePurpose.Main), UsageSink { _, _ -> })
+        val specs = DeskTools.specs(DeskToolSet.User).map(LlmBrain::toolSpec)
+        val h = harness(null, brains = { LlmBrain(model, "You are Mika", specs) })
+        h.vm.pageShown(true)
+        h.vm.openConversation("c")
+        runCurrent()
+
+        assertTrue(h.vm.send("帮我订票", ok))
+        runCurrent()
+        val afterReply = h.store.usageSnapshot("c")
+        assertEquals(220L, afterReply.input)
+        assertEquals(22L, afterReply.output)
+        assertEquals(180L, afterReply.cached)
+        assertEquals("desk-model", afterReply.latest?.model)
+        assertEquals(2, afterReply.latest?.step)
+        assertEquals(64_000, afterReply.latest?.window)
+        assertTrue(afterReply.latest!!.instructions > 0)
+        assertTrue(afterReply.latest!!.dialogue > 0)
+        assertTrue(afterReply.latest!!.toolsAndMedia > 0)
+
+        h.port.states.getValue("child-1").value = TaskState.Failed("缺少时间", com.wangzan101.mika.core.agent.FailKind.GaveUp)
+        runCurrent()
+        val afterNotice = h.store.usageSnapshot("c")
+        assertEquals(300L, afterNotice.input)
+        assertEquals(30L, afterNotice.output)
+        assertEquals(200L, afterNotice.cached)
+        assertEquals(200.0 / 300.0, afterNotice.cacheRate!!, 0.0001)
+        assertEquals(1, afterNotice.latest?.step)
+        assertTrue(afterNotice.latest!!.runtime > 0)
     }
 }

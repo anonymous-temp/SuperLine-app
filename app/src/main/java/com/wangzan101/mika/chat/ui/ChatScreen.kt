@@ -137,6 +137,8 @@ fun ChatScreen(
     voice: VoiceSource? = null,
     /** 「还不能语音输入」里的「去选」。 */
     openSpeechModel: () -> Unit = {},
+    /** 「还不能语音输入」里的「下载离线语音包」。 */
+    openVoicePacks: () -> Unit = {},
     /** 输入框里还没发出的字，交给「教 Mika」预填，不会自己开始。 */
     onOpenTeach: (String) -> Unit = {},
     /** 首页推荐任务。不传时用本机保存的那一份;测试传入单独的存储,避免改到用户的数据。 */
@@ -235,6 +237,9 @@ fun ChatScreen(
     // 面板开着时选照片会把首页的草稿提升成对话(id 从 null 变成新值),所以不跟对话 id 绑;换对话时用户本来就会先关掉
     var showPlus by rememberSaveable { mutableStateOf(false) }
     var showMainModel by rememberSaveable(ui.conversationId) { mutableStateOf(false) }
+    // superline: The managed build names no model anywhere and has no model picker: neither the 「＋」 panel's 换模型 row
+    // nor the per-conversation chip beside 「＋」 is drawn (an unavailable MainModelUi hides both).
+    val shownMainModel = if (com.superline.app.bootstrap.ManagedInstallation.enabled) MainModelUi() else ui.mainModel
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var saveTaskPrompt by remember(ui.conversationId) { mutableStateOf<String?>(null) }
@@ -495,7 +500,7 @@ fun ChatScreen(
                             if (!adaptive.hasNavigation || screenDocked) {
                                 TopBarIcon(MikaIcons.Menu, stringResource(R.string.chat_menu), "chat-menu", badge = others.isNotEmpty(), onClick = onOpenDrawer)
                             }
-                            TopBarIcon(MikaIcons.New, stringResource(R.string.chat_new), "chat-new", enabled = vm.canSwitch()) { onNewConversation?.invoke() ?: vm.newConversation() }
+                            TopBarIcon(MikaIcons.New, stringResource(R.string.chat_new), "chat-new") { onNewConversation?.invoke() ?: vm.newConversation() }
                         }
                     }
                     GlassSurface(backdrop = backdrop, modifier = Modifier.align(Alignment.Center), shape = TopBarShape) {
@@ -514,7 +519,7 @@ fun ChatScreen(
                                 TopBarIcon(MikaIcons.Handset, stringResource(R.string.voicecall_menu), "chat-call", onClick = onVoiceCall)
                             }
                             ChatMoreMenu(
-                                backdrop, canSwitch = vm.canSwitch(),
+                                backdrop,
                                 onNew = { onNewConversation?.invoke() ?: vm.newConversation() },
                                 onRecords = { showRecords = true },
                                 onTasks = { showTasks = true },
@@ -578,8 +583,9 @@ fun ChatScreen(
             onDismissRejected = vm::dismissRejected,
             quote = ui.quote,
             onRemoveQuote = vm::clearQuote,
-            mainModel = ui.mainModel,
+            mainModel = shownMainModel,
             onMainModel = { showMainModel = true },
+            onResetMainModel = { vm.chooseMainModel(null) },
             voice = voice,
             // 说的话接在已有的字后面;任务在跑时先作为补充消息排队
             onVoiceText = { vm.input(HoldToTalk.join(vm.ui.value.input, it)) },
@@ -590,12 +596,14 @@ fun ChatScreen(
                 vm.send(text, check)
             },
             onPickSpeech = openSpeechModel,
+            onOpenVoicePacks = openVoicePacks,
             steerTarget = null,
             onVoiceHolding = { voiceHolding = it },
             editRequest = editRequest,
             deskTasks = ui.deskTasks,
             onStopTask = vm::cancelDeskTask,
             onTaskDetail = openDeskTask,
+            onTaskJump = vm::openConversation,
         )
 
         val pipOccupiesCorner = !screenDocked && pip.visible && pip.mode != PipMode.Done
@@ -640,6 +648,8 @@ fun ChatScreen(
         if (showPlus) {
             ChatPlusSheet(
                 selected = ui.attachments,
+                mainModel = shownMainModel,
+                onMainModel = { showPlus = false; showMainModel = true },
                 onDismiss = { showPlus = false },
                 onPicked = { uris ->
                     vm.attach(uris, ui.conversationId)

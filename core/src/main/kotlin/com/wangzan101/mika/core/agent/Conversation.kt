@@ -1,9 +1,7 @@
 package com.wangzan101.mika.core.agent
 
 import com.wangzan101.mika.core.prompt.Prompts
-import com.wangzan101.mika.core.chat.GeneratedAudio
-import com.wangzan101.mika.core.chat.GeneratedPhoto
-import com.wangzan101.mika.core.chat.GeneratedVideo
+import com.wangzan101.mika.core.model.TokenEstimate
 import com.wangzan101.mika.core.model.Author
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.Part

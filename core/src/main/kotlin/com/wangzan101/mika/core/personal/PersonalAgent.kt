@@ -17,7 +17,7 @@ import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
 import com.superline.core.personal.ToolReplay
-import com.wangzan101.mika.core.agent.TokenEstimate
+import com.wangzan101.mika.core.model.TokenEstimate
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel

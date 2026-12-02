@@ -1,9 +1,11 @@
 package com.wangzan101.mika
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.net.Uri
 import android.util.Log
 import com.wangzan101.mika.R
+import com.wangzan101.mika.voice.ondevice.OnDeviceEngines
 import com.wangzan101.mika.cap.phone.PhoneServices
 import com.wangzan101.mika.cap.sandbox.AndroidSandbox
 import com.wangzan101.mika.cap.sandbox.AttachmentLimits
@@ -235,7 +237,11 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     override val providers: ProviderStore by lazy {
         ProviderStore.create(this, usage, "superline/${BuildConfig.VERSION_NAME}", usage::providerTokensToday,
             proactiveUsage = usage::proactiveTokensToday, proactiveLimit = { FeatureFlags.get(this).proactiveDailyTokenBudget() },
-            proactiveCalls = usage::proactiveCallsToday, externalConfigReferences = conversations::referencedModelConfigIds,
+            proactiveCalls = usage::proactiveCallsToday,
+            externalConfigReferences = {
+                conversations.referencedModelConfigIds() +
+                    com.wangzan101.mika.voice.model.VoiceModelEnvironment.referencedThinkConfigIds(this)
+            },
             // superline: The authenticated installation owns model routing on managed builds.
             managedModel = if (com.superline.app.bootstrap.ManagedInstallation.enabled) {
                 { managedInstallation.models.connect() }
@@ -655,7 +661,6 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             // 通话里在等主人回话时,这个对话里的下一句就是回话
             ownerAnswer = { id, text -> ownerQuestions.answerIn(id, text) },
             followUps = followUpQueue.changes,
-            serviceBusy = taskState.busy,
             appLabel = { ConfirmationNotifier.appLabel(app, it) },
             // 虚拟屏上打开过 App,或在用内置浏览器:画中画才有画面可看(只建了空屏的不算)
             screenOpen = tasks.previewOpen
@@ -664,7 +669,6 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             // 按对话取它自己的任务,不用服务对外那一份(并行时那是显示中的别的任务)
             liveRunId = { taskState.run(it)?.runId?.value },
             endedRunIds = taskState.endedRunIds,
-            parallelFlag = { FeatureFlags.get(app).speedFlags().parallelTasks },
             shownTask = taskState.shownTask,
             activeConversations = taskState.activeConversations,
             runGoal = { taskState.run(it)?.goal },
@@ -779,6 +783,17 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         com.superline.app.epoch.ContentEpochStart.run(base)
     }
 
+    /**
+     * 系统内存紧张时释放本机识别模型(几百 MB),下次用到再加载。界面刚退到后台(UI_HIDDEN)不算紧张:
+     * 悬浮胶囊里的语音输入还在用。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            OnDeviceEngines.shared.release()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // superline: keep the last crash so the next launch can send it (see CrashReports).
@@ -791,6 +806,18 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             runCatching { updateMirrors.ensureLoaded() }
             runCatching { com.wangzan101.mika.task.AndroidDeviceFiles.cleanupStaging(SandboxDirs(this@MikaApp)) }
                 .onFailure { Log.w("MikaImport", "Could not clean device import staging", it) }
+            // 离线语音包:上次没下完的 staging、旧版本、清单里已没有的包
+            runCatching {
+                // 和语音目录用同一份存放和清单(见 VoiceModelEnvironment)
+                val voice = com.wangzan101.mika.voice.model.VoiceModelEnvironment.get(this@MikaApp)
+                val packs = voice.voicePacks
+                if (packs != null) {
+                    val catalog = voice.voicePackCatalog!!()
+                    packs.cleanup(catalog)
+                    // 上次在提交和写进语音目录之间被杀:文件装着、目录里没有模型,补上
+                    com.wangzan101.mika.voice.ondevice.VoicePackInstaller.restoreInstalled(catalog, packs, voice.catalog)
+                }
+            }.onFailure { Log.w("MikaVoice", "Could not clean voice packs", it) }
         }
         // 界面以外的文字(通知、服务、悬浮胶囊)按 App 语言取
         AppLanguage.applyDefaultLocale(this)

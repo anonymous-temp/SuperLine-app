@@ -8,7 +8,7 @@ import com.superline.core.personal.PersonalPromptContext
 import com.superline.core.personal.PersonalToolRegistry
 import com.superline.core.personal.personalToolProgress
 import com.superline.core.personal.unavailableRead
-import com.wangzan101.mika.core.agent.TokenEstimate
+import com.wangzan101.mika.core.model.TokenEstimate
 import com.wangzan101.mika.core.model.*
 import com.wangzan101.mika.core.personal.PersonalState
 import kotlinx.serialization.json.buildJsonObject

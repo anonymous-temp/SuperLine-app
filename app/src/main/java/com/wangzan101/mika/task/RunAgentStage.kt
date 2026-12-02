@@ -117,7 +117,7 @@ internal suspend fun TaskRun.assembleAgent(a: RunAssembly, m: RunModels, ph: Run
         confirmTimeoutMs = TaskService.CONFIRM_TIMEOUT_MS,
         selfPackage = service.packageName,
         flags = speed,
-        // 只在 lightSteps 打开、轻量模型能调工具且与主模型不是同一份配置时生效
+        // 只在 lightSteps 打开、轻量模型能调工具且与主模型不是同一份配置或同一个模型组时生效
         modelFallbacks = chainModels, modelChainProviderIds = chainProviderIds,
         router = routedLight?.let { ModelRouter(model, it, fallbacks = lightFallbacks) },
         intentJudge = if (provenance.origin == RunOrigin.Ui) light ?: model else null,
@@ -244,7 +244,7 @@ internal suspend fun TaskRun.assembleTakeover(a: RunAssembly, agent: AgentLoop, 
         }
     }
     // 别的任务的接管进出队时,本任务的接管通知要跟着换(排到最前、或后面多了一个)
-    if (parallel) side.launch { service.takeoverQueue.changes.collect { service.refreshNotifications(this@assembleTakeover) } }
+    side.launch { service.takeoverQueue.changes.collect { service.refreshNotifications(this@assembleTakeover) } }
     side.launch {
         combine(handover.stage, handover.problem) { stage, _ -> stage }.collect {
             runState._takeoverStage.value = it

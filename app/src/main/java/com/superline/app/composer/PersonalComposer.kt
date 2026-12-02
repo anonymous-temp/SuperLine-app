@@ -98,6 +98,7 @@ internal fun PersonalComposer(
     onSend: (text: String, consumeDraft: Boolean) -> Unit,
     voice: VoiceSource,
     onPickSpeech: () -> Unit,
+    onOpenVoicePacks: () -> Unit = {},
     onVoiceHolding: (Boolean) -> Unit,
     installation: ManagedInstallation?,
     onNativeAttachment: (Uri, String) -> Boolean,
@@ -332,7 +333,7 @@ internal fun PersonalComposer(
             )
         }
     }
-    hold?.let { VoiceSheetHost(it, onPickSpeech) }
+    hold?.let { VoiceSheetHost(it, onPickSpeech, onOpenVoicePacks) }
 }
 
 /** Half the height of the one-line bar, so both layouts share one corner. */

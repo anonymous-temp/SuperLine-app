@@ -159,6 +159,7 @@ fun PersonalAgentScreen(
     phoneReady: Boolean = true,
     onSetupPhone: () -> Unit = {},
     onVoiceCall: (() -> Unit)? = null,
+    onOpenVoicePacks: () -> Unit = {},
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -442,6 +443,7 @@ fun PersonalAgentScreen(
             onSend = ::send,
             voice = voice,
             onPickSpeech = onPickSpeech,
+            onOpenVoicePacks = onOpenVoicePacks,
             onVoiceHolding = { voiceHolding = it },
             installation = installation,
             onNativeAttachment = { uri, caption ->

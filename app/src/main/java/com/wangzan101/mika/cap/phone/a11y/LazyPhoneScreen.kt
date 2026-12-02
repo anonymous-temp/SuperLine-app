@@ -33,6 +33,8 @@ class LazyPhoneScreen(
     private val listApps: suspend () -> List<Pair<String, String>>,
     private val appCopies: suspend () -> List<AppCopy> = { emptyList() },
     override val canShareAudio: Boolean = false,
+    override val canShareImage: Boolean = false,
+    override val canShareVideo: Boolean = false,
     private val calendarBulkWriter: (suspend (List<SystemAction.AddCalendarEvent>) -> SystemActionResult)? = null,
     private val acquire: suspend () -> ScreenPort,
 ) : ScreenPort {
@@ -74,6 +76,10 @@ class LazyPhoneScreen(
     override suspend fun shareText(packageName: String, text: String): ActionResult = built()?.shareText(packageName, text) ?: unavailable()
     override suspend fun shareAudio(packageName: String, path: String, text: String?): ActionResult =
         built()?.shareAudio(packageName, path, text) ?: unavailable()
+    override suspend fun shareImage(packageName: String, path: String, text: String?): ActionResult =
+        built()?.shareImage(packageName, path, text) ?: unavailable()
+    override suspend fun shareVideo(packageName: String, path: String, text: String?): ActionResult =
+        built()?.shareVideo(packageName, path, text) ?: unavailable()
     override suspend fun systemAction(action: SystemAction): SystemActionResult = built()?.systemAction(action) ?: SystemActionResult(unavailable())
     override suspend fun bulkCalendarInsert(events: List<SystemAction.AddCalendarEvent>): SystemActionResult =
         calendarBulkWriter?.invoke(events)
@@ -127,6 +133,12 @@ class LazyPhoneScreen(
     override suspend fun checkScreen(): ScreenCheck? = port?.checkScreen()
     override suspend fun isProtected() = port?.isProtected() ?: false
     override suspend fun frameGrid() = port?.frameGrid()
+    override suspend fun skipScan(thorough: Boolean, ids: List<String>) = port?.skipScan(thorough, ids)
+    override val splashMemory get() = port?.splashMemory ?: com.wangzan101.mika.core.screen.uistate.SplashMemory.None
+    override suspend fun pageContent(cap: Int) = port?.pageContent(cap)
+    override suspend fun clickSkip(key: Int) = port?.clickSkip(key) ?: false
+    override suspend fun tapSkip(x: Int, y: Int) = port?.tapSkip(x, y) ?: false
+    override fun uiChanges() = port?.uiChanges() ?: kotlinx.coroutines.flow.emptyFlow()
 
     private fun empty() = ScreenSnapshot(snapshotId(), null, emptyList(), width, height, hasWindow = false)
 

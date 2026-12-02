@@ -10,6 +10,7 @@ import com.wangzan101.mika.core.model.ChatModel
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.model.TtsCapabilities
 import com.wangzan101.mika.core.model.TtsRequest
+import com.wangzan101.mika.core.model.usage.ConversationMeter
 import com.wangzan101.mika.frontdesk.deskModel
 import com.wangzan101.mika.settings.VoiceSettings
 import com.wangzan101.mika.i18n.AppLanguage
@@ -28,6 +29,7 @@ import com.wangzan101.mika.voice.model.VoiceModelError
 import com.wangzan101.mika.voice.model.VoiceModelRef
 import com.wangzan101.mika.voice.model.VoiceSelections
 import com.wangzan101.mika.voice.model.adapters.SttHooks
+import com.wangzan101.mika.voice.ondevice.OnDeviceCatalog
 
 /** Which call is asking: the in-app voice call or an AI phone call (which may have its own models). */
 enum class CallUse { InApp, Phone }
@@ -47,11 +49,20 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         CallUse.Phone -> selections.resolvedCallEngine
     }
 
+    /**
+     * 通话听写用哪个模型。手机自带识别听不到通话的声音;本机语音包第一版也不用(出字太慢,
+     * 比如 Whisper 5 秒语音要 4 秒左右),只有它们时得到 [StandardBlocker.NoListenModel]。
+     */
     fun listenRef(use: CallUse): VoiceModelRef? {
-        val shared = (selections.stt as? SttSelection.Model)?.ref?.takeIf { it != SttSelectionController.SYSTEM_STT_REF }
+        val shared = (selections.stt as? SttSelection.Model)?.ref
+            ?.takeIf { it != SttSelectionController.SYSTEM_STT_REF && !OnDeviceCatalog.isOnDevice(it) }
         return when (use) {
             CallUse.InApp -> shared
-            CallUse.Phone -> selections.callStt ?: shared
+            CallUse.Phone -> when (val own = selections.callStt) {
+                null -> shared
+                // AI 电话自己选的是语音包:照实说没有可用的,不悄悄改用语音输入那一个
+                else -> own.takeUnless(OnDeviceCatalog::isOnDevice)
+            }
         }
     }
 
@@ -108,12 +119,14 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         systemVoice: Boolean = false,
         // superline: A provisioned speaker (the server's voice) streams each piece itself and needs no catalog speak model.
         customSpeaker: ((String) -> kotlinx.coroutines.flow.Flow<CascadeVoiceSession.PcmAudioOut>)? = null,
+        meter: ConversationMeter? = null,
     ): CascadeVoiceSession {
         blocker(use, customBrain != null, customListener != null, systemVoice || customSpeaker != null)?.let {
             throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it")
         }
         val listen = customListener ?: listenRef(use)!!.let { ref ->
-            val backups = environment.stt.backupsFor(ref)
+            // 备援链里的本机语音包通话也不用
+            val backups = environment.stt.backupsFor(ref).filterNot(OnDeviceCatalog::isOnDevice)
             val start: (StreamingRecorder) -> SpeechSession = { feed ->
                 environment.stt.start(context, ref, language, SttHooks(recorder = feed), backups)
             }
@@ -132,7 +145,7 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         val system = if (instructions.startsWith(LlmBrain.SPOKEN_STYLE)) instructions else LlmBrain.SPOKEN_STYLE + "\n\n" + instructions
         val brain = customBrain ?: LlmBrain(
             thinkModel() ?: throw VoiceModelError.IncompleteConfig("No chat model"),
-            system, tools, background = background, log = { Log.w(TAG, it) },
+            system, tools, background = background, log = { Log.w(TAG, it) }, recordRequest = use == CallUse.InApp,
         )
         brain.seed(prior)
         val s = selections
@@ -148,6 +161,7 @@ class CascadeEngine(private val context: Context, private val environment: Voice
             silenceMs = s.silenceMs.coerceIn(VoiceSelections.MIN_SILENCE_MS, VoiceSelections.MAX_SILENCE_MS),
             bargeIn = s.bargeIn,
             speakStream = customSpeaker, // superline: see the parameter above
+            meter = meter,
         )
     }
 

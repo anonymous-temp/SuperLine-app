@@ -31,7 +31,7 @@ class MedicalChatAccessTest {
         )
         // superline's chat follows its running task, so that conversation is the current one when the drawer opens from her chat.
         val current = CurrentConversation("handed-running", running = true, title = "存联系人", subtitle = "点击 · 通讯录")
-        val sections = drawerSections(all, current, others = emptyList(), otherTitle = { null }, canSwitch = true, now = 100L, zone = zone)
+        val sections = drawerSections(all, current, others = emptyList(), otherTitle = { null }, now = 100L, zone = zone)
         assertEquals(listOf("handed-running"), sections.running.map { it.id })
         assertTrue(sections.running.single().current)
         assertEquals("点击 · 通讯录", sections.running.single().subtitle)
@@ -40,7 +40,7 @@ class MedicalChatAccessTest {
         assertTrue(sections.recent.all { it.enabled })
         // Running in another conversation while a regular chat is on screen: listed under 进行中, and it can be opened.
         val elsewhere = drawerSections(all, CurrentConversation("regular", false, "附近的川菜", ""), others = listOf("handed-running"),
-            otherTitle = { null }, canSwitch = true, now = 100L, zone = zone)
+            otherTitle = { null }, now = 100L, zone = zone)
         assertEquals(listOf("handed-running"), elsewhere.running.map { it.id })
         assertTrue(elsewhere.running.single().enabled)
         assertEquals(listOf("regular", "handed-done"), elsewhere.recent.map { it.id })

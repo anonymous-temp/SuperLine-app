@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.wangzan101.mika.R
@@ -40,7 +39,6 @@ import com.wangzan101.mika.core.frontdesk.LlmBrain
 import com.wangzan101.mika.core.frontdesk.opening
 import com.wangzan101.mika.frontdesk.DeskRegistry
 import com.wangzan101.mika.i18n.tr
-import com.wangzan101.mika.browser.ui.findActivity
 import com.wangzan101.mika.voice.SpeechSession
 import com.wangzan101.mika.voice.StreamingRecorder
 import com.wangzan101.mika.voice.cascade.CallUse
@@ -48,6 +46,7 @@ import com.wangzan101.mika.voice.cascade.CascadeEngine
 import com.wangzan101.mika.voice.model.CallEngine
 import com.wangzan101.mika.voice.model.VoiceModelEnvironment
 import com.wangzan101.mika.voice.model.VoiceModelError
+import com.wangzan101.mika.voice.ui.MicDenial
 import com.wangzan101.mika.voicecall.AndroidVoiceCallAudio
 import com.wangzan101.mika.voicecall.EndReason
 import com.wangzan101.mika.voicecall.VoiceCallAudioRoute
@@ -328,6 +327,8 @@ class VoiceCallController(
                             customListener = if (personal == null) null else deps.companyListener(),
                             systemVoice = deps.managed,
                             customSpeaker = speaker,
+                            // superline: the managed call's brain is the personal agent; only a standard call meters its conversation.
+                            meter = if (personal == null) deps.meter(conversation) else null,
                         ).also { currentRealtime = it }
                     } catch (e: VoiceModelError) {
                         throw VolcRealtimeException(VolcRealtimeException.Kind.AUTH)
@@ -478,6 +479,8 @@ class VoiceCallDeps(
     val managed: Boolean = false,
     // superline: The managed call's speaker (the server's voice, see ManagedCallSpeech), built once per connection.
     val managedSpeaker: suspend () -> ((String) -> kotlinx.coroutines.flow.Flow<com.wangzan101.mika.voice.cascade.CascadeVoiceSession.PcmAudioOut>)? = { null },
+    /** 对话用量计量器;标准模式通话记入这条对话。 */
+    val meter: (String) -> com.wangzan101.mika.core.model.usage.ConversationMeter? = { null },
 )
 
 // superline: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.
@@ -509,15 +512,10 @@ fun rememberVoiceCallController(deps: VoiceCallDeps): VoiceCallController {
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             },
             micPermanentlyDenied = {
-                val activity = context.findActivity()
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED &&
-                    context.getSharedPreferences("voice_call", 0).getBoolean("mic_denied", false) &&
-                    activity != null &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+                    MicDenial.Call.blocked(context)
             },
-            markMicDenied = {
-                context.getSharedPreferences("voice_call", 0).edit().putBoolean("mic_denied", true).apply()
-            },
+            markMicDenied = { MicDenial.Call.record(context, denied = true) },
         )
     }
 }

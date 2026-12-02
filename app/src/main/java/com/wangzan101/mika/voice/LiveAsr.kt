@@ -2,37 +2,17 @@ package com.wangzan101.mika.voice
 
 import com.wangzan101.mika.core.model.ModelError
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 
 /**
  * 文字控制帧 + 二进制 PCM 音频的流式识别(自建 Fun-ASR、百炼实时识别)。
- * 各家只在 [LiveAsrProtocol] 里不同:开场发什么、收尾发什么、怎么读服务端的消息;连接、上传、等终结果都在这里。
+ * 各家只在 [LiveAsrProtocol] 里不同:开场发什么、收尾发什么、怎么读服务端的消息;连接、上传、等终结果在 [StreamingAsrSession]。
  */
 internal interface LiveAsrProtocol {
     /** 连上后先发的文字消息;发完等 [LiveAsrUpdate.Started] 才开始送音频。 */
@@ -80,8 +60,8 @@ internal interface LiveAsrSocket {
     fun closeGracefully(reason: String) = close()
 }
 
-/** 独立的 OkHttp WebSocket:不跟随重定向(凭据只发往填的那个地址),读不设超时(说话时可能很久没有结果)。 */
-internal class LiveAsrTransport(private val client: OkHttpClient = http) {
+/** 文字控制帧 + 二进制音频的识别连接;服务端的二进制消息按 UTF-8 文字读。 */
+internal class LiveAsrTransport(private val client: OkHttpClient = streamingAsrHttp) {
     // superline: Optional diagnostics for the managed voice connection.
     suspend fun connect(
         url: String,
@@ -89,67 +69,20 @@ internal class LiveAsrTransport(private val client: OkHttpClient = http) {
         debug: ((String) -> Unit)? = null,
     ): LiveAsrSocket {
         debug?.invoke("connect")
-        val ready = CompletableDeferred<Unit>()
-        val messages = Channel<String>(64)
-        val closing = AtomicBoolean()
         val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                debug?.invoke("connected http_code=${response.code}")
-                ready.complete(Unit)
-            }
-            override fun onMessage(webSocket: WebSocket, text: String) { offer(webSocket, text) }
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { offer(webSocket, bytes.utf8()) }
-            private fun offer(webSocket: WebSocket, text: String) {
-                if (closing.get()) return
-                if (text.length > MAX_MESSAGE || messages.trySend(text).isFailure && !closing.get()) {
-                    messages.close(IOException("ASR response buffer exceeded")); webSocket.cancel()
-                }
-            }
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                debug?.invoke("peer closing code=$code")
-                messages.close(); webSocket.close(code, null)
-            }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { messages.close() }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                debug?.invoke("connection failure http_code=${response?.code}")
-                val error = when (response?.code) {
-                    401, 403 -> ModelError.Auth()
-                    429 -> ModelError.RateLimited(null)
-                    else -> ModelError.Network()
-                }
-                response?.close()
-                ready.completeExceptionally(error)
-                messages.close(error)
-            }
-        })
-        try { ready.await() } catch (e: Throwable) { socket.cancel(); messages.cancel(); throw e }
+        val socket = openAsrWebSocket(client, request, 64, fromText = { it }, fromBytes = { it.utf8() }, size = String::length, debug = debug)
         return object : LiveAsrSocket {
-            override val incoming = messages
-            override fun sendText(text: String) { if (!socket.send(text)) throw IOException("ASR send failed") }
-            override fun sendAudio(pcm: ByteArray) {
-                if (socket.queueSize() > MAX_QUEUE || !socket.send(pcm.toByteString())) throw IOException("ASR send failed")
-            }
+            override val incoming = socket.incoming
+            override fun sendText(text: String) = socket.sendText(text)
+            override fun sendAudio(pcm: ByteArray) = socket.sendBinary(pcm)
             override fun close() {
                 debug?.invoke("transport closed")
-                socket.cancel()
-                messages.cancel()
+                socket.close()
             }
             override fun closeGracefully(reason: String) {
-                closing.set(true)
-                if (socket.close(1000, reason)) debug?.invoke("local closing code=1000")
-                else socket.cancel()
-                messages.cancel()
+                if (socket.closeGracefully(reason)) debug?.invoke("local closing code=1000")
             }
         }
-    }
-
-    companion object {
-        private const val MAX_MESSAGE = 1024 * 1024
-        private const val MAX_QUEUE = 256 * 1024L
-        private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false)
-            .retryOnConnectionFailure(false).build()
     }
 }
 
@@ -178,201 +111,97 @@ internal fun joinAsr(parts: List<String>): String = parts.filter(String::isNotEm
     if (acc.isNotEmpty() && acc.last().isLetterOrDigit() && acc.last().code < 128 && s.first().isLetterOrDigit() && s.first().code < 128) "$acc $s" else acc + s
 }
 
-/** 小端 PCM16。 */
-internal fun pcmBytes(pcm: ShortArray, size: Int = pcm.size): ByteArray {
-    val data = ByteBuffer.allocate(size * 2).order(ByteOrder.LITTLE_ENDIAN)
-    for (i in 0 until size) data.putShort(pcm[i])
-    return data.array()
-}
-
-/**
- * 一次按住说话:录音和上传、收结果同时进行;松开后送完剩下的音频和收尾消息,等服务端说结束才给 Final。
- * 断开、超时都算失败,不把没收完的中间结果当最终文字交出去(交出去的字会接着发给模型)。
- * 按住多久都行([unlimited]):只有连接、等开始、等终结果各有时限,整次会话不设上限。
- */
+/** 边说边转的一次按住说话,由 [StreamingAsrSession] 跑;按住多久都行(边说边传、不攒整段录音)。 */
 internal class LiveSpeech(
-    private val recorder: StreamingRecorder,
-    private val protocol: LiveAsrProtocol,
-    private val connect: suspend () -> LiveAsrSocket,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val connectTimeoutMs: Long = 10_000,
-    private val finalTimeoutMs: Long = protocol.finalTimeoutMs,
-    private val packetSamples: Int = PACKET_SAMPLES,
-) : SpeechSession {
-    private val out = SessionEvents()
-    override val events: Flow<SpeechEvent> = out.flow
-    override val live = true
-    // 边说边传、不攒整段录音:按住多久都行
-    override val unlimited = true
-    private var work: Job? = null
-    private var levels: Job? = null
-    private var stopping: Job? = null
-    private var released = false
-    // superline: Serialize the company stop/audio frames with explicit cancel.
-    override val finishShortCapture get() = protocol.finishAfterStop
-    private var activeSocket: LiveAsrSocket? = null
-    private var gracefulCancel = false
-
-    init {
-        if (!recorder.start()) out.finish(SpeechEvent.Failed(SpeechFailure.MicUnavailable))
-        else {
-            levels = scope.launch { recorder.level.collect { out.send(SpeechEvent.Level(it)) } }
-            work = scope.launch { runSession() }
-        }
-    }
-
-    private suspend fun runSession() {
-        var socket: LiveAsrSocket? = null
-        var text = LiveAsrUpdate.Text("", "")
-        var completed = false
-        fun fail(why: SpeechFailure) {
-            val preview = if (protocol.finishAfterStop) text.tail else ""
-            out.finish(SpeechEvent.Failed(why, preview))
-        }
-        val incomplete = if (protocol.finishAfterStop) SpeechFailure.Incomplete else SpeechFailure.Network
-        try {
-            val connection = withTimeout(connectTimeoutMs) { connect().also { socket = it } }
-            synchronized(this) {
-                if (out.cancelled) return
-                protocol.opening().forEach(connection::sendText)
-                activeSocket = connection
-            }
-            // Audio collected during the handshake stays in the recorder queue.
-            withTimeout(connectTimeoutMs) {
-                while (true) {
-                    when (val update = protocol.read(connection.incoming.receiveCatching().let {
-                        it.getOrNull() ?: throw (it.exceptionOrNull() ?: IOException("ASR closed before start"))
-                    })) {
-                        LiveAsrUpdate.Started -> break
-                        is LiveAsrUpdate.Text -> text = update
-                        is LiveAsrUpdate.Ended -> throw IOException("ASR ended before start")
-                        LiveAsrUpdate.None -> Unit
-                    }
-                }
-            }
-            coroutineScope {
-                var stopSent = false
-                val result = async {
-                    for (message in connection.incoming) {
-                        when (val update = protocol.read(message)) {
-                            is LiveAsrUpdate.Text -> if (update != text) {
-                                text = update
-                                if (protocol.finishAfterStop || update.stable.isNotEmpty() || update.tail.isNotEmpty()) {
-                                    out.send(SpeechEvent.Partial(update.stable, update.tail))
-                                }
-                            }
-                            is LiveAsrUpdate.Ended -> {
-                                if (protocol.finishAfterStop && !synchronized(this@LiveSpeech) { stopSent }) continue
-                                val final = update.text ?: joinAsr(listOf(text.stable, text.tail))
-                                return@async if (protocol.finishAfterStop) final else final.trim()
-                            }
-                            LiveAsrUpdate.Started, LiveAsrUpdate.None -> Unit
-                        }
-                    }
-                    throw IOException("ASR closed before final result")
-                }
-                val audioEnded = CompletableDeferred<Unit>()
-                val sender = launch {
-                    val buffer = ShortArray(packetSamples)
-                    var size = 0
-                    var next = 0L
-                    suspend fun send(count: Int) {
-                        val wait = next - System.nanoTime()
-                        if (wait > 0) delay((wait + 999_999) / 1_000_000)
-                        synchronized(this@LiveSpeech) {
-                            if (!out.cancelled) connection.sendAudio(pcmBytes(buffer, count))
-                        }
-                        next = System.nanoTime() + protocol.packetGapMs * 1_000_000
-                    }
-                    for (chunk in recorder.chunks) {
-                        var offset = 0
-                        while (offset < chunk.size) {
-                            val count = minOf(buffer.size - size, chunk.size - offset)
-                            chunk.copyInto(buffer, size, offset, offset + count)
-                            size += count
-                            offset += count
-                            if (size == buffer.size) {
-                                send(size)
-                                size = 0
-                            }
-                        }
-                    }
-                    if (size > 0) send(size)
-                    synchronized(this@LiveSpeech) {
-                        if (!out.cancelled) {
-                            protocol.closing().forEach(connection::sendText)
-                            stopSent = true
-                        }
-                    }
-                    audioEnded.complete(Unit)
-                }
-                try {
-                    val finalText = select<String> {
-                        if (!protocol.finishAfterStop) result.onAwait { it }
-                        audioEnded.onAwait { withTimeout(finalTimeoutMs) { result.await() } }
-                    }
-                    completed = out.finish(SpeechEvent.Final(finalText, verbatim = protocol.finishAfterStop))
-                } finally {
-                    sender.cancelAndJoin()
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            fail(incomplete)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: LiveAsrError) {
-            val why = if (protocol.finishAfterStop) SpeechFailure.ServiceError else
-                SpeechFailure.Provider(if (e.auth) ModelError.Auth() else ModelError.BadResponse("ASR error ${e.code}"))
-            fail(why)
-        } catch (e: ModelError) {
-            fail(if (protocol.finishAfterStop) incomplete else SpeechFailure.Provider(e))
-        } catch (e: IOException) {
-            fail(incomplete)
-        } catch (_: Exception) {
-            fail(if (protocol.finishAfterStop) SpeechFailure.ServiceError else
-                SpeechFailure.Provider(ModelError.BadResponse("Invalid ASR response")))
-        } finally {
-            synchronized(this) {
-                if (activeSocket === socket) activeSocket = null
-                if (!gracefulCancel) {
-                    if (completed && protocol.finishAfterStop) socket?.closeGracefully("complete") else socket?.close()
-                }
-            }
-            levels?.cancel()
-            recorder.cancel()
-        }
-    }
-
-    @Synchronized override fun release() {
-        if (released || out.finished || out.cancelled) return
-        released = true
-        out.send(SpeechEvent.Converting)
-        levels?.cancel()
-        stopping = scope.launch { recorder.stop() }
-    }
-
-    override fun cancel() = cancel(explicit = true)
-    override fun abandon() = cancel(explicit = false)
-
-    @Synchronized private fun cancel(explicit: Boolean) {
-        if (!out.cancel() || out.finished) return
-        if (explicit) activeSocket?.let { connection ->
-            val frames = protocol.cancelling()
-            if (frames.isNotEmpty() && runCatching { frames.forEach(connection::sendText) }.isSuccess) {
-                connection.closeGracefully("cancelled")
-                gracefulCancel = true
-            }
-        }
-        work?.cancel()
-        levels?.cancel()
-        stopping?.cancel()
-        recorder.cancel()
-    }
-
+    recorder: StreamingRecorder,
+    protocol: LiveAsrProtocol,
+    connect: suspend () -> LiveAsrSocket,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    connectTimeoutMs: Long = 10_000,
+    // superline: The protocol says how long its final result may take.
+    finalTimeoutMs: Long = protocol.finalTimeoutMs,
+    packetSamples: Int = PACKET_SAMPLES,
+) : SpeechSession by StreamingAsrSession(
+    recorder, LiveAsrStream(protocol, connect, packetSamples), scope, connectTimeoutMs, finalTimeoutMs, unlimited = true,
+) {
     companion object {
         /** 100 ms 一包(16 kHz 单声道)。 */
         const val PACKET_SAMPLES = 1600
     }
+}
+
+/** [LiveAsrProtocol] 接到会话上:开场、收尾发文字,音频按二进制送,结果是整份替换的全文。 */
+private class LiveAsrStream(
+    private val protocol: LiveAsrProtocol,
+    private val connector: suspend () -> LiveAsrSocket,
+    override val packetSamples: Int,
+) : AsrStream {
+    private var socket: LiveAsrSocket? = null
+    private var text = LiveAsrUpdate.Text("", "")
+    // superline: A finish-after-stop service's end of recognition counts only once the stop has been sent.
+    @Volatile private var stopSent = false
+    override val packetGapMs get() = protocol.packetGapMs
+    override val invalidResponse = "Invalid ASR response"
+    override val finishAfterStop get() = protocol.finishAfterStop
+    override val preview get() = text.tail
+
+    override fun serviceError(e: Exception): ModelError? =
+        (e as? LiveAsrError)?.let { if (it.auth) ModelError.Auth() else ModelError.BadResponse("ASR error ${it.code}") }
+
+    override suspend fun connect() { socket = connector() }
+    override fun open() { protocol.opening().forEach(socket!!::sendText) }
+
+    override suspend fun awaitStart(partial: (String, String) -> Unit): String? {
+        while (true) {
+            // superline: A socket closed before the start is a dropped connection, not an unreadable reply.
+            val message = socket!!.incoming.receiveCatching().let {
+                it.getOrNull() ?: throw (it.exceptionOrNull() ?: IOException("ASR closed before start"))
+            }
+            when (val u = protocol.read(message)) {
+                LiveAsrUpdate.Started -> return null
+                is LiveAsrUpdate.Text -> text = u
+                is LiveAsrUpdate.Ended -> throw IOException("ASR ended before start")
+                LiveAsrUpdate.None -> Unit
+            }
+        }
+    }
+
+    override suspend fun awaitFinal(partial: (String, String) -> Unit): String {
+        for (message in socket!!.incoming) {
+            when (val u = protocol.read(message)) {
+                is LiveAsrUpdate.Text -> if (u != text) {
+                    text = u
+                    // superline: A replacement may empty the managed service's text; the draft follows it.
+                    if (protocol.finishAfterStop || u.stable.isNotEmpty() || u.tail.isNotEmpty()) partial(u.stable, u.tail)
+                }
+                is LiveAsrUpdate.Ended -> {
+                    if (protocol.finishAfterStop && !stopSent) continue
+                    val final = u.text ?: joinAsr(listOf(text.stable, text.tail))
+                    return if (protocol.finishAfterStop) final else final.trim()
+                }
+                LiveAsrUpdate.Started, LiveAsrUpdate.None -> Unit
+            }
+        }
+        throw IOException("ASR closed before final result")
+    }
+
+    override fun sendAudio(pcm: ShortArray, count: Int, last: Boolean) = socket!!.sendAudio(Pcm16.toBytes(pcm, count))
+    override fun endAudio() {
+        protocol.closing().forEach(socket!!::sendText)
+        stopSent = true
+    }
+    override fun close() { socket?.close() }
+
+    // superline: Only an explicit cancellation tells the service; the socket then closes after the cancel frame.
+    override fun cancel(): Boolean {
+        val connection = socket ?: return false
+        val frames = protocol.cancelling()
+        if (frames.isEmpty() || runCatching { frames.forEach(connection::sendText) }.isFailure) return false
+        connection.closeGracefully("cancelled")
+        return true
+    }
+
+    override fun closeAfterFinal() { socket?.closeGracefully("complete") }
 }
 
 /**

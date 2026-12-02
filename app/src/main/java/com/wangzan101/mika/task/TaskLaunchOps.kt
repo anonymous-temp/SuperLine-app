@@ -65,7 +65,7 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     provenance: RunProvenance = RunProvenance(), triggerKey: String? = null,
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null, messageId: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, triggerCondition: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null, delegated: Boolean = false) {
+    brief: String? = null, preauthorizedCallNumber: String? = null, delegated: Boolean = false) {
     if (pausedBlocks()) {
         finishPausedStart(provenance, triggerKey, mcpExternalId, workflowAttemptId, channelPeer, channelMessageId, followUp = null)
         return
@@ -77,7 +77,6 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
         }
         return
     }
-    parallel = FeatureFlags.get(this).speedFlags().parallelTasks
     // 同一对话里正在执行或排队的任务收到新原话时，交给它的 Inbox。
     requestedConversation?.let(center::byConversation)?.let { existing ->
         if (provenance.origin == RunOrigin.Ui) {
@@ -102,7 +101,7 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     }
     startNew(newGoal, requestedConversation, provenance, triggerKey, triggerActionGoal, triggerThreadId, mcpExternalId,
         triggerCondition = triggerCondition, channelPeer = channelPeer, channelMessageId = channelMessageId, workflowAttemptId = workflowAttemptId,
-        brief = brief, delegated = delegated)
+        brief = brief, preauthorizedCallNumber = preauthorizedCallNumber, delegated = delegated)
 }
 
 /**
@@ -114,7 +113,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null,
     followUp: QueuedFollowUp? = null, triggerCondition: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null, delegated: Boolean = false) {
+    brief: String? = null, preauthorizedCallNumber: String? = null, delegated: Boolean = false) {
     // superline: Credential-shaped strings are removed before a task or queue item is stored.
     val newGoal = safeConfirmationText(rawGoal)
     if (pausedBlocks()) {
@@ -129,9 +128,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
         }
         return
     }
-    parallel = FeatureFlags.get(this).speedFlags().parallelTasks
-    // 别的对话的任务正在跑、并行关着(或已到上限)时不丢:登记处让它排在后面,那个任务收尾时放出来。
-    // 对话页先等服务空下来再交过来,但查完到交到之间别处(定时、电脑)可能先开始了一个,这里同样排上
+    // 任务总数到了上限时不丢:登记处让它排在后面,有任务收尾时放出来。
     val store = ConversationStore.shared(this)
     val conversationId = requestedConversation ?: store.newConversation()
     // 定时和电脑交来的任务不丢:这个对话还有任务时排在它后面
@@ -148,6 +145,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             r.run.triggerActionGoal = triggerActionGoal?.let(::safeConfirmationText)
             r.run.triggerCondition = triggerCondition?.let(::safeConfirmationText)
             r.run.triggerThreadId = triggerThreadId
+            r.run.preauthorizedCallNumber = preauthorizedCallNumber
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(r.run.key))?.let {
                 center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
             }
@@ -179,6 +177,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             run.triggerActionGoal = triggerActionGoal?.let(::safeConfirmationText)
             run.triggerCondition = triggerCondition?.let(::safeConfirmationText)
             run.triggerThreadId = triggerThreadId
+            run.preauthorizedCallNumber = preauthorizedCallNumber
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(run.key))?.let {
                 center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
             }
