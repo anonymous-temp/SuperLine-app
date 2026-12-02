@@ -934,7 +934,10 @@ private fun MikaRoot(
                     val updateBackdrop = if (readyRelease != null) rememberGlassBackdrop() else null
                     // superline: superline's chat shows the running handed-off task's steps and small window, as a task chat does.
                     val liveTask = if (medical && nav.current == Route.Personal) liveDelegatedTask(medicalTasks) else null
-                    FollowDelegatedTask(app.chat, liveTask?.conversationId)
+                    // superline: A cloud step has no run on this phone to follow; its row and window come from the server.
+                    FollowDelegatedTask(app.chat, liveTask?.takeIf { it.cloudErrand == null }?.conversationId)
+                    val cloudTask = liveTask?.takeIf { it.cloudErrand != null }
+                    val cloudErrands = app.managedInstallation.cloudErrands
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (route == Route.Personal) androidx.compose.runtime.key(medical) { PersonalAgentScreen(
                             runtime = app.personal,
@@ -973,11 +976,17 @@ private fun MikaRoot(
                                 }
                             },
                             taskProgress = if (medical) ({ task ->
-                                DelegatedTaskSteps(app.chat, task, MikaTheme.reduceMotion) { id -> runId = id; nav.push(Route.Run) }
+                                // superline: A cloud step's steps come from the server.
+                                if (task.cloudErrand != null && cloudErrands != null)
+                                    com.superline.app.cloud.CloudErrandSteps(cloudErrands, task, MikaTheme.reduceMotion)
+                                else DelegatedTaskSteps(app.chat, task, MikaTheme.reduceMotion) { id -> runId = id; nav.push(Route.Run) }
                             }) else null,
                             livePipShown = chatUi.pip.visible && medicalTasks.any { it.conversationId == chatUi.conversationId },
                         )
-                            if (medical) DelegatedTaskPip(
+                            // superline: The small window shows whichever screen works on the step: the cloud phone's here.
+                            if (medical && cloudTask != null && cloudErrands != null)
+                                com.superline.app.cloud.CloudErrandPip(cloudErrands, cloudTask, MikaTheme.reduceMotion)
+                            else if (medical) DelegatedTaskPip(
                                 chat = app.chat,
                                 tasks = medicalTasks,
                                 frames = app.taskState.frames,

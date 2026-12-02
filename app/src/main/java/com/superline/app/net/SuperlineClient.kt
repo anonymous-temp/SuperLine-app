@@ -203,6 +203,9 @@ class SuperlineClient(
             voice = root.optional<ManagedVoice>("voice"),
             documents = documents,
             apiBase = (root["api_base"] as? JsonPrimitive)?.stringOrNull(),
+            // superline: A malformed block reads as absent: the 1.0.5 behaviour (no cloud, no executor mode).
+            executor = runCatching { root.optional<com.superline.app.bootstrap.ExecutorConfig>("executor") }.getOrNull(),
+            cloudErrands = runCatching { root.optional<com.superline.app.bootstrap.CloudErrandsConfig>("cloud_errands") }.getOrNull(),
         ).also { serverDateListener?.invoke(clock) }
     }
 
@@ -270,6 +273,103 @@ class SuperlineClient(
     }
 
     internal fun resetInboxConnections() = inboxHttp.connectionPool.evictAll()
+
+    // ---------- superline: cloud errands (server: docs/design/cloud-local-phones.md, docs/contracts/08-app-and-web.md "Cloud errands") ----------
+
+    /**
+     * Long-polls (a step's progress, its frames, the executor's control) wait up to 20 s on the server. They go over their
+     * own pool with the inbox's timeouts; frames are JPEG bodies, so a plain HTTP long-poll needs nothing the client does
+     * not already do (no WebSocket, nothing new in the entry's proxy).
+     */
+    private val pollHttp = direct.newBuilder().connectionPool(ConnectionPool()).retryOnConnectionFailure(false)
+        .callTimeout(35, TimeUnit.SECONDS).readTimeout(32, TimeUnit.SECONDS).build()
+
+    /** A new cloud step, or the one [requestId] already started; null when the server cannot take it on the cloud now. */
+    internal suspend fun startErrand(requestId: String, goal: String, title: String): JsonObject? = try {
+        post("/app/v1/errands", buildJsonObject {
+            put("request_id", requestId)
+            put("goal", goal)
+            put("title", title)
+        })
+    } catch (e: SuperlineHttpError) {
+        if (e.status in setOf(403, 404, 429, 503)) null else throw e
+    }
+
+    internal suspend fun errand(id: String, after: Long, status: String?, wait: Int): JsonObject {
+        val path = errandPath(id, "")
+        val url = request(path).build().url.newBuilder().addQueryParameter("after", after.toString())
+            .addQueryParameter("wait", wait.coerceIn(0, 20).toString())
+            .apply { status?.let { addQueryParameter("status", it) } }.build()
+        return pollHttp.newCall(request(path).url(url).build()).read(::jsonBody)
+    }
+
+    internal suspend fun stopErrand(id: String): JsonObject = post(errandPath(id, "/stop"), buildJsonObject {})
+
+    internal suspend fun watchErrand(id: String, watching: Boolean) {
+        post(errandPath(id, "/watch"), buildJsonObject { put("watching", watching) })
+    }
+
+    /** The cloud phone's newest frame after [after]: its number and JPEG bytes, or null when none came within [wait] s. */
+    internal suspend fun errandFrame(id: String, after: Long, wait: Int): Pair<Long, ByteArray>? {
+        val path = errandPath(id, "/frame")
+        val url = request(path).build().url.newBuilder().addQueryParameter("after", after.toString())
+            .addQueryParameter("wait", wait.coerceIn(0, 10).toString()).build()
+        return pollHttp.newCall(request(path).url(url).header("Accept", "image/jpeg").build()).read { response ->
+            if (response.code == 204) null
+            else {
+                val seq = response.header("X-Frame-Seq")?.toLongOrNull()?.takeIf { it > 0 } ?: throw IOException("Invalid frame")
+                seq to responseBytes(response, FRAME_MAX_BYTES)
+            }
+        }
+    }
+
+    /** Executor mode: the inbox as raw JSON; [com.superline.core.cloud.ExecutorInbox] reads the rows it acts on. */
+    internal suspend fun executorInbox(since: Long): JsonObject {
+        require(since >= 0)
+        val request = request("/app/v1/inbox")
+        val url = request.build().url.newBuilder()
+            .addQueryParameter("since", since.toString()).addQueryParameter("wait", "25").build()
+        return inboxHttp.newCall(request.url(url).build()).read(::jsonBody)
+    }
+
+    internal suspend fun claimStep(id: String): JsonObject = post(stepPath(id, "/start"), buildJsonObject {})
+
+    internal suspend fun stepControl(id: String, watching: Boolean, wait: Int): JsonObject {
+        val path = stepPath(id, "/control")
+        val url = request(path).build().url.newBuilder().addQueryParameter("watching", if (watching) "1" else "0")
+            .addQueryParameter("wait", wait.coerceIn(0, 20).toString()).build()
+        return pollHttp.newCall(request(path).url(url).build()).read(::jsonBody)
+    }
+
+    internal suspend fun stepEvents(id: String, titles: List<String>): JsonObject = post(stepPath(id, "/events"), buildJsonObject {
+        put("events", JsonArray(titles.take(20).map { title -> buildJsonObject { put("title", title) } }))
+    })
+
+    internal suspend fun stepFrame(id: String, jpeg: ByteArray): JsonObject {
+        require(jpeg.size <= FRAME_MAX_BYTES)
+        val path = stepPath(id, "/frame")
+        return apiHttp.newCall(request(path).post(jpeg.toRequestBody("image/jpeg".toMediaType())).build()).read(::jsonBody)
+    }
+
+    internal suspend fun finishStep(id: String, body: JsonObject) {
+        post(stepPath(id, "/finish"), body)
+    }
+
+    private fun errandPath(id: String, suffix: String): String {
+        require(com.superline.core.cloud.CLOUD_ERRAND_ID.matches(id))
+        return "/app/v1/errands/$id$suffix"
+    }
+
+    private fun stepPath(id: String, suffix: String): String {
+        require(com.superline.core.cloud.CLOUD_ERRAND_ID.matches(id))
+        return "/app/v1/executor/steps/$id$suffix"
+    }
+
+    private fun responseBytes(response: Response, maxBytes: Long): ByteArray {
+        val source = response.body?.source() ?: return ByteArray(0)
+        if (source.request(maxBytes + 1)) throw IOException("API response too large")
+        return source.readByteArray()
+    }
 
     suspend fun ackInbox(id: Long) {
         require(id > 0)
@@ -522,6 +622,8 @@ class SuperlineClient(
             runCatching { ServerDate(today ?: java.time.OffsetDateTime.parse(it).toLocalDate().toString(), it) }.getOrNull()
         }
         private const val MAX_GREETING_LENGTH = 200
+        /** superline: The largest cloud phone frame either way (the server takes 256 KB). */
+        const val FRAME_MAX_BYTES = 256 * 1024L
         // Recognition (OCR and structuring) can take well over a minute; the server keeps working after the app gives up.
         const val UPLOAD_TIMEOUT_SECONDS = 120L
 

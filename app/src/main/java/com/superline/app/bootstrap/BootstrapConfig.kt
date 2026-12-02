@@ -19,6 +19,10 @@ data class BootstrapConfig(
     val voice: ManagedVoice? = null,
     val documents: ManagedDocuments? = null,
     val apiBase: String? = null,
+    // superline: Cloud errands (docs/design/cloud-local-phones.md). `executor` is set by the server for a cloud phone's
+    // service account only (never by the person); `cloudErrands` offers the cloud to a person's build.
+    val executor: ExecutorConfig? = null,
+    val cloudErrands: CloudErrandsConfig? = null,
 ) {
     @Serializable data class Patient(val id: String, val alias: String)
     @Serializable data class Assistant(val personaPrompt: String, val greeting: String? = null)
@@ -32,6 +36,21 @@ data class BootstrapConfig(
     internal fun openingGreeting(): String = assistant.greeting
         ?: "${patient.alias}，我是 SuperLine。今天感觉怎么样？"
 }
+
+/** superline: This installation is a cloud phone executor; [frame] is how its screen is sent while someone watches. */
+@Serializable data class ExecutorConfig(
+    val label: String = "",
+    val frame: Frame = Frame(),
+) {
+    @Serializable data class Frame(
+        @kotlinx.serialization.SerialName("interval_ms") val intervalMs: Long = 1000,
+        @kotlinx.serialization.SerialName("max_edge") val maxEdge: Int = 480,
+        val quality: Int = 50,
+    )
+}
+
+/** superline: The server offers cloud errands to this build. */
+@Serializable data class CloudErrandsConfig(val enabled: Boolean = false)
 
 @Serializable
 data class ServerDate(

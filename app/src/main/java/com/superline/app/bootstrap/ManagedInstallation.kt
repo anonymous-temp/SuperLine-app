@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import com.superline.app.cloud.cloudErrandApi
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
@@ -134,6 +136,12 @@ class ManagedInstallation(private val app: MikaApp) {
                     bootstrap.state.first { it != state }
                 }
                 if (changed == null) bootstrap.periodicCheck()
+            }
+        }
+        // superline: Executor mode runs while the server's bootstrap marks this installation as a cloud phone executor.
+        managedScope.launch {
+            bootstrap.state.map { (it as? BootstrapState.Ready)?.config?.executor }.distinctUntilChanged().collectLatest { executor ->
+                if (executor != null) cloudExecutor?.run(executor)
             }
         }
         managedScope.launch {
@@ -302,6 +310,17 @@ class ManagedInstallation(private val app: MikaApp) {
     private val managedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO +
         com.superline.app.diag.CrashReports.handler("managed"))
     private var cardCache: com.superline.app.cards.CardRepository? = null
+
+    // superline: Cloud errands (docs/design/cloud-local-phones.md): the person's side (offered by the server's bootstrap to
+    // this build, never on an executor), and executor mode on a cloud phone.
+    internal val cloudErrands by lazy {
+        client?.let { api ->
+            com.superline.app.cloud.CloudErrands(api.cloudErrandApi(), {
+                config?.let { it.executor == null && it.cloudErrands?.enabled == true } == true
+            }, managedScope)
+        }
+    }
+    private val cloudExecutor by lazy { client?.let { com.superline.app.cloud.CloudExecutor(app, it, prefs) } }
 
     @Synchronized internal fun cards(): com.superline.app.cards.CardRepository? {
         val session = medicalSession()

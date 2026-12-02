@@ -131,8 +131,8 @@ internal fun DelegatedTaskPip(
     val frame = live ?: lastFrame.takeIf { ui.pip.visible && ui.pip.mode == PipMode.Done }
     val density = LocalDensity.current
     // superline's header (portrait and status line) and the composer stay uncovered.
-    val top = WindowInsets.statusBars.getTop(density) + with(density) { HEADER_HEIGHT.toPx() }
-    val bottom = WindowInsets.navigationBars.getBottom(density) + with(density) { COMPOSER_HEIGHT.toPx() }
+    val top = WindowInsets.statusBars.getTop(density) + with(density) { DELEGATED_PIP_HEADER_HEIGHT.toPx() }
+    val bottom = WindowInsets.navigationBars.getBottom(density) + with(density) { DELEGATED_PIP_COMPOSER_HEIGHT.toPx() }
     AgentPip(
         pip = ui.pip,
         frame = frame,
@@ -155,5 +155,6 @@ internal fun DelegatedTaskPip(
     )
 }
 
-private val HEADER_HEIGHT = 128.dp
-private val COMPOSER_HEIGHT = 92.dp
+// superline: Shared with the cloud step's small window (com.superline.app.cloud.CloudErrandPip).
+internal val DELEGATED_PIP_HEADER_HEIGHT = 128.dp
+internal val DELEGATED_PIP_COMPOSER_HEIGHT = 92.dp
