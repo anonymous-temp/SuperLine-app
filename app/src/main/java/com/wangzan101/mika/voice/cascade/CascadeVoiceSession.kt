@@ -60,6 +60,8 @@ class CascadeVoiceSession internal constructor(
     private val aheadMs: Long = 5_000,
     private val chunkMs: Int = 100,
     private val maxFailures: Int = 3,
+    // superline: A speaker that delivers each piece as a stream of audio (the managed server voice); see [playStreamed].
+    private val speakStream: ((String) -> Flow<PcmAudioOut>)? = null,
 ) : CallRealtimeSession {
     /** Synthesized speech: 16-bit mono PCM at [sampleRate]. */
     class PcmAudioOut(val pcm: ByteArray, val sampleRate: Int)
@@ -400,6 +402,8 @@ class CascadeVoiceSession internal constructor(
     }
 
     private suspend fun play(pieces: Channel<String>) {
+        // superline: a streaming speaker takes its own loop; the loop below stays as upstream wrote it.
+        speakStream?.let { return playStreamed(pieces, it) }
         var started = false
         for (piece in pieces) {
             val audio = try {
@@ -429,6 +433,53 @@ class CascadeVoiceSession internal constructor(
                 audibleUntil = maxOf(audibleUntil, now) + bytes.size * 1000L / (OUTPUT_RATE * 2)
                 emit(VolcRealtimeEvent.Audio(bytes))
             }
+        }
+        if (started) {
+            emit(VolcRealtimeEvent.AssistantTextEnded)
+            emit(VolcRealtimeEvent.AssistantAudioEnded)
+        }
+    }
+
+    /**
+     * superline: [play] for a speaker that streams: a piece is sent, paced the same way, as its audio arrives, so it
+     * starts sounding after its first chunk instead of after the whole piece is synthesized. Its words are shown with
+     * its first audio. A piece that fails part way keeps what was already sent and counts as one failure.
+     */
+    private suspend fun playStreamed(pieces: Channel<String>, stream: (String) -> Flow<PcmAudioOut>) {
+        var started = false
+        val chunk = OUTPUT_RATE * 2 * chunkMs / 1000
+        for (piece in pieces) {
+            var shown = false
+            try {
+                stream(piece).collect { audio ->
+                    val pcm = toOutput(audio)
+                    if (pcm.isEmpty()) return@collect
+                    if (!started) {
+                        started = true
+                        emit(VolcRealtimeEvent.AssistantAudioStarted)
+                    }
+                    if (!shown) {
+                        shown = true
+                        emit(VolcRealtimeEvent.AssistantTranscript(piece))
+                    }
+                    var at = 0
+                    while (at < pcm.size) {
+                        while (audibleUntil - clock() > aheadMs) delay(chunkMs.toLong())
+                        val end = minOf(pcm.size, at + chunk)
+                        val bytes = pcm.copyOfRange(at, end)
+                        at = end
+                        val now = clock()
+                        audibleUntil = maxOf(audibleUntil, now) + bytes.size * 1000L / (OUTPUT_RATE * 2)
+                        emit(VolcRealtimeEvent.Audio(bytes))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (fatal(e)) return
+                continue
+            }
+            failures.set(0)
         }
         if (started) {
             emit(VolcRealtimeEvent.AssistantTextEnded)

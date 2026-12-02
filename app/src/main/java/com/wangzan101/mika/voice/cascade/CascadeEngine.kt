@@ -106,8 +106,10 @@ class CascadeEngine(private val context: Context, private val environment: Voice
         // superline: A provisioned company recognizer accepts the same call audio as catalog services.
         customListener: ((StreamingRecorder) -> SpeechSession)? = null,
         systemVoice: Boolean = false,
+        // superline: A provisioned speaker (the server's voice) streams each piece itself and needs no catalog speak model.
+        customSpeaker: ((String) -> kotlinx.coroutines.flow.Flow<CascadeVoiceSession.PcmAudioOut>)? = null,
     ): CascadeVoiceSession {
-        blocker(use, customBrain != null, customListener != null, systemVoice)?.let {
+        blocker(use, customBrain != null, customListener != null, systemVoice || customSpeaker != null)?.let {
             throw VoiceModelError.IncompleteConfig("Standard call is not ready: $it")
         }
         val listen = customListener ?: listenRef(use)!!.let { ref ->
@@ -117,7 +119,8 @@ class CascadeEngine(private val context: Context, private val environment: Voice
             }
             start
         }
-        val tts = if (systemVoice) SystemTtsModel(
+        // superline: with a custom speaker no catalog speaker is resolved (the unused system model holds no engine).
+        val tts = if (systemVoice || customSpeaker != null) SystemTtsModel(
             context = context,
             engineFactory = { AndroidSystemTtsEngine(it) },
             resolvedLanguage = { AppLanguage.resolved(context) },
@@ -144,6 +147,7 @@ class CascadeEngine(private val context: Context, private val environment: Voice
             },
             silenceMs = s.silenceMs.coerceIn(VoiceSelections.MIN_SILENCE_MS, VoiceSelections.MAX_SILENCE_MS),
             bargeIn = s.bargeIn,
+            speakStream = customSpeaker, // superline: see the parameter above
         )
     }
 
