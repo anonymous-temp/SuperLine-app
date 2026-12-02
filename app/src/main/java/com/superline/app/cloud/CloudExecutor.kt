@@ -153,6 +153,7 @@ internal class CloudExecutor(
             var seenRun = false
             var personSince = 0L
             var cancelSent = false
+            var wrapSent = false
             var outcome: StepOutcome? = null
             while (outcome == null) {
                 val turn = app.conversations.turns(conversation).lastOrNull()
@@ -174,6 +175,14 @@ internal class CloudExecutor(
                         state is TaskState.WaitingTakeover
                     personSince = if (!needsPerson) 0L else if (personSince == 0L) now else personSince
                     if (personSince != 0L && now - personSince > NEEDS_PERSON_MS) stop.compareAndSet(null, STOP_NEEDS_PERSON)
+                    // Before the limit the step is told to hand back what it found, so a long search ends as a
+                    // partial result rather than a failure that loses everything (seen 2026-12-02: ten minutes on 京东,
+                    // three product pages found, nothing handed over).
+                    if (!wrapSent && stop.value == null && step.remainingSeconds * 1000L > WRAP_UP_MS * 2 &&
+                        now > deadline - WRAP_UP_MS) {
+                        wrapSent = true
+                        run.steer(WRAP_UP_TEXT)
+                    }
                     if (now > deadline) stop.compareAndSet(null, STOP_TIME)
                     if (stop.value != null && !cancelSent) {
                         cancelSent = true
@@ -228,6 +237,9 @@ internal class CloudExecutor(
         private const val START_GRACE_MS = 45_000L
         private const val END_GRACE_MS = 60_000L
         private const val NEEDS_PERSON_MS = 5_000L
+        internal const val WRAP_UP_MS = 90_000L
+        internal const val WRAP_UP_TEXT = "时间快到了：不要再打开新页面，现在就结束这一步，按要求的交回格式把已经找到的交回来，" +
+            "找到多少交多少，没找到的写清楚。"
         internal const val STOP_SERVER = "server"
         internal const val STOP_NEEDS_PERSON = "needs_person"
         internal const val STOP_TIME = "time"

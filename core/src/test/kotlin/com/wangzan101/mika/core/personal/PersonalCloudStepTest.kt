@@ -145,6 +145,31 @@ class PersonalCloudStepTest {
         assertTrue(model.requests.last().system.contains("交接：$handover"))
     }
 
+    // R26: a cloud step that could not be done (here: the time limit) gives the chat one turn to decide what to do instead;
+    // one the person stopped does not.
+    @Test fun aFailedCloudStepGivesTheChatOneTurnAndAStoppedOneDoesNot() = runTest {
+        val model = Script { text("京东要登录才看得到价格，我先在网上帮你查一下这两款的价格。") }
+        val actions = CloudActions("err_0123456789abcdef")
+        val original = PersonalMessage("u1", "user", "帮我在京东上比一比两款血压计，我选好了再在我手机上下单", 1)
+        val failed = PersonalTask("t1", "c1", "京东比血压计", "比血压计", "u1", 2, status = "running", cloudErrand = "err_0123456789abcdef")
+        val stopped = PersonalTask("t2", "c2", "找烤串店", "找烤串店", "u1", 3, status = "running", cloudErrand = "err_fedcba9876543210")
+        val store = LoopStore(PersonalState(greetingShown = true, messages = listOf(original), tasks = listOf(failed, stopped)))
+        val agent = agent(store, model, actions, offered = true)
+        runCurrent()
+        agent.updateTask("t2", "cancelled", result = "云手机上那一步停了。")
+        runCurrent()
+        assertTrue(model.requests.isEmpty())
+        agent.updateTask("t1", "failed", result = "云手机上这一步超过了时间，没办完。")
+        runCurrent()
+        val turn = model.requests.single()
+        assertTrue(turn.system.contains("云手机上的那一步没办成"))
+        assertFalse(turn.system.contains("云手机上的那一步办完了"))
+        assertTrue(turn.tools.any { it.name == "delegate_task" })
+        assertTrue(store.state.value.tasks.first { it.id == "t1" }.followupClaimed)
+        assertEquals("京东要登录才看得到价格，我先在网上帮你查一下这两款的价格。",
+            store.state.value.messages.last { it.role == "assistant" }.text)
+    }
+
     private fun toolResult(model: Script): JsonObject =
         Json.parseToJsonElement(checkNotNull(model.requests.last().toolResult).content).jsonObject
 
