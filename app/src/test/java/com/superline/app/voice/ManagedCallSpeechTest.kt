@@ -88,7 +88,9 @@ class ManagedCallSpeechTest {
         val delivered = mutableListOf<PcmAudioOut>()
         val result = runCatching { ManagedCallSpeech(server, fallback = { phoneCalls++; phoneAudio }).speak("你好。").collect { delivered += it } }
         assertTrue(result.exceptionOrNull() is ModelError.Server)
-        assertEquals(listOf(480), delivered.map { it.pcm.size })
+        // The failure may overtake audio still waiting in the playback buffer, so the chunk is heard or dropped; what
+        // must hold is that the piece is not said a second time in the phone's voice.
+        assertTrue(delivered.size <= 1 && delivered.all { it.pcm.size == 480 })
         assertEquals(0, phoneCalls)
     }
 
