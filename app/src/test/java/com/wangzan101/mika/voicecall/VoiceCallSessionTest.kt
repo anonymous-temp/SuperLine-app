@@ -127,6 +127,9 @@ class VoiceCallSessionTest {
             return true
         }
         override fun close() { closed = true }
+        // superline: The phone's own tools a managed realtime call declared.
+        var clients: Set<String> = emptySet()
+        override val clientToolNames: Set<String> get() = clients
     }
 
     private class Harness(
@@ -1042,6 +1045,58 @@ class VoiceCallSessionTest {
         h.rt.emit(VolcRealtimeEvent.AssistantTextEnded)
         runCurrent()
         assertEquals(listOf("好的,我查一下" to true), h.assistantTranscripts)
+    }
+
+    // superline: A managed realtime call's own tools go to the assembler by the names the session declared, also where a
+    // desk tool has the same name; the person starting to speak opens a new turn; the server's line ends the call.
+    @Test fun `managed call routes its own tools to the assembler and keeps the server's end line`() = runTest {
+        val rt = FakeRealtime().apply { clients = setOf(DeskTools.ANSWER, "delegate_task") }
+        val audio = FakeAudio()
+        val client = mutableListOf<Pair<String, String>>()
+        val desk = mutableListOf<String>()
+        var turns = 0
+        val session = VoiceCallSession(
+            scope = backgroundScope,
+            audio = audio,
+            foregroundResumed = MutableStateFlow(true),
+            connect = { rt },
+            greeting = GREETING,
+            onDeskCall = { _, name, _ -> desk += name },
+            clockNanos = { currentTime * 1_000_000L },
+            nowMillis = { currentTime },
+            onClientTool = { id, name, _ -> client += id to name },
+            onUserSpeaking = { turns++ },
+        )
+        runCurrent()
+        audio.offerChunk()
+        runCurrent()
+        assertTrue(session.state.value is VoiceCallState.Active)
+        rt.emit(VolcRealtimeEvent.UserSpeaking)
+        rt.emit(VolcRealtimeEvent.FunctionCall("c1", DeskTools.ANSWER, buildJsonObject { put("task_id", "t1"); put("request_id", "q1") }))
+        rt.emit(VolcRealtimeEvent.FunctionCall("c2", "delegate_task", buildJsonObject { put("title", "查版本"); put("goal", "看安卓版本") }))
+        runCurrent()
+        assertEquals(1, turns)
+        assertEquals(listOf("c1" to DeskTools.ANSWER, "c2" to "delegate_task"), client)
+        assertTrue(desk.isEmpty())
+        // The assembler answers with the same call id; the session itself sends nothing for them.
+        assertTrue(rt.toolResults.isEmpty())
+        session.end(EndReason.Hangup, "这次通话时间到了，要接着说可以再打过来。")
+        runCurrent()
+        assertEquals(VoiceCallState.Ended(EndReason.Hangup, message = "这次通话时间到了，要接着说可以再打过来。"), session.state.value)
+        assertEquals("这次通话时间到了，要接着说可以再打过来。", voiceCallStatusText(session.state.value))
+        assertTrue(rt.closed)
+    }
+
+    // superline: A managed call lost mid-call (the server's error after the session was ready) shows the server's line.
+    @Test fun `managed call lost mid call shows the server's line`() = runTest {
+        lateinit var h: Harness
+        h = harness(backgroundScope, clockNanos = { currentTime * 1_000_000L }, nowMillis = { currentTime }, connect = { h.rt })
+        runCurrent()
+        reachActive(h, this)
+        h.rt.emit(VolcRealtimeEvent.Failed(VolcRealtimeException(VolcRealtimeException.Kind.PROVIDER, line = "通话断了，再打一次试试。")))
+        runCurrent()
+        assertEquals(VoiceCallState.Failed(VoiceCallError.Provider, 1, "通话断了，再打一次试试。"), h.session.state.value)
+        assertEquals("通话断了，再打一次试试。", voiceCallStatusText(h.session.state.value))
     }
 
     private companion object {
