@@ -42,6 +42,6 @@ internal fun personalToolProgress(name: String): String = when (name) {
     "forget_memory", "update_memory" -> "在改记住的事…"
     "recall_history", "mem_recall" -> "在查以前的记录…"
     "news_for_me", "news_search" -> "在查最近的新进展…"
-    "delegate_task" -> "在交给手机办…"
+    "delegate_task" -> "我在手机上办…"
     else -> "正在办…"
 }

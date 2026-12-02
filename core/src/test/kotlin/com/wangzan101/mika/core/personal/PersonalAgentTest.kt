@@ -26,12 +26,17 @@ class PersonalAgentTest {
     private class Actions : PersonalActions {
         val started = mutableListOf<Pair<String, String>>()
         val titles = mutableListOf<String>()
+        val briefs = mutableListOf<String?>()
         val revised = mutableListOf<Pair<String, String>>()
         val answers = mutableListOf<Triple<String, String, String>>()
         override fun start(conversationId: String, goal: String) { started += conversationId to goal }
         override fun start(conversationId: String, goal: String, title: String) {
             titles += title
             start(conversationId, goal)
+        }
+        override fun start(conversationId: String, goal: String, title: String, brief: String?) {
+            briefs += brief
+            start(conversationId, goal, title)
         }
         override fun revise(conversationId: String, instruction: String): String { revised += conversationId to instruction; return "已补充" }
         override suspend fun answer(conversationId: String, requestId: String, text: String): Boolean {
@@ -293,9 +298,11 @@ class PersonalAgentTest {
         agent.send("帮我查一下手机的安卓版本")
         runCurrent()
         val task = store.state.value.tasks.single()
-        val instruction = actions.started.single().second
-        assertTrue(instruction.contains("帮我查一下手机的安卓版本"))
-        assertTrue(instruction.endsWith("执行目标：\n$goal"))
+        // The task is started with the request as the chat passed it on; its framing and the original words are its brief.
+        assertEquals(goal, actions.started.single().second)
+        val brief = checkNotNull(actions.briefs.single())
+        assertTrue(brief, brief.endsWith("用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n帮我查一下手机的安卓版本"))
+        assertFalse(brief, goal in brief)
         assertEquals(goal, task.goal)
         assertEquals("查看安卓版本", actions.titles.single())
         assertEquals(actions.titles.single(), task.title)
@@ -343,13 +350,12 @@ class PersonalAgentTest {
         agent.send(original)
         runCurrent()
         val task = store.state.value.tasks.single()
-        val instruction = actions.started.single().second
+        val brief = checkNotNull(actions.briefs.single())
 
-        assertTrue("完成条件只按这个目标判断" in instruction)
-        assertTrue("服务端事项由聊天助手接手" in instruction)
-        assertTrue("执行目标：\n$phoneGoal" in instruction)
-        assertTrue("用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n$original" in instruction)
-        assertFalse(serverAction in instruction.substringAfter("执行目标："))
+        assertEquals(phoneGoal, actions.started.single().second)
+        assertTrue(brief, "也不算进完成条件" in brief)
+        assertTrue(brief, "我回到聊天里再办" in brief)
+        assertTrue(brief, "用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n$original" in brief)
         assertEquals(0, imports)
 
         agent.updateTask(task.id, "completed", result = result)
@@ -361,6 +367,28 @@ class PersonalAgentTest {
         assertTrue(store.state.value.tasks.single().followupClaimed)
         assertEquals(listOf(original), store.state.value.messages.filter { it.role == "user" }.map { it.text })
         assertEquals("已把结果记到病程。", store.state.value.messages.last().text)
+    }
+
+    // superline: When the chat passes on the person's words as they are, the brief does not repeat them.
+    @Test fun aBriefRepeatsTheOriginalWordsOnlyWhenTheGoalDiffers() {
+        val same = PersonalAgent.delegatedBrief("在美团外卖买烤串", " 在美团外卖买烤串 ")
+        assertFalse(same, "原话" in same)
+        assertTrue(same, same.startsWith("这件事是用户在聊天里交给我的"))
+        val other = PersonalAgent.delegatedBrief("买烤串，美团外卖", "在美团外卖买烤串")
+        assertTrue(other, other.endsWith("：\n买烤串，美团外卖"))
+    }
+
+    @Test fun aStockBuildStartsTheTaskWithTheGoalAndNoBrief() = runTest {
+        val store = Store()
+        val actions = Actions()
+        val model = Model { history ->
+            if (history.last().role == Role.User) call("c1", "delegate_task", """{"title":"查","goal":"查找开源个人助手项目"}""")
+            else text("好的。")
+        }
+        PersonalAgent(store, backgroundScope, { model }, actions).send("帮我查几个开源个人助手项目")
+        runCurrent()
+        assertEquals("查找开源个人助手项目", actions.started.single().second)
+        assertEquals(listOf<String?>(null), actions.briefs)
     }
 
     @Test fun explicitAmendmentTargetsOwnedTaskWithoutCreatingNewOne() = runTest {

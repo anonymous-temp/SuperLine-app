@@ -84,11 +84,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             TaskService.start(app, goal, conversationId)
         }
         // superline: Give the same short title to the drawer and the personal task card.
-        override fun start(conversationId: String, goal: String, title: String) {
+        override fun start(conversationId: String, goal: String, title: String) = start(conversationId, goal, title, null)
+        // superline: The chat's own phone task: the person's request is the goal, the chat's notes are the brief, and the
+        // run is marked so it starts lean (see ManagedTaskScope).
+        override fun start(conversationId: String, goal: String, title: String, brief: String?) {
             if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return start(conversationId, goal)
             app.conversations.setTitle(conversationId, title)
-            // superline: The chat's own phone task, marked so it starts lean (see ManagedTaskScope).
-            TaskService.start(app, goal, conversationId, delegated = true)
+            TaskService.start(app, goal, conversationId, brief = brief, delegated = true)
         }
         override fun revise(conversationId: String, instruction: String): String {
             val run = app.taskState.run(conversationId) ?: error("任务还未就绪或已经结束，请先查看任务详情。")

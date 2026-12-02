@@ -51,7 +51,9 @@ class PersonalIdentityTest {
         assertEquals(1, Regex(Regex.escape(persona)).findAll(prompt).count())
         assertTrue(prompt.indexOf(persona) < prompt.indexOf("患者状态快照（参考数据）：下次打针 2026-12-01"))
         assertTrue(prompt.indexOf("患者状态快照（参考数据）：") < prompt.indexOf("本轮服务端日期：2026-11-24"))
-        assertTrue("delegate_task 交给独立任务" in prompt)
+        // superline: To the user the phone work is the assistant's own: the managed prompt never calls it a separate task.
+        assertTrue(prompt, "调用 delegate_task 去办" in prompt)
+        assertFalse(prompt, "独立任务" in prompt)
     }
 
     @Test fun aManagedChatWithTheMedicalLayerOffAnswersToTheProductsAssistantName() = runTest {

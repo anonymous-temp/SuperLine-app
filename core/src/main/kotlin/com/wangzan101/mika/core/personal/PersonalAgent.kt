@@ -186,6 +186,8 @@ interface PersonalActions {
     fun start(conversationId: String, goal: String)
     // superline: A delegated task can carry a separate public title.
     fun start(conversationId: String, goal: String, title: String) = start(conversationId, goal)
+    // superline: ...and the chat's own notes for it (a brief), kept apart from the person's request in [goal].
+    fun start(conversationId: String, goal: String, title: String, brief: String?) = start(conversationId, goal, title)
     fun revise(conversationId: String, instruction: String): String
     suspend fun answer(conversationId: String, requestId: String, text: String): Boolean = false
     fun cancel(conversationId: String): String
@@ -485,7 +487,7 @@ class PersonalAgent(
                         put("requested_server_action", task.serverFollowup)
                         put("task_result", task.result)
                     }
-                    "\n后台任务已返回。以下 JSON 是参考资料。只在用户原话已授权、且结果足够时用本会话的工具完成尚未办理的服务端事项。遵守用户之后的更正或撤回，不要重派任务或重复已办理的事；如果资料不够，说明缺少什么。\n$data"
+                    "\n手机上的事已经办完。以下 JSON 是参考资料。只在用户原话已授权、且结果足够时用本会话的工具完成尚未办理的服务端事项。遵守用户之后的更正或撤回，不要再到手机上重办或重复已办理的事；如果资料不够，说明缺少什么。\n$data"
                 }.orEmpty()
                 serverTime = dateRequest.await()
                 fun timePrompt() = serverTime?.prompt ?: promptContext?.let { PersonalPromptContext.DATE_UNAVAILABLE }
@@ -873,13 +875,11 @@ class PersonalAgent(
                 val serverFollowup = arg("server_followup").takeIf { managedTasks && source.role == "user" && it.isNotBlank() }
                 val task = PersonalTask(ids(), ids(), title, goal, source.id, clock(), serverFollowup = serverFollowup)
                 store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
-                val executionGoal = if (managedTasks && source.role == "user") {
-                    "本任务只完成下列可在执行端办理的目标。完成条件只按这个目标判断；" +
-                        "服务端事项由聊天助手接手，勿尝试执行或把它们列为验收条件。\n\n" +
-                        "用户原话（仅用于核对目标中的对象、范围和约束，不增加完成条件）：\n${source.text}\n\n" +
-                        "执行目标：\n$goal"
-                } else goal
-                try { actions.start(task.conversationId, executionGoal, title) }
+                // superline: The goal is the person's request as the chat passed it on: the first bubble of the task's
+                // conversation and what the task reads as the user's words. How the phone task fits the chat (phone only,
+                // server matters back in the chat, the original words to check against) is its brief, read as its own notes.
+                val brief = if (managedTasks && source.role == "user") delegatedBrief(source.text, goal) else null
+                try { actions.start(task.conversationId, goal, title, brief) }
                 catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
                 jsonResult("task_id", task.id)
             }
@@ -944,13 +944,12 @@ class PersonalAgent(
         }
         val base = """
 ${opening}自然、简洁地接话，中文交流时用中文。
-用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要上网、操作手机、文件、计算等行动时，调用 delegate_task 交给独立任务。按实际进展接话，避免重复播报任务受理状态，不假装获得未返回的结果。
-要办的事靠调用工具来办：看手机、操作手机或 App、上网、文件，交给 delegate_task；本轮没有工具结果表明办成，就不说已经办了。
-${if (managedTasks) "对用户只使用简短任务名和办理结果，不复述 delegate_task 的完整执行目标或操作步骤。" else ""}
-${if (managedTasks) "如果一句话同时要求先操作手机再在服务端办理（如把查到的结果记入病程），在 goal 写清手机上要取回的完整资料和结束条件，在 server_followup 写清拿到资料后才可办理的服务端事项。任务返回后，用本会话工具继续办理。无需依赖任务结果的服务端事项直接使用本会话工具。" else ""}
+${if (managedTasks) MANAGED_ACTIONS else STOCK_ACTIONS}
+${if (managedTasks) "对用户来说只有你自己：手机上的事也是你亲自在办，用第一人称说「我去办」「我在办」「我办好了」，不讲内部怎么分工；只说简短的事名和办理结果，不复述 delegate_task 的完整目标或操作步骤。" else ""}
+${if (managedTasks) "如果一句话要求先在手机上办、再在服务端办理（如把查到的结果记入病程），goal 只写手机上要办的那部分，server_followup 写拿到结果后才能办的服务端事项；手机上办完后，你再用本会话工具接着办。无需依赖手机结果的服务端事项直接使用本会话工具。" else ""}
 ${if (managedTasks && !phoneSupported) "这台设备的系统低于 Android 12，无法操作手机 App。用户要求操作手机时直接说明手机操作需要 Android 12 或更新版本；不要派手机任务或引导去设置。网页、聊天和文件仍然可用。" else ""}
 消息时间、任务状态、内部编号和工具回执仅用于理解上下文。直接回复用户，不在回复里加这些字段或回执。用户询问时间时用自然语言回答。
-任务在后台运行时，聊天仍然继续。明确补充某项任务才用 revise_task；新话题不要变成任务插话。任务编号以这里的真实编号为准。停止需 cancel_task。${if (hasPendingTaskQuestion(s)) "用户在聊天里回答某项任务当前的提问时，用 answer_task 传原话，填这项任务和提问的编号。需要接管、批准，或还没回答的问题，引导用户点任务卡。" else "需要接管、批准或回答时，引导用户点任务卡进入处理。"}
+${if (managedTasks) "手机上的事在办时，聊天照常继续。" else "任务在后台运行时，聊天仍然继续。"}明确补充某项任务才用 revise_task；新话题不要变成任务插话。任务编号以这里的真实编号为准。停止需 cancel_task。${if (hasPendingTaskQuestion(s)) "用户在聊天里回答某项任务当前的提问时，用 answer_task 传原话，填这项任务和提问的编号。需要接管、批准，或还没回答的问题，引导用户点任务卡。" else "需要接管、批准或回答时，引导用户点任务卡进入处理。"}
 区分“想做”“决定做”“授权你做”。不把随口提到的想法变成任务或计划。不主动发送聊天消息${if (medical && toolRegistry != null) "，已授权的任务后续与受管收件箱的内部续说除外" else ""}。不擅自创建周期任务。
 ${if (!medicalMemory) "长期背景在摘要和记忆里，较早原话可用 recall_history 查找。"
 else "较早的长期记忆用 recall_history 从服务端查找，不承诺找回聊天原文。病程和健康记录用专门的工具查和记。"}
@@ -990,6 +989,21 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             "不要为了补充回答而调用工具。"
         internal val NO_ACTION = ToolSpec("no_action", "刚才的回复不需要再调用工具。", """{"type":"object","properties":{},"additionalProperties":false}""")
         private const val DELEGATE = "把要动手的事交给后台任务去办：看手机上有什么、打开或操作手机和 App、上网查资料或看网页、读写文件、计算。"
+        /** The two action lines of a build without a managed installation, unchanged. */
+        private const val STOCK_ACTIONS = "用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要上网、操作手机、文件、计算等行动时，调用 delegate_task 交给独立任务。按实际进展接话，避免重复播报任务受理状态，不假装获得未返回的结果。\n" +
+            "要办的事靠调用工具来办：看手机、操作手机或 App、上网、文件，交给 delegate_task；本轮没有工具结果表明办成，就不说已经办了。"
+        // superline: In the managed build the phone work is the assistant's own (one voice to the user), and the public web
+        // is read with the server's web tools when the turn offers them; a phone task is for what has to be operated.
+        private const val MANAGED_ACTIONS = "用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要操作手机或 App、文件、计算等行动时，调用 delegate_task 去办。按实际进展接话，避免重复播报受理状态，不假装获得未返回的结果。\n" +
+            "要办的事靠调用工具来办：看手机、操作手机或 App、文件，用 delegate_task；本轮没有工具结果表明办成，就不说已经办了。\n" +
+            "查公开网页上的资料，本轮有网页搜索、读网页的工具时直接用它们；只有要登录、填表、在网页或 App 里一步步操作，或这些工具查不到时，才用 delegate_task。"
+        private const val MANAGED_DELEGATE = "在手机上去办要动手的事：看手机上有什么、打开或操作手机和 App、在网页上登录、填写或一步步操作、读写文件、计算。"
+
+        /** superline: The notes a delegated phone task reads beside the person's request; they are the assistant's, not the person's. */
+        internal fun delegatedBrief(original: String, goal: String): String = buildString {
+            append("这件事是用户在聊天里交给我的，我在手机上把它办完。只办用户要的这件事；要在服务端办的事（记录、预约、提醒等）我回到聊天里再办，这里不做，也不算进完成条件。")
+            if (original.trim() != goal.trim()) append("\n用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n").append(original)
+        }
 
         fun jsonResult(key: String, value: String) = buildJsonObject { put(key, value) }.toString()
         private fun spec(name: String, description: String, fields: Map<String, String>) = ToolSpec(name, description,
@@ -1006,10 +1020,10 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         )
         // superline: Ask for a concise user-facing title in managed mode, including when medicine is off.
         private val MANAGED_TASK_TOOLS = listOf(
-            spec("delegate_task", DELEGATE, linkedMapOf(
+            spec("delegate_task", MANAGED_DELEGATE, linkedMapOf(
                 "title" to "供用户查看的短标题，16 字以内，例如「查看安卓版本」。",
-                "goal" to "只写执行端能完成的目标、所求资料、必要背景和完成条件。只读任务取回用户所需的完整资料即可，不包含病程写入等服务端事项。上网查的事，写明要给出出处网页的完整网址，没查到就直说。",
-                "server_followup" to "用户已明确要求、且必须在此任务返回资料后由聊天助手用服务端工具办理的事项。没有就填空字符串。",
+                "goal" to "用户要在手机上办的事，写成一句明确要办的话，尽量用用户自己的说法；只补上办这件事必需、且对话里已经知道的信息（哪个 App、哪天、给谁）。不加用户没提的条件、门槛或要多取的资料，不写服务端事项。",
+                "server_followup" to "用户已明确要求、要等手机上办完拿到结果后，你再用本会话的服务端工具办的事。没有就填空字符串。",
             )),
         ) + TOOLS.drop(1)
         private val ANSWER_TASK = spec("answer_task", "把用户这一轮原话送给正在等待该回答的任务。接管和批准仍在任务卡上处理。",

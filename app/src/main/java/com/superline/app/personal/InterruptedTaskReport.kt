@@ -23,7 +23,8 @@ internal fun interruptedTaskReport(events: List<RunEvent>, label: (String) -> St
         .filter { it.kind == "act" && !it.failed && it.label !in navigation }
         .mapNotNull { step -> label(step.label).trim().takeIf { it.isNotEmpty() && it != step.label } }
         .distinct()
-    if (done.isEmpty()) return InterruptedTaskReport("failed", "手机助手中途断了，这件事还没办成。再跟我说一次就重新办。")
+    // superline: The assistant itself was doing it on the phone, so it says so in the first person.
+    if (done.isEmpty()) return InterruptedTaskReport("failed", "我在手机上办的时候中途断了，这件事还没办成。再跟我说一次，我重新办。")
     return InterruptedTaskReport("partial",
-        "手机助手中途断了。断之前已经做好的：${done.take(4).joinToString("、")}。后面的没接着做，要的话再跟我说一次。")
+        "我在手机上办的时候中途断了。断之前已经做好的：${done.take(4).joinToString("、")}。后面的没接着做，要的话再跟我说一次。")
 }
