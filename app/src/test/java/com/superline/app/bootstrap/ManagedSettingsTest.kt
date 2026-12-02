@@ -49,4 +49,33 @@ class ManagedSettingsTest {
             assertTrue(tmp.root.walkTopDown().filter { it.isFile }.none { FAKE_TOKEN in it.readText() })
         }
     }
+
+    // R26: the server's screenshot setting must reach an app that is already installed. `ProviderStore.use` keeps a stored
+    // config's capabilities, so before this a flip of bootstrap `model.vision` was matched as "nothing changed".
+    @Test fun aChangeOfTheServersVisionFlagReachesAnInstalledApp() = runBlocking {
+        localServer().use { server ->
+            server.enqueue(MockResponse().setBody(server.bootstrap()))
+            val off = SuperlineClient(server.loopbackUrl("/").toString(), { FAKE_TOKEN }).bootstrap()
+            assertFalse(off.model.vision)
+            val on = off.copy(model = off.model.copy(vision = true))
+            val cipher = AesGcmKeyCipher { SecretKeySpec(ByteArray(32) { 7 }, "AES") }
+            val providers = ProviderStore(tmp.root, cipher)
+            val settings = ManagedSettings(providers, McpServerStore(tmp.root, cipher), FAKE_TOKEN)
+            settings.installProvider(off)
+            settings.installMcp(off)
+            assertTrue(settings.matches(off))
+            assertFalse(providers.configFor(ModelRole.Main)!!.capabilities.vision)
+
+            assertFalse("a flipped flag needs an install", settings.matches(on))
+            settings.installProvider(on)
+            assertTrue(settings.matches(on))
+            assertTrue(providers.configFor(ModelRole.Main)!!.capabilities.vision)
+            // and it survives a restart of the app (a fresh store over the same files)
+            assertTrue(ProviderStore(tmp.root, cipher).configFor(ModelRole.Main)!!.capabilities.vision)
+
+            settings.installProvider(off)
+            assertTrue(settings.matches(off))
+            assertFalse(providers.configFor(ModelRole.Main)!!.capabilities.vision)
+        }
+    }
 }

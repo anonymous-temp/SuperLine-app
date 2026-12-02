@@ -41,6 +41,7 @@ import com.wangzan101.mika.settings.McpServerStore
 import com.wangzan101.mika.settings.ProviderConfig
 import com.wangzan101.mika.settings.ProviderStore
 import com.wangzan101.mika.settings.configFor
+import com.wangzan101.mika.settings.setModelVision
 import com.wangzan101.mika.settings.connect
 import com.wangzan101.mika.settings.hasKey
 import com.wangzan101.mika.settings.load
@@ -496,7 +497,9 @@ internal class ManagedSettings(
     fun matches(config: BootstrapConfig): Boolean =
         providers.provider(PROVIDER_ID)?.baseUrl == config.model.baseUrl &&
             providers.providerKey(PROVIDER_ID) == token &&
-            providers.configFor(ModelRole.Main)?.let { it.providerId == PROVIDER_ID && it.model == config.model.main } == true &&
+            providers.configFor(ModelRole.Main)?.let {
+                it.providerId == PROVIDER_ID && it.model == config.model.main && it.capabilities.vision == config.model.vision
+            } == true &&
             mcp.servers.value.singleOrNull { it.id == MCP_ID } == mcpConfig(config) &&
             mcp.token(MCP_ID) == token
 
@@ -515,7 +518,12 @@ internal class ManagedSettings(
             sessionHeader = null, managedId = PROVIDER_ID,
         )
         check(providers.use(ModelRole.Main, provider.id, model.main, SuperlineClient.capabilitiesFor(model.vision)))
-        check(providers.configFor(ModelRole.Main)?.let { it.providerId == provider.id && it.model == model.main } == true)
+        // `use` keeps a stored config's capabilities, so the server's screenshot setting is written as the model's
+        // vision override, which every read of the main model honours; a later change of the flag reaches installed apps.
+        check(providers.setModelVision(provider.id, model.main, model.vision))
+        check(providers.configFor(ModelRole.Main)?.let {
+            it.providerId == provider.id && it.model == model.main && it.capabilities.vision == model.vision
+        } == true)
         check(providers.hasKey(provider.id) && providers.providerKey(provider.id) == token)
     }
 
