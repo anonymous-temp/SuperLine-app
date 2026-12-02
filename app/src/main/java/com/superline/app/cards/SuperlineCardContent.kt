@@ -78,7 +78,9 @@ private fun CardDetails(card: CardDto, bookingStatus: BookingStatus?) {
     val folded = trialDetails || card.news != null
     var more by remember(card.id) { mutableStateOf(false) }
     sections.forEach { section ->
-        Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S4)) {
+        // A news summary (the only card with a source) is one short paragraph per sentence, up to eight; a wider gap
+        // keeps them apart when unfolded.
+        Column(verticalArrangement = Arrangement.spacedBy(if (card.source != null) MikaSpace.S8 else MikaSpace.S4)) {
             section.label?.let { Text(it, style = MikaType.Label, color = colors.ink3) }
             val visible = if (folded && !more) section.values.take(1) else section.values
             visible.forEach { Body(it) }

@@ -106,6 +106,9 @@ data class CardDto(
     }.joinToString("\n")
 
     companion object {
+        /** The most sentences a news card's summary may have. */
+        const val MAX_NEWS_SENTENCES = 8
+
         fun decode(expectedId: String, root: JsonObject): CardDto {
             val id = root.text("card_id")
             require(id == expectedId && CardReference.valid(id))
@@ -134,7 +137,8 @@ data class CardDto(
                 }
                 "push.news" -> {
                     data.text("item_id")
-                    val sentences = data.strings("sentences").also { require(it.size == 3) }
+                    // A short news summary: one to eight sentences, each a paragraph.
+                    val sentences = data.strings("sentences").also { require(it.size in 1..MAX_NEWS_SENTENCES) }
                     val origin = data.obj("source")
                     val source = CardSource(origin.text("name"), origin.text("date"), safeLink(origin.text("url")))
                     CardDto(id, title, listOf(CardSection(values = sentences)), source = source, news = newsFacts(data))
