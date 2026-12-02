@@ -87,8 +87,9 @@ private fun Thinking(reduceMotion: Boolean) {
 }
 
 /** 前台在想:三个依次起伏的小点;关了动画时静止。 */
+// superline: internal so the personal chat's waiting row uses the same dots.
 @Composable
-private fun ThinkingDots(reduceMotion: Boolean) {
+internal fun ThinkingDots(reduceMotion: Boolean) {
     val c = MikaTheme.colors
     Row(
         Modifier.padding(vertical = 6.dp, horizontal = 2.dp).clearAndSetSemantics {},

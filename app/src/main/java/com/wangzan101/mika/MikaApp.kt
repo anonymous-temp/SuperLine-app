@@ -489,13 +489,13 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     )
     val personal: com.wangzan101.mika.personal.PersonalRuntime get() = personalRuntimes.current()
 
-    // superline: Keep an explicit send alive if refreshing bootstrap replaces the visible composer.
-    internal suspend fun sendPersonal(text: String) {
+    // superline: Keep an explicit send alive if refreshing bootstrap replaces the visible composer. The screen shows the
+    // message from its own copy while this runs; the returned id tells it when the stored message has taken its place.
+    internal suspend fun sendPersonal(text: String): String? =
         scope.async(Dispatchers.IO) {
             managedInstallation.refreshBeforeTurn()
             personal.enqueue(text)
         }.await()
-    }
 
     internal fun closeInactivePersonal() = personalRuntimes.retireInactive()
 

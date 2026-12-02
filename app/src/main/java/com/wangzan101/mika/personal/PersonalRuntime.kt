@@ -327,12 +327,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         }
     }
     private val submit = Mutex()
-    suspend fun send(text: String) = app.sendPersonal(text)
+    /** superline: The id of the stored message, or null when nothing was left to send. */
+    suspend fun send(text: String): String? = app.sendPersonal(text)
 
     // superline: The process selects this runtime after revalidating the configuration.
-    internal suspend fun enqueue(text: String) = submit.withLock {
+    internal suspend fun enqueue(text: String): String? = submit.withLock {
         scope.coroutineContext.ensureActive()
-        agent.send(text)
+        agent.enqueueTurn(text)
     }
     // superline: Calls stay bound to their initiating conversation and current medical session.
     internal suspend fun callReply(conversationId: String, text: String): String? {
