@@ -1,5 +1,6 @@
 package com.wangzan101.mika.backup
 
+import com.superline.app.bootstrap.InstallationCredentials
 import com.wangzan101.mika.settings.KeyCipher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -108,6 +109,7 @@ class BackupEngine(
         private const val MANIFEST_PATH = "manifest.json"
         private const val PROVIDER_KEYS_PATH = "settings/provider-keys.json"
         private const val PROVIDER_KEYS_ALIAS = "mika-provider-keys"
+        private const val MCP_SECRETS_PATH = "settings/mcp-server-secrets.bin"
 
         fun create(context: android.content.Context): BackupEngine {
             val app = context.applicationContext
@@ -174,11 +176,13 @@ class BackupEngine(
                 }
                 encryptedFiles.containsKey(rel) -> {
                     val alias = encryptedFiles.getValue(rel)
-                    val plain = try {
+                    val decrypted = try {
                         cipherFor(alias).decrypt(bytes)
                     } catch (_: Exception) {
                         throw BackupException("Could not decrypt $rel: the backup cannot be completed")
                     }
+                    // superline: the managed MCP server's token is the installation's credential; it stays on this phone.
+                    val plain = if (rel == MCP_SECRETS_PATH) withoutInstallationMcpToken(decrypted) else decrypted
                     payloads += zipPath to plain
                     charge(plain.size.toLong(), zipPath)
                     entries += BackupEntryInfo(zipPath, encrypted = true, alias = alias)
@@ -192,7 +196,8 @@ class BackupEngine(
         }
 
         sharedPrefsDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".xml") }
+            // superline: the installation's credential stays on this phone.
+            ?.filter { it.isFile && it.name.endsWith(".xml") && it.name !in InstallationCredentials.PREFS_FILES }
             ?.sortedBy { it.name }
             ?.forEach { file ->
                 val zipPath = "shared_prefs/${file.name}"
@@ -248,20 +253,23 @@ class BackupEngine(
             throw BackupException("This install already has chats and providers; import needs Replace all")
         }
         val byPath = payloads.toMap()
+        // superline: the installation's credential is neither taken from a backup nor removed by one.
+        val entries = manifest.entries.filterNot { isInstallationCredential(it.path) }
         // Validate all destination paths before staging, and snapshot obsolete files
         // before temporary imports appear in the tree. Excluded data stays outside
         // the replacement scope, just as it is outside the export scope.
-        val targets = manifest.entries.associate { it.path to targetFile(it.path) }
+        val targets = entries.associate { it.path to targetFile(it.path) }
         val obsolete = if (replace) {
             val retained = targets.values.toSet()
-            val prefs = sharedPrefsDir.listFiles()?.filter { it.isFile && it.name.endsWith(".xml") }.orEmpty()
+            val prefs = sharedPrefsDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".xml") && it.name !in InstallationCredentials.PREFS_FILES }.orEmpty()
             (collectFiles().map { it.second } + prefs).filter { it.canonicalFile !in retained }
         } else emptyList()
         // Stage every entry before replacing anything: a corrupt payload or a full
         // disk then fails with the install's existing data untouched.
         val staged = mutableListOf<Pair<File, File>>()
         try {
-            manifest.entries.forEach { info ->
+            entries.forEach { info ->
                 val bytes = byPath[info.path]
                     ?: throw BackupException("Backup is missing ${info.path}")
                 val target = targets.getValue(info.path)
@@ -281,8 +289,10 @@ class BackupEngine(
                     info.encrypted -> {
                         val alias = info.alias
                             ?: throw BackupException("Backup entry ${info.path} has no KeyStore alias")
+                        // superline: an older backup's managed MCP token is another phone's credential; it is not taken in.
+                        val plain = if (info.path.removePrefix("files/") == MCP_SECRETS_PATH) withoutInstallationMcpToken(bytes) else bytes
                         try {
-                            cipherFor(alias).encrypt(bytes)
+                            cipherFor(alias).encrypt(plain)
                         } catch (e: Exception) {
                             throw BackupException("Could not encrypt ${info.path}: ${e.message}")
                         }
@@ -354,6 +364,18 @@ class BackupEngine(
         }
     }
 
+    // superline: the account credential is kept out of backups in both directions.
+    private fun isInstallationCredential(zipPath: String): Boolean =
+        zipPath.startsWith("shared_prefs/") && zipPath.removePrefix("shared_prefs/") in InstallationCredentials.PREFS_FILES
+
+    /** superline: the plaintext MCP secrets (a JSON map) without the managed server's token, which is the installation credential. */
+    private fun withoutInstallationMcpToken(plain: ByteArray): ByteArray {
+        val root = runCatching { json.decodeFromString<JsonObject>(String(plain, Charsets.UTF_8)) }.getOrNull() ?: return plain
+        val id = InstallationCredentials.MCP_ID
+        val kept = root.filterKeys { it != id && !it.startsWith("field:$id:") }
+        return if (kept.size == root.size) plain else JsonObject(kept).toString().toByteArray(Charsets.UTF_8)
+    }
+
     /** provider-keys.json: JSON map providerId -> base64(ciphertext). Returns plaintext JSON + skipped ids. */
     private fun decryptProviderKeys(bytes: ByteArray): Pair<ByteArray, List<String>> {
         val root = try {
@@ -364,7 +386,8 @@ class BackupEngine(
         val cipher = cipherFor(PROVIDER_KEYS_ALIAS)
         val skipped = mutableListOf<String>()
         val plain = buildJsonObject {
-            root.entries.forEach { (id, value) ->
+            // superline: the managed provider's key is the installation's credential; it stays on this phone.
+            root.entries.filterNot { it.key == InstallationCredentials.PROVIDER_ID }.forEach { (id, value) ->
                 val decrypted = runCatching {
                     String(cipher.decrypt(Base64.getDecoder().decode(value.jsonPrimitive.content)), Charsets.UTF_8)
                 }.getOrNull()
@@ -383,7 +406,8 @@ class BackupEngine(
         }
         val cipher = cipherFor(alias)
         val encrypted = buildJsonObject {
-            root.entries.forEach { (id, value) ->
+            // superline: an older backup's managed provider key is another phone's credential; it is not taken in.
+            root.entries.filterNot { it.key == InstallationCredentials.PROVIDER_ID }.forEach { (id, value) ->
                 val plain = value.jsonPrimitive.content.toByteArray(Charsets.UTF_8)
                 put(id, Base64.getEncoder().encodeToString(cipher.encrypt(plain)))
             }
