@@ -473,7 +473,8 @@ fun PersonalAgentScreen(
                 } while (!task.terminal && !value)
             }
             PersonalTaskSheet(task, onDismiss = { selectedTask = null },
-                onOpen = { selectedTask = null; onOpenTask(task.conversationId) },
+                // superline: A cloud step ran on the cloud phone: there is no run on this phone to open.
+                onOpen = { selectedTask = null; onOpenTask(task.conversationId) }.takeIf { task.cloudErrand == null },
                 onStop = { runtime.stop(task.id) },
                 onReplay = { selectedTask = null; replayTask = task.conversationId }.takeIf { hasReplay })
         }
@@ -865,7 +866,7 @@ private fun PersonalTaskCard(task: PersonalTask, onClick: () -> Unit) {
 private fun PersonalTaskSheet(
     task: PersonalTask,
     onDismiss: () -> Unit,
-    onOpen: () -> Unit,
+    onOpen: (() -> Unit)?,
     onStop: () -> Unit,
     onReplay: (() -> Unit)?,
 ) {
@@ -900,10 +901,12 @@ private fun PersonalTaskSheet(
                 task.displayResult(context)?.takeIf { it.isNotBlank() }?.let { PersonalTaskSection(stringResource(R.string.personal_result), it) }
             }
             HorizontalDivider(color = c.hair)
-            MikaButton(
-                if (task.status == "needs_you") stringResource(R.string.personal_handle_task) else stringResource(R.string.personal_view_execution),
-                onOpen, Modifier.fillMaxWidth().padding(top = MikaSpace.S12, bottom = MikaSpace.S12),
-            )
+            onOpen?.let { open ->
+                MikaButton(
+                    if (task.status == "needs_you") stringResource(R.string.personal_handle_task) else stringResource(R.string.personal_view_execution),
+                    open, Modifier.fillMaxWidth().padding(top = MikaSpace.S12, bottom = MikaSpace.S12),
+                )
+            }
             onReplay?.let {
                 TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.personal_view_replay)) }
             }

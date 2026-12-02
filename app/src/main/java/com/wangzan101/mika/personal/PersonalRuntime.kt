@@ -107,6 +107,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             TaskService.cancel(app, run.key)
             return "已请求停止，等待执行服务交代当前进展。"
         }
+        // superline: A step on the cloud phone (docs/design/cloud-local-phones.md); null runs it on this phone.
+        override suspend fun startCloud(requestId: String, goal: String, title: String): String? =
+            app.managedInstallation.cloudErrands?.start(requestId, goal, title)
+        override fun cancelCloud(errand: String): String {
+            app.managedInstallation.cloudErrands?.stop(errand)
+            return "已请求停止云手机上那一步。"
+        }
         override fun remember(text: String, quote: String): String {
             require(app.memory.settings().switches.value.useMemory) { "记忆已关闭，可在记忆与技能里开启。" }
             require(Regex("记住|记一下|记下来|别忘|remember", RegexOption.IGNORE_CASE).containsMatchIn(quote)) { "只有明确要求记住的内容才会存入长期记忆。" }
@@ -145,6 +152,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             promptContext = managed?.promptContext(), serverMemory = serverMemory, toolRegistry = readTools,
             managedTasks = com.superline.app.bootstrap.ManagedInstallation.enabled,
             phoneSupported = android.os.Build.VERSION.SDK_INT >= com.wangzan101.mika.settings.Prerequisites.MIN_SDK,
+            // superline: The server offers cloud errands to this build.
+            cloudErrands = { app.managedInstallation.cloudErrands?.offered() == true },
             actCheck = com.superline.app.bootstrap.ManagedInstallation.enabled,
             // superline: With no persona in force the managed chat still answers to the product's assistant name.
             assistantName = com.superline.app.Product.ASSISTANT.takeIf { com.superline.app.bootstrap.ManagedInstallation.enabled },
@@ -264,7 +273,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     fun deleteConversation(id: String) {
         // What the conversation handed off stops with it; the finished tasks stay in the list of what was done.
         conversations.store(id).state.value.tasks.filterNot { it.terminal }.forEach { task ->
-            runCatching { actions.cancel(task.conversationId) }
+            // superline: A cloud step is stopped on the server.
+            runCatching { task.cloudErrand?.let(actions::cancelCloud) ?: actions.cancel(task.conversationId) }
         }
         synchronized(slots) { slots.remove(id) }?.scope?.cancel()
         val next = conversations.delete(id)
@@ -412,7 +422,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             runCatching {
                 val task = tasks.value.firstOrNull { it.id == id }
                     ?: throw PersonalSystemException("stop_not_ready", "任务还未就绪或已经结束，请查看任务详情。")
-                actions.cancel(task.conversationId)
+                // superline: A cloud step is stopped on the server, which tells the cloud phone.
+                task.cloudErrand?.let(actions::cancelCloud) ?: actions.cancel(task.conversationId)
             }.onFailure { _error.value = it }
         }
     }
@@ -427,6 +438,11 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
 
     private suspend fun refresh(agent: PersonalAgent, tasks: List<PersonalTask>) {
         tasks.filter { it.needsRefresh }.forEach { task ->
+            // superline: A step on the cloud phone reports from the server (docs/design/cloud-local-phones.md).
+            task.cloudErrand?.let { errand ->
+                com.superline.app.cloud.refreshCloudTask(app.managedInstallation.cloudErrands, agent, task, errand) { managed?.serverTime() }
+                return@forEach
+            }
             val turns = app.conversations.turns(task.conversationId)
             val turn = turns.lastOrNull()
             // superline: A task whose process died is reported from its own run log, so what it had already done
