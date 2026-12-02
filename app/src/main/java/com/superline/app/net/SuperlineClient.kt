@@ -15,6 +15,9 @@ import com.wangzan101.mika.core.model.ModelEndpoint
 import com.wangzan101.mika.core.model.ModelListResult
 import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.OpenAiCompatModel
+import com.wangzan101.mika.core.model.OpenAiSpeechModel
+import com.wangzan101.mika.core.model.StreamingTtsModel
+import com.wangzan101.mika.core.model.TtsCapabilities
 import com.wangzan101.mika.core.net.LocalHosts
 import com.wangzan101.mika.core.search.DeepSeekSearch
 import com.wangzan101.mika.core.search.WebSearch
@@ -121,6 +124,16 @@ class SuperlineClient(
                 response.body?.close()
                 response.newBuilder().body(hint.toResponseBody()).build()
             }
+        }.build()
+
+    // The speech relay streams raw PCM with no format headers; the stock speech client plays a stream only when it knows
+    // the format, so the relay's documented format (24 kHz, 16-bit mono) is added here.
+    private val speechHttp = direct.newBuilder().retryOnConnectionFailure(false)
+        .readTimeout(SPEECH_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            if (!allows(request.url, SPEECH_PATH) || request.method != "POST") throw IOException("Invalid speech route")
+            withSpeechFormat(chain.proceed(request))
         }.build()
 
     private fun streamCompatibilityHint(body: String): String {
@@ -282,6 +295,11 @@ class SuperlineClient(
         allowUnterminatedBufferedSse = false,
         managedError = ::managedDailyBudget,
     ))
+
+    /** The server's voice (`POST {base}/audio/speech`, OpenAI Speech shape) with the device token, streamed as PCM. */
+    fun speech(apiKey: String = token(), baseUrl: String = modelBase): StreamingTtsModel = OpenAiSpeechModel(
+        endpoint(baseUrl, "/v1"), apiKey, SPEECH_MODEL, speechCapabilities, speechHttp,
+    )
 
     suspend fun listModels(main: String): ModelListResult {
         val base = modelBase
@@ -474,6 +492,24 @@ class SuperlineClient(
         // so a change to the preset reaches the managed model too. A smaller window made every phone step compact away the
         // page it had just read.
         val modelCapabilities: Capabilities get() = ProviderPresets.all.first { "deepseek" in it.familyTokens }.capabilities
+
+        const val SPEECH_MODEL = "superline-voice"
+        const val SPEECH_PATH = "/v1/audio/speech"
+        /** The relay's voices; the first is the default. Text is capped at 5,000 characters by the server. */
+        val speechCapabilities = TtsCapabilities(voices = linkedSetOf("stella", "tide"), maxChars = 5_000, formats = setOf("pcm", "wav"))
+        const val SPEECH_SAMPLE_RATE = 24_000
+        // The relay answers once its upstream sent the first audio; a stall this long between bytes is a failure.
+        private const val SPEECH_READ_TIMEOUT_SECONDS = 15L
+        private const val RATE_HEADER = "x-audio-sample-rate"
+        private const val CHANNELS_HEADER = "x-audio-channels"
+
+        /** Names the relay's PCM format on a successful `audio/pcm` answer that does not name one itself. */
+        internal fun withSpeechFormat(response: Response): Response {
+            val type = response.body?.contentType()
+            if (!response.isSuccessful || type == null || type.type != "audio" || type.subtype != "pcm") return response
+            if (response.header(RATE_HEADER) != null || response.header(CHANNELS_HEADER) != null) return response
+            return response.newBuilder().header(RATE_HEADER, SPEECH_SAMPLE_RATE.toString()).header(CHANNELS_HEADER, "1").build()
+        }
     }
 }
 

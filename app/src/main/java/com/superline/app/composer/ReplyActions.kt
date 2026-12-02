@@ -15,7 +15,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.voice.ManagedCallSpeech
 import com.wangzan101.mika.MikaApp
+import com.wangzan101.mika.core.model.TtsRequest
+import com.wangzan101.mika.media.splitForSpeech
 import com.wangzan101.mika.voice.VoicePlayback
 import com.wangzan101.mika.voice.model.VoiceModelEnvironment
 import kotlinx.coroutines.CancellationException
@@ -76,8 +80,37 @@ internal fun rememberReplyPlayback(): ReplyPlayback {
         val system = SystemReplySpeech(context)
         var job: Job? = null
         lateinit var playback: ReplyPlayback
-        playback = ReplyPlayback(play = { token, text ->
+        playback = ReplyPlayback(play = play@{ token, text ->
             job?.cancel()
+            // The managed app reads replies with the server's voice; the phone's engine says it when the server fails.
+            val server = app?.takeIf { ManagedInstallation.enabled }?.managedInstallation?.speechModel()
+            if (app != null && server != null) {
+                system.stop()
+                job = scope.launch {
+                    var started = false
+                    var handedOver = false
+                    try {
+                        val requests = splitForSpeech(text).map {
+                            TtsRequest(it, voice = ManagedCallSpeech.DEFAULT_VOICE, format = "pcm")
+                        }
+                        app.voicePlayer.playRequests(server, requests, streaming = true, onStarted = { started = true })
+                        app.voicePlayer.state.first { it !is VoicePlayback.Playing && it !is VoicePlayback.Loading }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        app.voicePlayer.stop()
+                        if (started) {
+                            Toast.makeText(context, "读不出来，过一会儿再试。", Toast.LENGTH_SHORT).show()
+                        } else {
+                            handedOver = true
+                            system.play(token, text) { completed -> playback.complete(completed); Unit }
+                        }
+                    } finally {
+                        if (!handedOver) playback.complete(token)
+                    }
+                }
+                return@play
+            }
             val tts = app?.let { VoiceModelEnvironment.get(it).tts }
             val configured = app != null && if (tts?.migrated == true) tts.current() != null
                 else app.voiceSettings.state.value.choice != null

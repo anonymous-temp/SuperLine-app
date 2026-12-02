@@ -314,6 +314,8 @@ class VoiceCallController(
             foregroundResumed = deps.foregroundResumed,
             connect = connect@{
                 if (standard) {
+                    // superline: The managed call speaks with the server's voice (null keeps the call's own voice).
+                    val speaker = deps.managedSpeaker()
                     return@connect try {
                         cascade.open(
                             CallUse.InApp,
@@ -325,6 +327,7 @@ class VoiceCallController(
                             customBrain = personal,
                             customListener = if (personal == null) null else deps.companyListener(),
                             systemVoice = deps.managed,
+                            customSpeaker = speaker,
                         ).also { currentRealtime = it }
                     } catch (e: VoiceModelError) {
                         throw VolcRealtimeException(VolcRealtimeException.Kind.AUTH)
@@ -473,6 +476,8 @@ class VoiceCallDeps(
     val personalCall: () -> PersonalCallBrain? = { null },
     val companyListener: () -> ((StreamingRecorder) -> SpeechSession)? = { null },
     val managed: Boolean = false,
+    // superline: The managed call's speaker (the server's voice, see ManagedCallSpeech), built once per connection.
+    val managedSpeaker: suspend () -> ((String) -> kotlinx.coroutines.flow.Flow<com.wangzan101.mika.voice.cascade.CascadeVoiceSession.PcmAudioOut>)? = { null },
 )
 
 // superline: Reuse the same call audio and lifecycle while personal turns keep their guarded tool scope.

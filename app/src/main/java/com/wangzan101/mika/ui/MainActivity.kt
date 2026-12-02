@@ -116,7 +116,6 @@ import com.wangzan101.mika.voicecall.ui.rememberVoiceCallController
 import com.wangzan101.mika.voicecall.VoiceCallService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import com.wangzan101.mika.about.ui.AboutCopy
 import com.wangzan101.mika.about.ui.AboutScreen
 import com.wangzan101.mika.about.ui.LicensesScreen
@@ -678,8 +677,8 @@ private fun MikaRoot(
     // 通话入口:输入栏常驻听筒按钮;信号一涨就亮出通话页(直开 extra 或按钮都行)
     var localVoiceCall by remember { mutableIntStateOf(0) }
     // superline: Keep the callback outside the conditional Compose call sites. With Kotlin 2.1.20, a lambda written inside
-    // if/else as a composable argument shares its group key with the next one; when the condition flips on screen (here:
-    // the phone's speech engine is found on resume) it reads the neighbour's slots and the app crashes (ClassCastException).
+    // if/else as a composable argument shares its group key with the next one; when the condition flips on screen (in 1.0.3:
+    // the phone's speech engine was found on resume) it reads the neighbour's slots and the app crashes (ClassCastException).
     val requestLocalVoiceCall: () -> Unit = remember { { localVoiceCall++ } }
     val voiceCallScope = rememberCoroutineScope()
     val voiceCallResumed = remember { MutableStateFlow(true) }
@@ -692,13 +691,9 @@ private fun MikaRoot(
             }
         } else null,
     )
-    var hasSystemVoice by remember { mutableStateOf(false) }
-    LaunchedEffect(managed) {
-        if (managed) voiceCallResumed.collectLatest { resumed ->
-            if (resumed) hasSystemVoice = com.wangzan101.mika.voice.SystemTtsDiscovery.engines(context).isNotEmpty()
-        }
-    }
-    val managedVoiceAvailable = managed && personalCall != null && installation.companyVoice() != null && hasSystemVoice
+    // superline: the call speaks with the server's voice, so the phone's speech engine is no longer a condition. The value
+    // still changes on screen (the conversation and the voice block arrive later): callbacks that depend on it use takeIf.
+    val managedVoiceAvailable = com.superline.app.voice.managedCallAvailable(managed, personalCall != null, installation.companyVoice() != null)
     val voiceCallDeps = remember(app) {
         VoiceCallDeps(
             context = context,
@@ -711,6 +706,7 @@ private fun MikaRoot(
             personalCall = { personalCall },
             companyListener = { app.voice.companyCallListener(useProvisioned = managed) },
             managed = managed,
+            managedSpeaker = { com.superline.app.voice.ManagedCallSpeech.forCall(context, managed, installation::speechModel) },
             conversationId = { app.chat.ui.value.conversationId },
             newConversation = { app.chat.claimConversation() },
             deskParent = { ConversationStore.shared(context).deskParent(it) },

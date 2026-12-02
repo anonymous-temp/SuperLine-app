@@ -13,7 +13,11 @@ import kotlinx.serialization.json.JsonPrimitive
  * Ended(Background) 在这里翻成「请回到前台」。前台的汇报、打字直接派单的结果也在这里变成本地说法。
  */
 
-fun voiceCallErrorText(error: VoiceCallError): String = tr(
+fun voiceCallErrorText(
+    error: VoiceCallError,
+    // superline: the managed call has no voice settings to check; its credential and setup failures read plainly.
+    managed: Boolean = com.superline.app.bootstrap.ManagedInstallation.enabled,
+): String = com.superline.app.voice.managedCallErrorText(error, managed) ?: tr(
     when (error) {
         VoiceCallError.Auth -> R.string.voicecall_error_auth
         VoiceCallError.ConnectTimeout -> R.string.voicecall_error_timeout

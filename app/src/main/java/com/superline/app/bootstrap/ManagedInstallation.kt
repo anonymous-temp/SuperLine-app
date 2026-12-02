@@ -181,6 +181,14 @@ class ManagedInstallation(private val app: MikaApp) {
     }
 
     internal fun companyVoice(): CompanyVoiceConfig? = CompanyVoiceConfig.read(app)
+
+    /** The server's voice for the call and 朗读, on the managed model's base and token; null in the upstream build. */
+    internal fun speechModel(): com.wangzan101.mika.core.model.StreamingTtsModel? {
+        val api = client ?: return null
+        if (token.isBlank()) return null
+        val base = config?.model?.baseUrl
+        return runCatching { if (base == null) api.speech(token) else api.speech(token, base) }.getOrNull()
+    }
     val config: BootstrapConfig?
         get() = layer.config
 
