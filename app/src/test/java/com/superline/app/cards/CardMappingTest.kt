@@ -12,13 +12,27 @@ class CardMappingTest {
 
     @Test fun readsPublishedNewsAndRecoveryFixtures() {
         val news = CardDto.decode("card_9f0e1d2c3b4a", fixture.first().jsonObject)
-        assertEquals(3, news.sections.first().values.size)
+        assertEquals(5, news.sections.first().values.size)
         assertEquals("https://example.org/a", news.source?.url)
         assertFalse(news.plainText().contains("这不是治疗建议"))
         val chart = CardDto.decode(id, fixture.last().jsonObject)
         assertEquals(listOf(2.0, 1.8), chart.recovery?.current?.median)
         assertNull(chart.recovery?.scenario)
         assertFalse(chart.plainText().contains("估计"))
+    }
+
+    /** The server writes a news summary in as many sentences as it needs: one to eight open, more is refused. */
+    @Test fun newsSummaryOfOneToEightSentencesOpens() {
+        fun news(count: Int): JsonObject {
+            val sentences = JsonArray((1..count).map { JsonPrimitive("第${it}句。") })
+            return Json.parseToJsonElement("""{"card_id":"$id","type":"push.news","title":"新进展","created_at":"2026-11-20T08:30:00+08:00",
+                "data":{"item_id":"n1","sentences":$sentences,"source":{"name":"期刊","date":"2026-11-18","url":"https://example.org/a"}}}""").jsonObject
+        }
+        assertEquals(listOf("第1句。"), CardDto.decode(id, news(1)).sections.single().values)
+        assertEquals((1..5).map { "第${it}句。" }, CardDto.decode(id, news(5)).sections.single().values)
+        assertEquals(8, CardDto.decode(id, news(CardDto.MAX_NEWS_SENTENCES)).sections.single().values.size)
+        assertThrows(IllegalArgumentException::class.java) { CardDto.decode(id, news(9)) }
+        assertThrows(IllegalArgumentException::class.java) { CardDto.decode(id, news(0)) }
     }
 
     @Test fun newsWithoutDisclaimerCarriesCheckedFiguresAndSkipsBrokenOnes() {

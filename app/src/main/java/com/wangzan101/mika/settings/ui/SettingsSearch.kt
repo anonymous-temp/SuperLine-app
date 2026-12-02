@@ -34,6 +34,8 @@ internal enum class SettingsRequirement {
     ManagedAccount,
     Personas,
     Memory,
+    /** superline: the person sets up their own models (not a managed installation, whose model comes from the server). */
+    OwnModels,
 }
 
 /**

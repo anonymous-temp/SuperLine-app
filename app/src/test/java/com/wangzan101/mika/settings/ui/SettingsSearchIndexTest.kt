@@ -39,11 +39,13 @@ class SettingsSearchIndexTest {
         val all = SettingsSearchIndex.available(SettingsRequirement.entries.toSet()).map { it.id }.toSet()
         assertEquals(entries.map { it.id }.toSet(), all)
         for (e in entries) assertEquals(e.id, e.requires == null, e.id in none)
-        for (id in listOf("developer", "run_stats", "device_directories", "root", "sandbox", "recovery", "self_check", "mcp_servers", "personal", "personas", "memory")) {
+        for (id in listOf("developer", "run_stats", "device_directories", "root", "sandbox", "recovery", "self_check", "mcp_servers", "personal", "personas", "memory", "models")) {
             assertFalse("$id 不该无条件出现", id in none)
         }
         val devOnly = SettingsSearchIndex.available(setOf(SettingsRequirement.Developer)).map { it.id }
         assertTrue("developer" in devOnly && "run_stats" in devOnly && "root" !in devOnly)
+        // superline: a managed installation (no OwnModels) offers no model page in search, as its settings page has no model row.
+        assertTrue("models" in SettingsSearchIndex.available(setOf(SettingsRequirement.OwnModels)).map { it.id })
     }
 
     /** 13 种界面语言里,每个条目都按该语言的标题找得到;不靠英文关键词。 */

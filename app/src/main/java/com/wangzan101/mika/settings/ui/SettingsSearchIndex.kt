@@ -18,7 +18,8 @@ internal object SettingsSearchIndex {
     private val ADVANCED = R.string.settings_advanced
 
     val entries: List<SettingsSearchEntry> = listOf(
-        SettingsSearchEntry("models", SettingsDestination.Models, MODEL),
+        // superline: not in managed builds, where the settings page has no model row.
+        SettingsSearchEntry("models", SettingsDestination.Models, MODEL, requires = SettingsRequirement.OwnModels),
 
         SettingsSearchEntry("phone_ops", Page(SettingsPage.PhoneOps), R.string.settings_phone_ops, listOf(CAPABILITIES)),
         SettingsSearchEntry("pause", Page(SettingsPage.Pause), R.string.pause_title, listOf(CAPABILITIES)),

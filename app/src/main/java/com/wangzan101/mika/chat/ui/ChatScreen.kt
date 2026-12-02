@@ -499,7 +499,9 @@ fun ChatScreen(
                         }
                     }
                     GlassSurface(backdrop = backdrop, modifier = Modifier.align(Alignment.Center), shape = TopBarShape) {
-                        Row(Modifier.clip(TopBarShape).clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_usage_title)) { showUsage = true }
+                        // superline: The usage panel names the model and its requests; the managed build's title opens nothing.
+                        val usageClick = Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_usage_title)) { showUsage = true }
+                        Row(Modifier.clip(TopBarShape).then(usageClick.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled } ?: Modifier)
                             .testTag("chat-usage-title").height(MikaSize.IconButton + 4.dp).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(delegatedTaskTitle ?: if (medical) com.superline.app.Product.ASSISTANT else ChatCopy.APP_TITLE, style = MikaType.Title.copy(fontWeight = WordmarkWeight), color = c.ink, maxLines = 1)
@@ -626,7 +628,8 @@ fun ChatScreen(
             reduceMotion = reduceMotion,
         )
 
-        if (showMainModel) {
+        // superline: No model picker in the managed build (the chip that opens it is not drawn either).
+        if (showMainModel && !com.superline.app.bootstrap.ManagedInstallation.enabled) {
             MainModelSheet(
                 ui = ui.mainModel,
                 onPick = vm::chooseMainModel,
@@ -677,7 +680,7 @@ fun ChatScreen(
         }
 
         // 面板里的「当前模型」跟着本对话在主模型入口里存的选择走,和这个对话下一次任务用的一致
-        if (showUsage) ConversationUsageSheet(ui.conversationId, onDismiss = { showUsage = false }, onOpenUsage = openUsage,
+        if (showUsage && !com.superline.app.bootstrap.ManagedInstallation.enabled) ConversationUsageSheet(ui.conversationId, onDismiss = { showUsage = false }, onOpenUsage = openUsage,
             mainOverride = ui.mainModel.override)
     if (showRecords) {
         CallRecordsSheet(

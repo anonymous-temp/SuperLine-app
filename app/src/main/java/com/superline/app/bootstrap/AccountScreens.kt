@@ -66,7 +66,9 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) {
     val scope = rememberCoroutineScope()
-    val deleted = account.deletionComplete
+    // superline: After a deletion or a log-out the page only erases this phone's data, the same way for both.
+    val signedOut = account.signedOut
+    val deleted = account.deletionComplete || signedOut
     var recovering by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -81,7 +83,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
     val canConnect = consentAllowsConnection(version, checked, recovering, code)
 
     LaunchedEffect(release, retry) {
-        if (account.deletionPending) return@LaunchedEffect
+        if (account.deletionPending || deleted) return@LaunchedEffect
         legalFailed = false
         try {
             version = release.currentLegalVersion()
@@ -134,6 +136,7 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                     XiaoyinAvatar(80.dp, Modifier.shadow(14.dp, CircleShape, clip = false))
                     Text(
                         when {
+                            signedOut -> "已退出登录"
                             deleted -> "账号和数据已删除"
                             account.deletionPending -> "删除账号数据"
                             recovering -> "用恢复码找回"
@@ -216,6 +219,7 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     var confirmRotate by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var retryDelete by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf<Leaving?>(null) }
 
     suspend fun loadCode(rotate: Boolean = false) {
         loading = true
@@ -243,29 +247,24 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                         Text("恢复码", style = MikaType.Caption, color = c.ink2)
                         if (loading) PatientLoadingDots()
                         code?.let { displayed ->
-                            Text(
-                                displayed, Modifier.padding(top = 6.dp),
-                                style = MikaType.Title.copy(fontSize = 22.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace),
-                                color = c.ink,
-                            )
+                            RecoveryCodeText(displayed, Modifier.padding(top = 6.dp))
                             Text(
                                 "换手机时，在新手机上点「已有账号？用恢复码找回」，输入这串码。请抄下来或截图保存。",
                                 Modifier.padding(top = 8.dp), style = MikaType.Caption, color = c.ink2,
                             )
-                            MikaButton("复制恢复码", {
-                                val clip = ClipData.newPlainText("恢复码", displayed)
-                                clip.description.extras = PersistableBundle().apply {
-                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                }
-                                app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                                Toast.makeText(app, "已复制", Toast.LENGTH_SHORT).show()
-                            }, Modifier.fillMaxWidth().padding(top = 12.dp), kind = ButtonKind.Secondary)
+                            MikaButton("复制恢复码", { copyRecoveryCode(app, displayed) },
+                                Modifier.fillMaxWidth().padding(top = 12.dp), kind = ButtonKind.Secondary)
                         }
                         if (code == null && !loading) MikaButton("重试", { scope.launch { loadCode() } }, kind = ButtonKind.Text)
                     }
                 }
                 if (code != null) GroupCard {
                     ListRow(MikaIcons.Refresh, "换一个恢复码", subtitle = "旧的恢复码会立刻失效", first = true, onClick = { confirmRotate = true }) { RowChevron() }
+                }
+                // superline: Log out, or log out to sign in to another account; both end on the first-run page.
+                if (account.canSignOut) GroupCard {
+                    ListRow(MikaIcons.Power, "退出登录", first = true, onClick = { leaving = Leaving.LogOut }) { RowChevron() }
+                    ListRow(MikaIcons.Person, "换一个账号登录", onClick = { leaving = Leaving.SwitchAccount }) { RowChevron() }
                 }
             }
             error?.let { Text(it, style = MikaType.Body, color = c.bad) }
@@ -274,7 +273,8 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                 ListRow(
                     MikaIcons.Trash, if (retryDelete) "重试删除" else "删除我的全部数据",
                     subtitle = "账号、记录和本机数据都会删除，无法恢复", first = true, titleColor = c.bad,
-                    onClick = if (loading) null else ({ confirm = true }),
+                    // Made first and then chosen: a callback written inside if/else crashed once its condition changed on screen.
+                    onClick = { confirm = true }.takeUnless { loading },
                 ) { RowChevron() }
             }
         }
@@ -291,6 +291,55 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
             }) { Text("更换") }
         },
     )
+    leaving?.let { mode ->
+        // Without a recovery code on screen, logging out takes a second, explicit tap.
+        var unsaved by remember(mode) { mutableStateOf(false) }
+        val shown = code
+        MikaDialog(
+            onDismissRequest = { leaving = null },
+            title = {
+                Text(when {
+                    unsaved -> "不抄恢复码就退出？"
+                    mode == Leaving.SwitchAccount -> "换一个账号登录？"
+                    else -> "退出登录？"
+                })
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+                    if (mode == Leaving.SwitchAccount && !unsaved) Text("会先退出现在的账号。")
+                    if (!unsaved) when {
+                        shown != null -> {
+                            RecoveryCodeText(shown)
+                            MikaButton("复制恢复码", { copyRecoveryCode(app, shown) }, Modifier.fillMaxWidth(), kind = ButtonKind.Secondary)
+                        }
+                        loading -> PatientLoadingDots()
+                        else -> {
+                            Text("恢复码没加载出来。")
+                            TextButton({ scope.launch { loadCode() } }) { Text("重试") }
+                        }
+                    }
+                    Text("没有恢复码，这个账号在任何手机上都打不开了。")
+                }
+            },
+            dismissButton = { TextButton({ leaving = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton({
+                    if (shown == null && !unsaved) {
+                        unsaved = true
+                    } else {
+                        leaving = null
+                        runCatching { account.signOut() }.onFailure { error = "没退出成功，请重试。" }
+                    }
+                }, enabled = !loading || unsaved) {
+                    Text(when {
+                        unsaved -> "仍然退出"
+                        mode == Leaving.SwitchAccount -> "退出并换账号"
+                        else -> "退出登录"
+                    }, color = c.bad)
+                }
+            },
+        )
+    }
     if (confirm) MikaDialog(
         onDismissRequest = { confirm = false },
         title = { Text("删除我的全部数据？") },
@@ -318,14 +367,34 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     )
 }
 
+private enum class Leaving { LogOut, SwitchAccount }
+
+@Composable
+private fun RecoveryCodeText(code: String, modifier: Modifier = Modifier) {
+    Text(
+        code, modifier,
+        style = MikaType.Title.copy(fontSize = 22.sp, letterSpacing = 1.sp, fontFamily = FontFamily.Monospace),
+        color = MikaTheme.colors.ink,
+    )
+}
+
+private fun copyRecoveryCode(context: android.content.Context, code: String) {
+    val clip = ClipData.newPlainText("恢复码", code)
+    clip.description.extras = PersistableBundle().apply {
+        putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 private fun FinishAccountDeletion(account: InstallationAccount) {
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    Text("清除本机资料后，重新打开 SuperLine 即可开始使用。", color = MikaTheme.colors.ink2)
+    Text("清除本机资料后，重新打开 ${com.superline.app.Product.NAME} 即可开始使用。", color = MikaTheme.colors.ink2)
     LaunchedEffect(account, attempt) {
         if (attempt == 0) delay(2_500)
-        failed = runCatching { account.clearDeletedAccount() }.isFailure
+        failed = runCatching { account.clearLocalData() }.isFailure
     }
     if (failed) {
         Text("无法清除本机资料。", color = MikaTheme.colors.ink2)

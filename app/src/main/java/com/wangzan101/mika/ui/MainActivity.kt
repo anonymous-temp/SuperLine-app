@@ -256,7 +256,10 @@ class MainActivity : ComponentActivity() {
                             if (offline) android.util.Log.i("SuperLine", "Using cached managed configuration")
                         }
                         if (state !is BootstrapState.Ready) {
-                            BootstrapScreen(state) { retryScope.launch { coordinator.ensureReady() } }
+                            // superline: A phone signed out from elsewhere logs out here and returns to the first-run page.
+                            val signInAgain: () -> Unit = { account?.signOut() }
+                            BootstrapScreen(state, retry = { retryScope.launch { coordinator.ensureReady() } },
+                                signInAgain = signInAgain.takeIf { account?.canSignOut == true })
                             return@KeyboardDismissArea
                         }
                     }

@@ -303,6 +303,8 @@ fun SettingsScreen(
         if (account != null) add(SettingsRequirement.ManagedAccount)
         if (onOpenPersonas != null) add(SettingsRequirement.Personas)
         if (onOpenMemory != null) add(SettingsRequirement.Memory)
+        // superline: the managed build's model comes from the server and is not named or changed here.
+        if (!com.superline.app.bootstrap.ManagedInstallation.enabled) add(SettingsRequirement.OwnModels)
     }
     val openSearchResult: (SettingsDestination) -> Unit = { d ->
         when (d) {
@@ -329,6 +331,8 @@ fun SettingsScreen(
             mainModel = roles.main?.let { id -> configs.firstOrNull { it.id == id } }?.let(ProviderConnection::displayName)
                 ?: roles.mainGroup?.let { id -> groups.firstOrNull { it.id == id }?.name },
             onBack = onBack, onProblem = onProblem, onOpenModels = onOpenModels,
+            // superline: no model row in the managed build (its model page lists model names).
+            showModels = !com.superline.app.bootstrap.ManagedInstallation.enabled,
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
             onOpenPhoneSetup = { onFix(Fix.OpenPhoneSetup) }.takeIf { medicalEnabled != null },
             medicalEnabled = medicalEnabled,
@@ -366,8 +370,12 @@ fun SettingsScreen(
         )
         SettingsPage.SuperlineAccount -> account?.let { AccountSettings(it, onBack = toHome) }
         SettingsPage.Advanced -> AdvancedSettingsContent(
-            proxy = proxy, proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
-            webSearch = webSearch, onOpenWebSearch = { editingSearch = true },
+            // superline: the managed build has search built in and its own traffic does not go through the proxy, so
+            // neither row is shown; with both gone the 网络 group is not drawn.
+            proxy = proxy.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled },
+            proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
+            webSearch = webSearch.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled },
+            onOpenWebSearch = { editingSearch = true },
             sandbox = sandboxStatus, onOpenSandbox = { page = SettingsPage.Sandbox },
             pluginsCount = pluginRecords.size, onOpenPlugins = { page = SettingsPage.Plugins },
             onOpenEnvVars = { page = SettingsPage.EnvVars },
@@ -477,7 +485,7 @@ fun SettingsScreen(
         SettingsPage.Pause -> PauseScreen(onBack = toHome, onFix = ::fix)
     }
 
-    if (editingProxy) NetProxyDialog(
+    if (editingProxy && !com.superline.app.bootstrap.ManagedInstallation.enabled) NetProxyDialog(
         initial = proxy.orEmpty(),
         onDismiss = { editingProxy = false },
         onSave = { v ->
@@ -489,7 +497,7 @@ fun SettingsScreen(
         },
     )
 
-    if (editingSearch) WebSearchDialog(
+    if (editingSearch && !com.superline.app.bootstrap.ManagedInstallation.enabled) WebSearchDialog(
         initial = webSearch ?: WebSearchConfig(),
         onDismiss = { editingSearch = false },
         onSave = { config ->
@@ -567,6 +575,8 @@ internal fun SettingsContent(
     onBack: () -> Unit,
     onProblem: (Problem) -> Unit,
     onOpenModels: () -> Unit,
+    // superline: false hides the model group (managed builds).
+    showModels: Boolean = true,
     onOpenPhoneOps: () -> Unit = {},
     onOpenPhoneSetup: (() -> Unit)? = null,
     medicalEnabled: Boolean? = null,
@@ -630,11 +640,13 @@ internal fun SettingsContent(
 
         StatusSummary(check, onProblem)
 
-        GroupLabel(stringResource(R.string.settings_model))
-        GroupCard {
-            ListRow(MikaIcons.Spark, stringResource(R.string.settings_model), first = true, onClick = onOpenModels) {
-                RowValue(mainModel ?: stringResource(R.string.settings_not_set))
-                RowChevron()
+        if (showModels) {
+            GroupLabel(stringResource(R.string.settings_model))
+            GroupCard {
+                ListRow(MikaIcons.Spark, stringResource(R.string.settings_model), first = true, onClick = onOpenModels) {
+                    RowValue(mainModel ?: stringResource(R.string.settings_not_set))
+                    RowChevron()
+                }
             }
         }
 

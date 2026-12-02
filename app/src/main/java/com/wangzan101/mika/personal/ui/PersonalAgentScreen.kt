@@ -269,6 +269,14 @@ fun PersonalAgentScreen(
         runtime.setInboxDraft(drafting)
         onStopOrDispose { runtime.setInboxDraft(false) }
     }
+    // superline: In the managed build a sent message shows at once from this copy, while the bootstrap refresh runs
+    // ahead of the turn; the stored message takes its place, at the same spot, as soon as it lands.
+    val conversationId by runtime.currentId.collectAsState()
+    val sending = remember(conversationId) { mutableStateListOf<SentMessage>() }
+    val sentKeys = remember { java.util.concurrent.atomic.AtomicLong() }
+    val storedIds = remember(state.messages) { state.messages.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(storedIds) { sending.removeAll { sent -> sent.id?.let { it in storedIds } == true } }
+    val shownSends = sending.filter { sent -> sent.id?.let { it in storedIds } != true }
     val sendFailed = stringResource(R.string.personal_send_failed)
     // superline: Shortcut sends leave an unrelated draft available for editing.
     fun send(message: String, consumeDraft: Boolean) {
@@ -276,17 +284,32 @@ fun PersonalAgentScreen(
         if (text.isEmpty()) return
         if (consumeDraft) draft = ""
         followLatest = true
+        val sends = sending
+        val sent = if (managedTasks) SentMessage(sentKeys.incrementAndGet(), text).also { sends.add(it) } else null
         scope.launch {
             try {
-                runtime.send(text)
+                val id = runtime.send(text)
+                if (sent != null) {
+                    sent.id = id
+                    if (id == null) sends.remove(sent)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                sent?.let { sends.remove(it) }
                 if (draft.isBlank()) draft = text
                 sendError = personalSystemText(context, (error as? PersonalSystemException)?.systemType, error.message ?: sendFailed)
             }
         }
     }
+    // superline: From send until the reply shows anything (text, a step, a task row), one waiting row stands where the
+    // reply will appear. A step of the reply that started a task shows as that task's row instead.
+    val waitingIds = remember(state.messages) {
+        state.messages.filter { it.role == "user" && !it.handled }.mapTo(HashSet()) { it.id }
+    }
+    val replyShown = preview.isNotBlank() || pendingCards.isNotEmpty()
+    val turnTaskShown = taskProgress != null && runningTask != null && runningTask.sourceId in waitingIds
+    val awaitingReply = managedTasks && !replyShown && !turnTaskShown && (shownSends.isNotEmpty() || waitingIds.isNotEmpty())
     // superline: Follow the measured bottom anchor, including bubble, card and keyboard resizes.
     LaunchedEffect(list, followLatest) {
         if (followLatest) snapshotFlow { list.layoutInfo }.collect { layout ->
@@ -311,7 +334,8 @@ fun PersonalAgentScreen(
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(timelineGestures).testTag("personal-timeline"),
                 contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (messages.isEmpty()) item("welcome") {
+                // superline: A first message just sent replaces the welcome at once.
+                if (messages.isEmpty() && shownSends.isEmpty()) item("welcome") {
                     Column(Modifier.fillMaxWidth().padding(top = 60.dp, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.personal_welcome_title), style = MikaType.LargeTitle, color = c.ink, textAlign = TextAlign.Center)
                         Text(stringResource(R.string.personal_welcome_body),
@@ -364,19 +388,45 @@ fun PersonalAgentScreen(
                                 }
                             }
                         }
-                        if (!message.handled) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), style = MikaType.Micro, color = c.ink3)
+                        // superline: The managed build's waiting row below says the same, so this line is not repeated there.
+                        if (!message.handled && !managedTasks) Text(stringResource(R.string.personal_received), Modifier.padding(top = 4.dp, end = 5.dp), style = MikaType.Micro, color = c.ink3)
                         if (task != null) TextButton(onClick = { selectedTask = task.id }) { Text(stringResource(R.string.personal_view_task), style = MikaType.Hint) }
+                    }
+                }
+                // superline: A message just sent, drawn as the stored one will be until it lands.
+                items(shownSends, key = { "sending-" + it.key }) { sent ->
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        Text(sent.text, Modifier.fillMaxWidth(0.8f).wrapContentWidth(Alignment.End)
+                            .background(c.accent, MikaShapes.UserBubble).padding(horizontal = 14.dp, vertical = 10.dp),
+                            style = MikaType.Body, color = c.onAccent)
+                    }
+                }
+                // superline: The reply in flight (waiting dots, then the streamed words) has the portrait and bubble of a
+                // committed reply and stands where that reply will be, above the live task row, so nothing moves on commit.
+                if (replyShown || awaitingReply) {
+                    item("pending") {
+                        val answerBubble = Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start)
+                            .background(c.answer, MikaShapes.AnswerBubble).padding(horizontal = 14.dp, vertical = 10.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                            if (managed) XiaoyinAvatar(32.dp)
+                            Column {
+                                if (replyShown) PersonalReply(preview, false, answerBubble, cards = installation?.cards(), attachments = pendingCards,
+                                    pending = true, bookingMatches = bookingMatches, olderCards = messages.flatMap { listOfNotNull(it.cardId) + it.cardIds })
+                                else Box(answerBubble.testTag("personal-waiting")) {
+                                    com.wangzan101.mika.chat.ui.ThinkingDots(reduceMotion)
+                                }
+                            }
+                        }
                     }
                 }
                 if (runningTask != null && taskProgress != null) {
                     item("live-task-" + runningTask.id) {
-                        Box(Modifier.fillMaxWidth().padding(start = if (managed) 40.dp else 0.dp)) { taskProgress(runningTask) }
-                    }
-                }
-                if (preview.isNotBlank() || pendingCards.isNotEmpty()) {
-                    item("pending") {
-                        PersonalReply(preview, false, cards = installation?.cards(), attachments = pendingCards, pending = true,
-                        bookingMatches = bookingMatches, olderCards = messages.flatMap { listOfNotNull(it.cardId) + it.cardIds })
+                        // superline: Aligned with the replies; the portrait once per block, so not right under a reply.
+                        if (managed) {
+                            val followsReply = replyShown || awaitingReply ||
+                                shownSends.isEmpty() && messages.lastOrNull()?.role == "assistant"
+                            AssistantLead(avatar = !followsReply) { taskProgress(runningTask) }
+                        } else Box(Modifier.fillMaxWidth()) { taskProgress(runningTask) }
                     }
                 }
                 item("bottom") { Spacer(Modifier.height(4.dp)) }
@@ -437,6 +487,36 @@ fun PersonalAgentScreen(
     val actionErrorText = actionError?.let { personalStopErrorText(context, it) }
     (sendError ?: actionErrorText)?.let { error -> AlertDialog(onDismissRequest = { sendError = null; runtime.clearError() }, text = { Text(error) },
         confirmButton = { TextButton(onClick = { sendError = null; runtime.clearError() }) { Text(stringResource(R.string.personal_ok)) } }) }
+}
+
+/** superline: A message sent from this screen that is not in the conversation store yet; [id] is set once it is stored. */
+private class SentMessage(val key: Long, val text: String) {
+    var id by mutableStateOf<String?>(null)
+}
+
+/**
+ * superline: [content] beside the assistant's portrait, placed as a committed reply is (32 dp portrait, 8 dp gap). With
+ * [avatar] false the place stays empty; when [content] draws nothing the row takes no room at all.
+ */
+@Composable
+private fun AssistantLead(avatar: Boolean, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(
+        content = {
+            Box(Modifier.size(32.dp)) { if (avatar) XiaoyinAvatar(32.dp) }
+            Box { content() }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val gap = 8.dp.roundToPx()
+        val lead = measurables[0].measure(androidx.compose.ui.unit.Constraints())
+        val body = measurables[1].measure(constraints.copy(minWidth = 0, minHeight = 0,
+            maxWidth = (constraints.maxWidth - lead.width - gap).coerceAtLeast(0)))
+        if (body.height == 0) layout(constraints.minWidth, 0) {}
+        else layout(constraints.maxWidth, maxOf(lead.height, body.height)) {
+            lead.placeRelative(0, 0)
+            body.placeRelative(lead.width + gap, 0)
+        }
+    }
 }
 
 @Composable
