@@ -1001,7 +1001,10 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
         /** superline: The notes a delegated phone task reads beside the person's request; they are the assistant's, not the person's. */
         internal fun delegatedBrief(original: String, goal: String): String = buildString {
-            append("这件事是用户在聊天里交给我的，我在手机上把它办完。只办用户要的这件事；要在服务端办的事（记录、预约、提醒等）我回到聊天里再办，这里不做，也不算进完成条件。")
+            // Measured on 1.0.4 and the first 1.0.5 candidate: asked how to get from A to B and how long it takes, the task
+            // read every travel mode and each one's alternatives (44-50 model calls, about 8 minutes). The page that
+            // answers the question ends the task; more is for the person to ask for.
+            append("这件事是用户在聊天里交给我的，我在手机上把它办完。只办用户要的这件事：页面上已经能回答，就回答并结束，不逐个翻看别的选项，也不顺带收集没问的信息，除非用户要比较或要全部。要在服务端办的事（记录、预约、提醒等）我回到聊天里再办，这里不做，也不算进完成条件。")
             if (original.trim() != goal.trim()) append("\n用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n").append(original)
         }
 
