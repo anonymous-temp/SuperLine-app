@@ -3,6 +3,7 @@ package com.superline.app.bootstrap
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.superline.app.net.SuperlineHttpError
 import com.superline.app.personal.XiaoyinAvatar
@@ -52,6 +55,8 @@ import com.superline.app.release.LegalViewer
 import com.superline.app.release.PublicRelease
 import com.superline.app.release.consentAllowsConnection
 import com.wangzan101.mika.ui.components.ButtonKind
+import com.wangzan101.mika.ui.components.ButtonSize
+import com.wangzan101.mika.ui.components.RowValue
 import com.wangzan101.mika.ui.components.MikaButton
 import com.wangzan101.mika.ui.components.MikaDialog
 import com.wangzan101.mika.ui.components.PageBackground
@@ -60,6 +65,8 @@ import com.wangzan101.mika.ui.theme.MikaSpace
 import com.wangzan101.mika.ui.theme.MikaTheme
 import com.wangzan101.mika.ui.theme.MikaType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -81,16 +88,70 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
     var retry by remember { mutableIntStateOf(0) }
     val agreed = consentAllowsConnection(version, checked)
     val canConnect = consentAllowsConnection(version, checked, recovering, code)
+    // superline: Sign-in by mobile number when the server offers it; otherwise (and while unknown) the 1.0.5 page.
+    var methods by remember { mutableStateOf<LoginMethods?>(null) }
+    val smsOffered = methods?.sms == true
+    var phone by rememberSaveable { mutableStateOf("") }
+    var smsCode by rememberSaveable { mutableStateOf("") }
+    var wait by remember { mutableStateOf<ResendWait?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    val remaining = rememberResendRemaining(wait)
+    val phoneMain = smsOffered && !recovering && !account.deletionPending && !deleted
 
     LaunchedEffect(release, retry) {
         if (account.deletionPending || deleted) return@LaunchedEffect
         legalFailed = false
-        try {
-            version = release.currentLegalVersion()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            legalFailed = true
+        val (offered, legal) = coroutineScope {
+            val asked = async { account.loginMethods() }
+            val read: String? = try {
+                release.currentLegalVersion()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            asked.await() to read
+        }
+        methods = offered
+        if (legal == null) legalFailed = true else version = legal
+    }
+
+    fun sendCode() {
+        if (busy || !PhoneLogin.canAskForCode(phone, remaining, sending)) return
+        if (!agreed) {
+            error = PhoneLogin.consentFirst(version)
+            return
+        }
+        sending = true
+        error = null
+        scope.launch {
+            try {
+                wait = ResendWait(SystemClock.elapsedRealtime(), account.sendSignInCode(version, checked, phone))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = PhoneLogin.message(e)
+                PhoneLogin.retryAfter(e)?.let { wait = ResendWait(SystemClock.elapsedRealtime(), it) }
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    fun submitPhone() {
+        if (busy || !PhoneLogin.canSignIn(version, checked, phone, smsCode)) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                account.connectWithPhone(version, checked, phone, smsCode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = PhoneLogin.message(e)
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -158,11 +219,24 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                         label = { Text("恢复码") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     )
                 } else if (!account.deletionPending && !deleted) {
-                    GroupCard(Modifier.padding(top = 28.dp)) {
+                    if (phoneMain) {
+                        PhoneCodeFields(
+                            phone = phone, onPhone = { phone = PhoneLogin.phoneInput(it); error = null },
+                            code = smsCode, onCode = { smsCode = PhoneLogin.codeInput(it); error = null },
+                            sendLabel = if (sending) "正在发送…" else PhoneLogin.resendLabel(remaining),
+                            canSend = !busy && PhoneLogin.canAskForCode(phone, remaining, sending),
+                            onSend = { sendCode() }, enabled = !busy, modifier = Modifier.padding(top = 24.dp),
+                        )
+                        // Next to the fields it is about, not below the feature card.
+                        error?.let {
+                            Text(it, Modifier.padding(top = 12.dp), style = MikaType.Body, color = c.bad, textAlign = TextAlign.Center)
+                        }
+                    }
+                    GroupCard(Modifier.padding(top = if (phoneMain) 20.dp else 28.dp)) {
                         WELCOME_FEATURES.forEachIndexed { i, f -> WelcomeFeature(f.first, f.second, f.third, first = i == 0) }
                     }
                 }
-                error?.let {
+                if (!phoneMain) error?.let {
                     Text(it, Modifier.padding(top = 16.dp), style = MikaType.Body, color = c.bad, textAlign = TextAlign.Center)
                 }
                 if (deleted) Column(Modifier.padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -178,20 +252,34 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
                     if (legalFailed) TextButton({ retry++ }) { Text("协议没加载出来，点这里重试") }
                     else if (version == null) Text("正在加载协议…", Modifier.padding(vertical = 6.dp), style = MikaType.Hint, color = c.ink3)
                 }
+                // superline: The actions wait for the sign-in methods, so the page does not change under the person's finger.
                 if (deleted) Unit
                 else if (busy) PatientLoadingDots()
-                else MikaButton(
+                else if (methods != null || account.deletionPending) MikaButton(
                     when {
                         account.deletionPending -> "重试"
                         recovering -> "找回账号"
+                        phoneMain -> "手机号登录"
                         else -> "开始使用"
                     },
-                    { submit(recovering) },
+                    { if (phoneMain) submitPhone() else submit(recovering) },
                     Modifier.fillMaxWidth().padding(top = 8.dp),
-                    enabled = account.deletionPending || canConnect,
+                    enabled = account.deletionPending || (if (phoneMain) PhoneLogin.canSignIn(version, checked, phone, smsCode) else canConnect),
                 )
-                if (!account.deletionPending && !busy && !deleted) {
-                    MikaButton(
+                if (!account.deletionPending && !busy && !deleted && methods != null) {
+                    if (phoneMain) Row(Modifier.fillMaxWidth()) {
+                        MikaButton(
+                            "用恢复码找回",
+                            {
+                                recovering = true
+                                code = ""
+                                error = null
+                            },
+                            Modifier.weight(1f),
+                            kind = ButtonKind.Text,
+                        )
+                        MikaButton("不登录，先用着", { submit(false) }, Modifier.weight(1f), kind = ButtonKind.Text, enabled = canConnect)
+                    } else MikaButton(
                         if (recovering) "返回" else "已有账号？用恢复码找回",
                         {
                             recovering = !recovering
@@ -220,6 +308,26 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     var deleting by remember { mutableStateOf(false) }
     var retryDelete by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf<Leaving?>(null) }
+    // superline: The bound mobile number, when the server offers sign-in by number.
+    var methods by remember { mutableStateOf<LoginMethods?>(null) }
+    var boundPhone by remember { mutableStateOf<String?>(null) }
+    var phoneRow by remember { mutableStateOf(PhoneRow.Loading) }
+    var bindingPhone by remember { mutableStateOf(false) }
+
+    suspend fun loadPhone() {
+        phoneRow = PhoneRow.Loading
+        val offered = account.loginMethods()
+        methods = offered
+        if (!offered.sms) return
+        phoneRow = try {
+            boundPhone = account.phone()
+            PhoneRow.Ready
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            PhoneRow.Failed
+        }
+    }
 
     suspend fun loadCode(rotate: Boolean = false) {
         loading = true
@@ -237,6 +345,7 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
     }
 
     LaunchedEffect(account) { loadCode() }
+    LaunchedEffect(account) { loadPhone() }
     BackHandler(deleting) {}
     val c = MikaTheme.colors
     PageScaffold(title = "账号与恢复", onBack = { if (!deleting) onBack() }) {
@@ -249,7 +358,8 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                         code?.let { displayed ->
                             RecoveryCodeText(displayed, Modifier.padding(top = 6.dp))
                             Text(
-                                "换手机时，在新手机上点「已有账号？用恢复码找回」，输入这串码。请抄下来或截图保存。",
+                                if (methods?.sms == true) "换手机时，在新手机上点「用恢复码找回」，输入这串码。请抄下来或截图保存。"
+                                else "换手机时，在新手机上点「已有账号？用恢复码找回」，输入这串码。请抄下来或截图保存。",
                                 Modifier.padding(top = 8.dp), style = MikaType.Caption, color = c.ink2,
                             )
                             MikaButton("复制恢复码", { copyRecoveryCode(app, displayed) },
@@ -260,6 +370,27 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                 }
                 if (code != null) GroupCard {
                     ListRow(MikaIcons.Refresh, "换一个恢复码", subtitle = "旧的恢复码会立刻失效", first = true, onClick = { confirmRotate = true }) { RowChevron() }
+                }
+                if (methods?.sms == true) GroupCard {
+                    val shown = boundPhone
+                    // Made first and then chosen (see the deletion row below). A bound number is shown, not changed.
+                    val openPhone: () -> Unit = {
+                        bindingPhone = phoneRow == PhoneRow.Ready
+                        if (phoneRow == PhoneRow.Failed) scope.launch { loadPhone() }
+                    }
+                    ListRow(
+                        MikaIcons.Phone, "绑定手机号",
+                        subtitle = when {
+                            shown != null -> null
+                            phoneRow == PhoneRow.Failed -> "没加载出来，点这里重试"
+                            phoneRow == PhoneRow.Loading -> "正在加载…"
+                            else -> "换手机时，用手机号收验证码就能登录"
+                        },
+                        first = true,
+                        onClick = openPhone.takeIf { shown == null && phoneRow != PhoneRow.Loading },
+                    ) {
+                        if (shown != null) RowValue(shown) else if (phoneRow == PhoneRow.Ready) RowChevron()
+                    }
                 }
                 // superline: Log out, or log out to sign in to another account; both end on the first-run page.
                 if (account.canSignOut) GroupCard {
@@ -291,10 +422,15 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
             }) { Text("更换") }
         },
     )
+    if (bindingPhone) BindPhoneDialog(account, onBound = {
+        boundPhone = it
+        bindingPhone = false
+    }, onDismiss = { bindingPhone = false })
     leaving?.let { mode ->
         // Without a recovery code on screen, logging out takes a second, explicit tap.
         var unsaved by remember(mode) { mutableStateOf(false) }
         val shown = code
+        val signInPhone = boundPhone
         MikaDialog(
             onDismissRequest = { leaving = null },
             title = {
@@ -318,19 +454,20 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
                             TextButton({ scope.launch { loadCode() } }) { Text("重试") }
                         }
                     }
-                    Text("没有恢复码，这个账号在任何手机上都打不开了。")
+                    if (signInPhone != null) Text("退出后，用手机号 $signInPhone 收验证码就能再登录。")
+                    else Text("没有恢复码，这个账号在任何手机上都打不开了。")
                 }
             },
             dismissButton = { TextButton({ leaving = null }) { Text("取消") } },
             confirmButton = {
                 TextButton({
-                    if (shown == null && !unsaved) {
+                    if (shown == null && !unsaved && signInPhone == null) {
                         unsaved = true
                     } else {
                         leaving = null
                         runCatching { account.signOut() }.onFailure { error = "没退出成功，请重试。" }
                     }
-                }, enabled = !loading || unsaved) {
+                }, enabled = !loading || unsaved || signInPhone != null) {
                     Text(when {
                         unsaved -> "仍然退出"
                         mode == Leaving.SwitchAccount -> "退出并换账号"
@@ -368,6 +505,118 @@ internal fun AccountSettings(account: InstallationAccount, onBack: () -> Unit) {
 }
 
 private enum class Leaving { LogOut, SwitchAccount }
+
+private enum class PhoneRow { Loading, Ready, Failed }
+
+/** Seconds left of [wait], ticking while the screen shows them. */
+@Composable
+private fun rememberResendRemaining(wait: ResendWait?): Int {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(wait) {
+        val current = wait ?: return@LaunchedEffect
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            if (current.remaining(now) == 0) break
+            delay(250)
+        }
+    }
+    return wait?.remaining(now) ?: 0
+}
+
+/** The number field, and the code field with its 「获取验证码」 button. */
+@Composable
+private fun PhoneCodeFields(
+    phone: String,
+    onPhone: (String) -> Unit,
+    code: String,
+    onCode: (String) -> Unit,
+    sendLabel: String,
+    canSend: Boolean,
+    onSend: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+        OutlinedTextField(
+            value = phone, onValueChange = onPhone, modifier = Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+            label = { Text("手机号") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = code, onValueChange = onCode, modifier = Modifier.weight(1f), enabled = enabled, singleLine = true,
+                label = { Text("验证码") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            MikaButton(sendLabel, onSend, Modifier.padding(top = 6.dp), kind = ButtonKind.Secondary, size = ButtonSize.Medium, enabled = canSend)
+        }
+    }
+}
+
+/** Account page: bind a mobile number to this account (the server refuses a number another account holds). */
+@Composable
+private fun BindPhoneDialog(account: InstallationAccount, onBound: (String) -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var phone by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    var wait by remember { mutableStateOf<ResendWait?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val remaining = rememberResendRemaining(wait)
+    val canSend = !busy && PhoneLogin.canAskForCode(phone, remaining, sending)
+    val canBind = !busy && PhoneLogin.normalize(phone) != null && PhoneLogin.validCode(code)
+    val c = MikaTheme.colors
+    MikaDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("绑定手机号") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(MikaSpace.S8)) {
+                Text("绑定后，换手机时用手机号收验证码就能登录。", style = MikaType.Caption, color = c.ink2)
+                PhoneCodeFields(
+                    phone = phone, onPhone = { phone = PhoneLogin.phoneInput(it); error = null },
+                    code = code, onCode = { code = PhoneLogin.codeInput(it); error = null },
+                    sendLabel = if (sending) "正在发送…" else PhoneLogin.resendLabel(remaining), canSend = canSend,
+                    onSend = {
+                        sending = true
+                        error = null
+                        scope.launch {
+                            try {
+                                wait = ResendWait(SystemClock.elapsedRealtime(), account.sendBindingCode(phone))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = PhoneLogin.message(e)
+                                PhoneLogin.retryAfter(e)?.let { wait = ResendWait(SystemClock.elapsedRealtime(), it) }
+                            } finally {
+                                sending = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                )
+                if (busy) PatientLoadingDots()
+                error?.let { Text(it, style = MikaType.Body, color = c.bad) }
+            }
+        },
+        dismissButton = { TextButton({ onDismiss() }, enabled = !busy) { Text("取消") } },
+        confirmButton = {
+            TextButton({
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        onBound(account.bindPhone(phone, code))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = PhoneLogin.message(e)
+                    } finally {
+                        busy = false
+                    }
+                }
+            }, enabled = canBind) { Text("绑定") }
+        },
+    )
+}
 
 @Composable
 private fun RecoveryCodeText(code: String, modifier: Modifier = Modifier) {

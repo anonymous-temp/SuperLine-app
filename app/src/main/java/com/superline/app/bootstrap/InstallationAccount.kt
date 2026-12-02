@@ -5,10 +5,13 @@ import android.content.Context
 import com.superline.app.net.SuperlineClient
 import com.superline.app.release.PublicRelease
 import com.superline.app.release.consentAllowsConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -38,6 +41,46 @@ internal class InstallationAccount(
         check(result["patient_id"]?.jsonPrimitive?.isString == true)
         check(prefs.edit().putBoolean("active", true).commit())
         active.value = true
+    }
+
+    /** The server's sign-in methods; when they cannot be read, recovery codes only (the 1.0.5 first-run page). */
+    suspend fun loginMethods(): LoginMethods = try {
+        client.loginMethods()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        LoginMethods.RECOVERY_ONLY
+    }
+
+    /** First-run page: the terms are agreed before the number leaves the phone. Returns the seconds until a resend. */
+    suspend fun sendSignInCode(legalVersion: String?, consentChecked: Boolean, phone: String): Int {
+        check(PhoneLogin.canSend(legalVersion, consentChecked, phone, remaining = 0, sending = false))
+        publicRelease.accept(checkNotNull(legalVersion))
+        return client.sendSmsCode(checkNotNull(PhoneLogin.normalize(phone)))
+    }
+
+    /** First-run page: sign in with the number and its code (the server moves, binds or opens the account). */
+    suspend fun connectWithPhone(legalVersion: String?, consentChecked: Boolean, phone: String, code: String) {
+        check(PhoneLogin.canSignIn(legalVersion, consentChecked, phone, code))
+        publicRelease.accept(checkNotNull(legalVersion))
+        val result = client.verifySmsCode(checkNotNull(PhoneLogin.normalize(phone)), code)
+        check(result["patient_id"]?.jsonPrimitive?.isString == true)
+        check(prefs.edit().putBoolean("active", true).commit())
+        active.value = true
+    }
+
+    /** Account page: the masked number bound to this account, or null. */
+    suspend fun phone(): String? = client.accountPhone()
+
+    suspend fun sendBindingCode(phone: String): Int = client.sendSmsCode(checkNotNull(PhoneLogin.normalize(phone)))
+
+    /** Account page: bind the number to this account; returns the masked number to show. */
+    suspend fun bindPhone(phone: String, code: String): String {
+        check(PhoneLogin.validCode(code))
+        val normalized = checkNotNull(PhoneLogin.normalize(phone))
+        val result = client.verifySmsCode(normalized, code)
+        return (result["phone"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it.length <= 32 }
+            ?: "${normalized.take(3)}****${normalized.takeLast(4)}"
     }
 
     suspend fun recoveryCode() = client.accountRecoveryCode()
