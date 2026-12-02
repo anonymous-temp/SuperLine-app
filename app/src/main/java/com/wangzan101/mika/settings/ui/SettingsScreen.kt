@@ -370,8 +370,12 @@ fun SettingsScreen(
         )
         SettingsPage.SuperlineAccount -> account?.let { AccountSettings(it, onBack = toHome) }
         SettingsPage.Advanced -> AdvancedSettingsContent(
-            proxy = proxy, proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
-            webSearch = webSearch, onOpenWebSearch = { editingSearch = true },
+            // superline: the managed build has search built in and its own traffic does not go through the proxy, so
+            // neither row is shown; with both gone the 网络 group is not drawn.
+            proxy = proxy.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled },
+            proxyNote = proxy?.let { NetProxyCopy.subtitle(it, browserProxy) }, onOpenProxy = { editingProxy = true },
+            webSearch = webSearch.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled },
+            onOpenWebSearch = { editingSearch = true },
             sandbox = sandboxStatus, onOpenSandbox = { page = SettingsPage.Sandbox },
             pluginsCount = pluginRecords.size, onOpenPlugins = { page = SettingsPage.Plugins },
             onOpenEnvVars = { page = SettingsPage.EnvVars },
@@ -481,7 +485,7 @@ fun SettingsScreen(
         SettingsPage.Pause -> PauseScreen(onBack = toHome, onFix = ::fix)
     }
 
-    if (editingProxy) NetProxyDialog(
+    if (editingProxy && !com.superline.app.bootstrap.ManagedInstallation.enabled) NetProxyDialog(
         initial = proxy.orEmpty(),
         onDismiss = { editingProxy = false },
         onSave = { v ->
@@ -493,7 +497,7 @@ fun SettingsScreen(
         },
     )
 
-    if (editingSearch) WebSearchDialog(
+    if (editingSearch && !com.superline.app.bootstrap.ManagedInstallation.enabled) WebSearchDialog(
         initial = webSearch ?: WebSearchConfig(),
         onDismiss = { editingSearch = false },
         onSave = { config ->
