@@ -254,6 +254,12 @@ class SuperlineClient(
 
     suspend fun today(): ServerDate = get("/app/v1/today").date()
 
+    /** superline: A realtime call's transcript (round 25); the server shows only the owner's calls (404 otherwise). */
+    internal suspend fun realtimeCall(id: String): JsonObject {
+        require(REALTIME_CALL_ID.matches(id))
+        return get("/app/v1/realtime/calls/$id")
+    }
+
     internal val managedMcpUrl get() = origin.resolve("/mcp").toString()
 
     suspend fun card(id: String): JsonObject {
@@ -505,6 +511,8 @@ class SuperlineClient(
         const val APP_BUILD_HEADER = "X-SuperLine-Build"
         /** A refusal's `reason` as the server writes it: a short lower-case identifier. */
         private val REASON = Regex("[a-z0-9_]{1,64}")
+        /** A realtime call id as it may stand in a path. */
+        private val REALTIME_CALL_ID = Regex("[A-Za-z0-9_-]{1,40}")
         /** The server's time and date on every reply of the model proxy. */
         internal const val TIME_HEADER = "X-Superline-Time"
         internal const val TODAY_HEADER = "X-Superline-Today"

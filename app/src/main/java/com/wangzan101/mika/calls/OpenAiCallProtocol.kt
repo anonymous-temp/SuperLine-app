@@ -15,15 +15,33 @@ internal object OpenAiCallProtocol {
             put("type", "realtime")
             put("instructions", config.systemPrompt)
             val format = buildJsonObject { put("type", "audio/pcm"); put("rate", 24000) }
+            // superline: Our server takes the phone's 16 kHz as it is (its model listens at 16 kHz); output stays 24 kHz.
+            val input = if (config.managed == null) format
+                else buildJsonObject { put("type", "audio/pcm"); put("rate", VolcRealtimeProtocol.INPUT_RATE) }
             putJsonObject("audio") {
                 putJsonObject("input") {
-                    put("format", format)
+                    put("format", input)
                     putJsonObject("transcription") { put("model", "gpt-4o-mini-transcribe") }
                     putJsonObject("turn_detection") { put("type", "server_vad") }
                 }
                 putJsonObject("output") { put("format", format); put("voice", config.speaker) }
             }
             if (config.enablePhoneDtmf) put("tools", VolcRealtimeProtocol.phoneCallTools(config.languageTag))
+            // superline: The managed call declares the phone's own tools; the server adds its own.
+            else if (config.managed != null && config.managed.tools.isNotEmpty()) put("tools", JsonArray(config.managed.tools))
+        }
+    }.toString()
+
+    /** superline: The person's typed words in a managed call, as their own turn (a user item). */
+    fun userText(text: String) = buildJsonObject {
+        put("type", "conversation.item.create")
+        putJsonObject("item") {
+            put("type", "message")
+            put("role", "user")
+            put("content", JsonArray(listOf(buildJsonObject {
+                put("type", "input_text")
+                put("text", text)
+            })))
         }
     }.toString()
 

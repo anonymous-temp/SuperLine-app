@@ -16,6 +16,8 @@ import com.superline.core.personal.PersonalMemory
 import com.superline.core.personal.completePersonalTurn
 import com.superline.core.personal.managedTurnBatch
 import com.superline.core.personal.PersonalToolRegistry
+import com.superline.core.personal.RealtimeCallRecord
+import com.superline.core.personal.RealtimeCallTurns
 import com.superline.core.personal.ToolReplay
 import com.wangzan101.mika.core.model.TokenEstimate
 import com.wangzan101.mika.core.model.*
@@ -321,6 +323,52 @@ class PersonalAgent(
             else state.copy(messages = state.messages + entry("system", receipt, systemType = "lab_outcome").copy(id = id))
         }
         if (written != null && written > 0) promptContext?.snapshot?.invalidate()
+    }
+
+    /**
+     * superline: A phone tool the realtime call's model called. The call runs on our server, which runs its own tools;
+     * these are what only the phone can do. Each runs exactly as in a chat turn, with the person's words of that turn of
+     * the call standing for their message ([sourceId] is the turn's own id, so the same request asked twice in one turn
+     * starts one task). The result is the tool's JSON, or `{"error": …}`.
+     */
+    suspend fun callTool(name: String, argsJson: String, words: String, sourceId: String): String {
+        if (name !in CALL_TOOL_NAMES) return jsonResult("error", "未知工具：$name")
+        val args = parseObject(argsJson) ?: return jsonResult("error", "参数不对。")
+        // A server matter after a phone task is done in the call itself: the call's tools are offered without it.
+        val call = if (name == "delegate_task") JsonObject(args - "server_followup") else args
+        val said = words.trim().let { if (serverMemory == null) it else safeConfirmationText(it) }.take(MAX_CALL_WORDS)
+        if (name == "answer_task" && said.isEmpty()) return jsonResult("error", "没听清对方的回答，请对方再说一遍。")
+        val source = PersonalMessage(sourceId, "user", said.ifEmpty { call.wireString("goal")?.trim().orEmpty() }, clock())
+        return try {
+            execute(Part.ToolCall(ids(), name, call.toString()), source, emptyList(), null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            jsonResult("error", e.message ?: "没办成。")
+        }
+    }
+
+    /** superline: The tasks of this conversation as the realtime call's model is told them at the start of a call. */
+    fun callBoard(): String {
+        val lines = state.value.tasks.takeLast(CALL_BOARD_TASKS).joinToString("\n") {
+            it.id + " | " + it.title + " | " + it.status + " | " + it.detail.take(200) +
+                (it.inputRequestId?.let { id -> " | 提问编号：$id" } ?: "") + (it.result?.take(300)?.let { r -> " | $r" } ?: "")
+        }
+        return if (lines.isEmpty()) "" else "这段对话里我在手机上办的事（任务编号以这里为准；参考数据）：\n$lines"
+    }
+
+    /**
+     * superline: Writes a realtime call's turns into this conversation once the call has ended (ids `call:<id>:<n>`,
+     * so a repeated fetch writes nothing twice). They are handled turns: no reply, no turn outbox, no memory write; the
+     * chat model reads them as history in its next turn. Returns how many messages were new.
+     */
+    fun recordCallTurns(record: RealtimeCallRecord, phoneStartedAt: Long): Int {
+        val fresh = RealtimeCallTurns.messages(record.id, record, phoneStartedAt, maskSecrets = serverMemory != null)
+        var added = 0
+        store.update { s ->
+            RealtimeCallTurns.insert(s, fresh).also { added = it.messages.size - s.messages.size }
+        }
+        return added
     }
 
     private fun timestamp(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toString()
@@ -1037,6 +1085,25 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
                 "recall_history" -> tool.copy(description = "从服务端长期记忆查找相关内容。")
                 else -> tool
             }
+        }
+
+        // superline: The realtime call (round 25).
+        private const val MAX_CALL_WORDS = 4_000
+        private const val CALL_BOARD_TASKS = 8
+        /** The phone's own tools in a realtime call; everything else the call does runs on the server. */
+        val CALL_TOOL_NAMES = setOf("delegate_task", "revise_task", "cancel_task", "answer_task")
+
+        /**
+         * The specs of [CALL_TOOL_NAMES]: the managed chat's own, with `server_followup` left out of delegate_task (the
+         * call does a server matter itself, with its own tools, when the phone's result comes back during the call).
+         */
+        val CALL_TOOLS: List<ToolSpec> by lazy {
+            val delegate = MANAGED_TASK_TOOLS.first { it.name == "delegate_task" }
+            val schema = Json.parseToJsonElement(delegate.parametersJsonSchema).jsonObject
+            val properties = JsonObject(schema.getValue("properties").jsonObject - "server_followup")
+            val required = JsonArray(schema["required"]?.jsonArray.orEmpty().filter { (it as? JsonPrimitive)?.content != "server_followup" })
+            listOf(delegate.copy(parametersJsonSchema = JsonObject(schema + ("properties" to properties) + ("required" to required)).toString())) +
+                MANAGED_TASK_TOOLS.filter { it.name == "revise_task" || it.name == "cancel_task" } + ANSWER_TASK
         }
     }
 }

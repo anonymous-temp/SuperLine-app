@@ -54,8 +54,9 @@ fun voiceCallStatusText(state: VoiceCallState): String = when (state) {
     VoiceCallState.Connecting -> tr(R.string.voicecall_status_connecting)
     VoiceCallState.MicCheck -> tr(R.string.voicecall_status_mic_check)
     is VoiceCallState.Active -> tr(R.string.voicecall_status_active)
-    is VoiceCallState.Ended -> voiceCallEndText(state.reason, state.idleMinutes)
-    is VoiceCallState.Failed -> voiceCallErrorText(state.error)
+    // superline: our server's own line for a managed call it ended or lost, when it sent one.
+    is VoiceCallState.Ended -> state.message ?: voiceCallEndText(state.reason, state.idleMinutes)
+    is VoiceCallState.Failed -> state.message ?: voiceCallErrorText(state.error)
 }
 
 /** 前台汇报在通话里说的那句:「某某那件,办好了:……」;正文最多 [DESK_RESULT_MAX_CHARS] 字。 */

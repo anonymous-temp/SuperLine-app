@@ -56,8 +56,12 @@ class VolcRealtimeCredentials(apiKey: String = "", appId: String = "", accessKey
 }
 
 /** The error text intentionally excludes credentials, response bodies, and transcripts. */
-class VolcRealtimeException internal constructor(val kind: Kind, val code: Long? = null) :
-    IOException("Realtime voice: ${kind.name.lowercase()}${code?.let { " ($it)" }.orEmpty()}") {
+class VolcRealtimeException internal constructor(
+    val kind: Kind,
+    val code: Long? = null,
+    // superline: The plain line our server sent with a call-ending error (managed calls only), shown to the person.
+    val line: String? = null,
+) : IOException("Realtime voice: ${kind.name.lowercase()}${code?.let { " ($it)" }.orEmpty()}") {
     enum class Kind { AUTH, RATE_LIMITED, TIMEOUT, NETWORK, PROTOCOL, PROVIDER, BACKPRESSURE }
 }
 
@@ -110,7 +114,14 @@ class VolcRealtimeClient internal constructor(
         credentials: VolcRealtimeCredentials,
         config: VolcRealtimeConfig = VolcRealtimeConfig(),
     ): VolcRealtimeSession {
-        val request = if (config.protocol == CallVoiceProtocol.OPENAI_REALTIME) {
+        val managed = config.managed
+        val request = if (managed != null) {
+            // superline: Our server's relay: its own URL with the device token, no model in the query; the build header
+            // names this client to the server, as on every other request to it.
+            Request.Builder().url(managed.url).header("Authorization", "Bearer " + managed.bearer)
+                .header(com.superline.app.net.SuperlineClient.APP_BUILD_HEADER, com.wangzan101.mika.BuildConfig.VERSION_CODE.toString())
+                .build()
+        } else if (config.protocol == CallVoiceProtocol.OPENAI_REALTIME) {
             require(endpoint == OpenAiCallProtocol.ENDPOINT)
             require(credentials.valid && credentials.apiKey.isNotBlank())
             val url = okhttp3.HttpUrl.Builder().scheme("https").host("api.openai.com")
@@ -155,7 +166,13 @@ class VolcRealtimeSession internal constructor(
     private var closeWatchdog: Job? = null
     private var sequence = 0L
     private val openAi = config.protocol == CallVoiceProtocol.OPENAI_REALTIME
-    private val resampler = if (openAi) CallPcm16To24() else null
+    // superline: A managed call sends 16 kHz as captured (declared in the session update).
+    private val clientTools = config.managed?.toolNames.orEmpty()
+    private val resampler = if (openAi && config.managed == null) CallPcm16To24() else null
+    override val clientToolNames: Set<String> get() = clientTools
+    // superline: A phone on a mobile network can stall its uplink for a second; the managed call keeps about five seconds
+    // of audio queued (the server takes audio up to five seconds behind) instead of ending the call after 0.7 s.
+    private val sendQueueLimit = if (config.managed != null) MANAGED_SEND_QUEUE_BYTES else MAX_SEND_QUEUE_BYTES
     override val playbackTruncation = if (openAi) CallPlaybackTruncation(::truncateAudio) else null
     private var muted = false
     private class ToolBatch(val ids: List<String>)
@@ -282,6 +299,12 @@ class VolcRealtimeSession internal constructor(
         return send(OpenAiCallProtocol.systemNote(text))
     }
 
+    /** superline: In a managed call the person's typed words are their turn: a user item, then a reply to it. */
+    @Synchronized override fun sendUserText(text: String): Boolean {
+        if (config.managed == null || phase != Phase.ACTIVE || text.isBlank() || text.length > VolcRealtimeProtocol.MAX_TOOL_RESULT_CHARS) return false
+        return send(OpenAiCallProtocol.userText(text)) && send(OpenAiCallProtocol.respond())
+    }
+
     /** 未确认播完的汇报;只认服务端明确关联的回复,不把下一段音频猜成自己的。 */
     private class PendingNotice(val id: String, val ended: (Boolean) -> Unit) {
         var responseId: String? = null
@@ -350,7 +373,7 @@ class VolcRealtimeSession internal constructor(
 
     /** Once per call ID. A provider batch is returned together after all its tools finish. */
     @Synchronized override fun sendToolResult(callId: String, result: JsonObject): Boolean {
-        if (phase != Phase.ACTIVE || !(config.enablePhoneDtmf || config.agentTools) ||
+        if (phase != Phase.ACTIVE || !(config.enablePhoneDtmf || config.agentTools || clientTools.isNotEmpty()) ||
             result.toString().length > VolcRealtimeProtocol.MAX_TOOL_RESULT_CHARS) return false
         val call = toolCalls[callId] ?: return false
         if (call.result != null || call.sent) return false
@@ -397,6 +420,8 @@ class VolcRealtimeSession internal constructor(
             "response.output_audio_transcript.done" -> if (openAi) VolcRealtimeProtocol.TEXT_DONE else wireType
             else -> wireType
         }
+        // superline: Our server's own events (managed calls); before the generic handling, which ignores them.
+        if (config.managed != null && type != null && type.startsWith(MANAGED_EVENT_PREFIX)) { managedEvent(type, frame); return }
         when (type) {
             VolcRealtimeProtocol.SESSION_CREATED -> if (phase == Phase.CREATING) {
                 if (openAi) {
@@ -431,7 +456,10 @@ class VolcRealtimeSession internal constructor(
                     429L -> VolcRealtimeException.Kind.RATE_LIMITED
                     else -> VolcRealtimeException.Kind.PROVIDER
                 }
-                abort(VolcRealtimeException(kind, code))
+                // superline: Our server's error carries a plain line for the person.
+                val line = if (config.managed == null) null
+                    else ((frame["error"] as? JsonObject)?.string("message"))?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_LINE_CHARS }
+                abort(VolcRealtimeException(kind, code, line))
             }
         }
         if (phase != Phase.ACTIVE) return
@@ -598,6 +626,19 @@ class VolcRealtimeSession internal constructor(
         }
     }
 
+    /** superline: `superline.call.started` (any phase before the end), `superline.tool` and `superline.call.ended`. */
+    private fun managedEvent(type: String, frame: JsonObject) {
+        val listener = config.managed?.listener ?: return
+        when (type) {
+            "superline.call.started" -> frame.string("call_id")?.takeIf { com.superline.app.voice.RealtimeCallIds.valid(it) }
+                ?.let(listener::started)
+            "superline.tool" -> if (phase == Phase.ACTIVE) frame.string("call_id")?.takeIf { it.length <= 128 }
+                ?.let { listener.tool(it, frame.string("state") == "running") }
+            "superline.call.ended" -> if (phase == Phase.ACTIVE) frame.string("message")?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= MAX_LINE_CHARS }?.let(listener::ended)
+        }
+    }
+
     private fun handleOpenAiResponse(frame: JsonObject) {
         val response = frame["response"] as? JsonObject ?: return
         val id = response.string("id")
@@ -623,7 +664,7 @@ class VolcRealtimeSession internal constructor(
     }
 
     private fun receiveFunctionCalls(frame: JsonObject, responseId: String?) {
-        if (!config.enablePhoneDtmf && !config.agentTools) { invalidFrame(); return }
+        if (!config.enablePhoneDtmf && !config.agentTools && clientTools.isEmpty()) { invalidFrame(); return }
         val items = frame["items"] as? JsonArray
         if (items == null || items.size !in 1..VolcRealtimeProtocol.MAX_FUNCTION_BATCH) {
             invalidFrame(); return
@@ -650,12 +691,16 @@ class VolcRealtimeSession internal constructor(
         for ((id, item) in newCalls) {
             val name = item.string("name")
             val rawArguments = item.string("arguments")
-            val arguments = if (rawArguments != null &&
-                rawArguments.length <= VolcRealtimeProtocol.maxArgumentCharsFor(name)) {
+            // superline: A managed call's own tools carry free text (a task's goal): they get a larger envelope.
+            val argumentLimit = if (name in clientTools) MAX_CLIENT_TOOL_ARGUMENT_CHARS else VolcRealtimeProtocol.maxArgumentCharsFor(name)
+            val arguments = if (rawArguments != null && rawArguments.length <= argumentLimit) {
                 try { Json.parseToJsonElement(rawArguments) as? JsonObject } catch (_: IllegalArgumentException) { null }
             } else null
             val error = when {
                 stale -> "stale_response"
+                // superline: The managed call's own tools (some share a name with the desk's): any JSON object; the
+                // personal agent checks the fields when it runs them.
+                name != null && name in clientTools -> if (arguments == null) "invalid_arguments" else null
                 name == VolcRealtimeProtocol.DTMF_FUNCTION && config.enablePhoneDtmf ->
                     if (arguments == null || !VolcRealtimeProtocol.validDtmfArguments(arguments)) "invalid_arguments" else null
                 name in VolcRealtimeProtocol.phoneDeskToolNames && config.enablePhoneDtmf ->
@@ -773,8 +818,8 @@ class VolcRealtimeSession internal constructor(
 
     private fun send(frame: String): Boolean {
         val connection = socket
-        if (connection != null && connection.queueSize() + frame.length <= MAX_SEND_QUEUE_BYTES && connection.send(frame)) return true
-        val kind = if (connection != null && connection.queueSize() + frame.length > MAX_SEND_QUEUE_BYTES) {
+        if (connection != null && connection.queueSize() + frame.length <= sendQueueLimit && connection.send(frame)) return true
+        val kind = if (connection != null && connection.queueSize() + frame.length > sendQueueLimit) {
             VolcRealtimeException.Kind.BACKPRESSURE
         } else VolcRealtimeException.Kind.NETWORK
         abort(VolcRealtimeException(kind))
@@ -812,6 +857,11 @@ class VolcRealtimeSession internal constructor(
         const val MAX_TRANSCRIPT_CHARS = 16_384
         const val MAX_TRACKED_USER_ITEMS = 64
         const val MAX_RETIRED_RESPONSES = 64
+        // superline: Managed calls (our server's relay).
+        const val MANAGED_EVENT_PREFIX = "superline."
+        const val MAX_LINE_CHARS = 200
+        const val MAX_CLIENT_TOOL_ARGUMENT_CHARS = 16_384
+        const val MANAGED_SEND_QUEUE_BYTES = 256 * 1024
         val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

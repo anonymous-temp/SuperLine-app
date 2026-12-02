@@ -294,6 +294,10 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         // superline: Warm the managed catalogue independently of the first question.
         scope.launch { if (managed != null && com.superline.app.MedicalLayer.isEnabled(app)) readTools?.snapshot() }
         scope.launch { if (managed?.config != null && com.superline.app.MedicalLayer.isEnabled(app)) managed.snapshot?.get() }
+        // superline: A realtime call whose turns did not reach its conversation (the app was closed) is written now.
+        if (medical) scope.launch {
+            runCatching { managed?.realtimeCalls?.resume { id, record, startedAt -> recordCallTurns(id, record, startedAt) } }
+        }
         scope.launch {
             while (isActive) {
                 try { refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("PersonalAgent", "task refresh failed", e) }
@@ -355,6 +359,40 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 .filterNotNull().first()
         }
         return answer?.conversationText()?.takeIf { installation.isMedicalSession(session) }
+    }
+
+    // superline: The realtime call's phone tools run on the conversation's own agent, inside the current medical session.
+    internal suspend fun callTool(conversationId: String, name: String, argsJson: String, words: String, sourceId: String): String {
+        val unavailable = PersonalAgent.jsonResult("error", "现在办不了。")
+        val installation = managed ?: return unavailable
+        val session = installation.medicalSession() ?: return unavailable
+        if (conversationId !in conversations.ids) return unavailable
+        val callAgent = slot(conversationId).agent
+        return withContext(Dispatchers.IO) {
+            if (!installation.isMedicalSession(session)) unavailable
+            else callAgent.callTool(name, argsJson, words, sourceId)
+        }
+    }
+
+    /** superline: What a realtime call is told, when it opens, about the tasks of its conversation. */
+    internal fun callBoard(conversationId: String): String =
+        if (conversationId in conversations.ids) slot(conversationId).agent.callBoard() else ""
+
+    /** superline: The tasks of a conversation as they change, while a realtime call of it is on. */
+    internal fun callTasks(conversationId: String): kotlinx.coroutines.flow.Flow<List<PersonalTask>> =
+        if (conversationId in conversations.ids) slot(conversationId).store.state.map { it.tasks } else flowOf(emptyList())
+
+    /**
+     * superline: Writes a finished realtime call into its conversation. True when nothing is left to do (written, or the
+     * conversation is gone); false to try again later (the medical layer is off just now).
+     */
+    internal suspend fun recordCallTurns(conversationId: String, record: com.superline.core.personal.RealtimeCallRecord,
+        phoneStartedAt: Long,
+    ): Boolean {
+        if (!medical || managed == null) return false
+        if (conversationId !in conversations.ids) return true
+        withContext(Dispatchers.IO) { slot(conversationId).agent.recordCallTurns(record, phoneStartedAt) }
+        return true
     }
 
     // superline: The lab receipt is context from the app, never a patient turn.
