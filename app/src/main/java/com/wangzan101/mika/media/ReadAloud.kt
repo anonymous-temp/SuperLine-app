@@ -95,7 +95,8 @@ private fun speechWeight(grapheme: String): Int {
 }
 
 /** Prefer complete sentences and list lines when a request would be too long. */
-private fun splitForSpeech(text: String): List<String> {
+// superline: internal so the managed 朗读 button cuts its streamed requests the same way (ReplyActions).
+internal fun splitForSpeech(text: String): List<String> {
     val graphemes = GRAPHEME.findAll(text).toList()
     val weights = graphemes.map { speechWeight(it.value) }
     if (weights.sum() <= SPEECH_CHUNK_BUDGET) return listOf(text)
