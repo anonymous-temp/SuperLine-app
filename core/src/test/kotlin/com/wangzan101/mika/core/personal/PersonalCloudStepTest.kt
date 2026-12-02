@@ -170,6 +170,30 @@ class PersonalCloudStepTest {
             store.state.value.messages.last { it.role == "assistant" }.text)
     }
 
+    // R26: two cloud steps from one message (seen on the lab: the chat delegated the same comparison twice). The first
+    // result may start the next step; the second is information only, so the person's phone does not get a second task.
+    @Test fun aSecondCloudResultForTheSameMessageIsInformationOnly() = runTest {
+        val model = Script { text("两路结果都在上面了，价格要登录才看得到。") }
+        val actions = CloudActions("err_0123456789abcdef")
+        val original = PersonalMessage("u1", "user", "帮我在京东上比一比两款血压计，我选好了再在我手机上下单", 1)
+        val first = PersonalTask("t1", "c1", "京东比血压计", "比血压计", "u1", 2, status = "running", cloudErrand = "err_0123456789abcdef")
+        val second = PersonalTask("t2", "c2", "京东比血压计", "比血压计", "u1", 3, status = "running", cloudErrand = "err_fedcba9876543210")
+        val store = LoopStore(PersonalState(greetingShown = true, messages = listOf(original), tasks = listOf(first, second)))
+        val agent = agent(store, model, actions, offered = true)
+        runCurrent()
+        agent.updateTask("t1", "completed", result = "欧姆龙 U30 ¥299")
+        runCurrent()
+        assertTrue(model.requests.last().tools.any { it.name == "delegate_task" })
+        assertFalse(model.requests.last().system.contains("同一句话交出去的另一步已经接着办了"))
+        agent.updateTask("t2", "completed", result = "欧姆龙 U724J、鱼跃 670A")
+        runCurrent()
+        assertEquals(2, model.requests.size)
+        val later = model.requests.last()
+        assertTrue(later.tools.none { it.name == "delegate_task" })
+        assertTrue(later.system.contains("同一句话交出去的另一步已经接着办了"))
+        assertTrue(store.state.value.tasks.all { it.followupClaimed })
+    }
+
     private fun toolResult(model: Script): JsonObject =
         Json.parseToJsonElement(checkNotNull(model.requests.last().toolResult).content).jsonObject
 

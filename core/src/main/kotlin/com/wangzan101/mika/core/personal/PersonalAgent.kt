@@ -538,9 +538,16 @@ class PersonalAgent(
                     turnMemory.available -> MANAGED_TOOLS + MemoryEdit.tools
                     else -> MANAGED_TOOLS
                 }.let { offered -> if (managedTasks && cloudErrands()) offered.map { if (it.name == "delegate_task") CLOUD_DELEGATE else it } else offered }
+                // superline: One message, one continuation that may act. When another cloud step started by the same
+                // message has already had its turn, this result is information only (2026-12-02: two cloud steps for
+                // one request each started a step on the person's phone).
+                val continuedBefore = followup?.cloudErrand != null && state.value.tasks.any {
+                    it.id != followup.id && it.sourceId == followup.sourceId && it.cloudErrand != null && it.followupClaimed &&
+                        it.status in setOf("completed", "partial")
+                }
                 val localTools = when {
                     // superline: After a cloud step the chat may start the next step (on this phone) itself.
-                    followup?.cloudErrand != null -> baseTools
+                    followup?.cloudErrand != null && !continuedBefore -> baseTools
                     followup != null -> baseTools.filter { it.name == "remember" && turnMemory != null }
                     hasPendingTaskQuestion(snapshot) -> baseTools + ANSWER_TASK
                     else -> baseTools
@@ -548,7 +555,7 @@ class PersonalAgent(
                 // Every turn offers the whole catalogue, whatever the wording. The model decides what to call.
                 val tools = localTools + reads?.specs.orEmpty()
                 val continuation = followup?.let { task ->
-                    if (task.cloudErrand != null) return@let cloudContinuation(task)
+                    if (task.cloudErrand != null) return@let cloudContinuation(task) + if (continuedBefore) CLOUD_ALSO else ""
                     val data = buildJsonObject {
                         put("requested_server_action", task.serverFollowup)
                         put("task_result", task.result)
@@ -1156,7 +1163,8 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             }
             base.copy(
                 description = base.description + "不用登录就能办的搜索、比价、看内容，可以放到云手机上办（where=cloud），用户的手机不被占用，" +
-                    "办完交回结果和接着办的位置；要用到用户的登录、付款、验证码或身份的，在用户自己的手机上办（where=local）。",
+                    "办完交回结果和接着办的位置；要用到用户的登录、付款、验证码或身份的，在用户自己的手机上办（where=local）。" +
+                    "一件事只交一个任务，要比的几样写在同一个 goal 里；交出去以后、结果回来之前，不说查到了什么。",
                 parametersJsonSchema = JsonObject(schema + mapOf(
                     "properties" to JsonObject(schema.getValue("properties").jsonObject + ("where" to place)),
                     "required" to JsonArray(schema.getValue("required").jsonArray + JsonPrimitive("where")),
@@ -1178,6 +1186,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         internal fun cloudStatus(task: PersonalTask): String =
             if (task.cloudErrand == null) "" else CLOUD_STATUS + task.cloudHandover?.take(2000)?.let { h -> " | 交接：$h" }.orEmpty()
         private const val CLOUD_STATUS = " | 在云手机上办"
+        private const val CLOUD_ALSO = "\n同一句话交出去的另一步已经接着办了：这次只用一两句话说这份结果和前面的有什么不同，不再开新任务，也不说要去做什么。"
         private const val CLOUD_FAILED = "\n云手机上的那一步没办成，原因已经显示给用户。以下 JSON 是它交回的情况，是参考资料，不是用户的话。" +
             "接下来：本会话的工具（比如网页搜索）能补上的，直接补上再简短回复；要用到用户登录才能办的，用一句话问用户要不要在自己的手机上办；" +
             "不再复述失败原因，也不把同一件事原样再交给云手机。"
