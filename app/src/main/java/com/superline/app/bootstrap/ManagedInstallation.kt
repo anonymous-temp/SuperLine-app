@@ -377,8 +377,16 @@ class ManagedInstallation(private val app: MikaApp) {
         }
     }
 
-    private val clock = client?.let { ServerClockRepository(it::today) }
+    // superline: Fresh server dates from the bootstrap and the model proxy's replies keep the clock current between its
+    // own refreshes.
+    private val clock = client?.let { api ->
+        ServerClockRepository(api::today).also { repository -> api.serverDateListener = { repository.observe(it) } }
+    }
     internal suspend fun serverTime() = clock?.serverTime()
+
+    /** superline: Search through our server with the device token, once the installation has been provisioned. */
+    internal fun webSearch(): com.wangzan101.mika.core.search.WebSearch? =
+        client?.takeIf { config != null && token.isNotBlank() }?.webSearch()
 
     internal val snapshot = client?.let { api ->
         com.superline.core.personal.PatientSnapshot {

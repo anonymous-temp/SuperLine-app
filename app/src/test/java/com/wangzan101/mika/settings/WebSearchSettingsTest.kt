@@ -27,7 +27,8 @@ class WebSearchSettingsTest {
         prefs: MemoryPrefs = MemoryPrefs(),
         groundingStatus: () -> GroundingStatus = { GroundingStatus() },
         googleSearch: () -> WebSearch? = { null },
-    ) = WebSearchSettings(prefs, identityCipher, groundingStatus, googleSearch)
+        managedSearch: () -> WebSearch? = { null },
+    ) = WebSearchSettings(prefs, identityCipher, groundingStatus, googleSearch, managedSearch)
 
     /** 升级前只存了 enabled、endpoint、api_key_encrypted。 */
     private fun legacy(prefs: MemoryPrefs, endpoint: String, key: String) {
@@ -207,5 +208,25 @@ class WebSearchSettingsTest {
         s.set(loaded.copy(enabled = false))
         assertFalse(s.get().enabled)
         assertNull(s.get().problem)
+    }
+
+    // superline: The managed build searches through its own server without any local setting.
+    @Test fun theManagedSearchWinsOverAnUnconfiguredOrDisabledLocalSetting() {
+        val managed = object : WebSearch {
+            override suspend fun search(query: String, count: Int) = WebSearchResult.Success(emptyList())
+        }
+        assertSame(managed, settings(managedSearch = { managed }).service())
+        val prefs = MemoryPrefs()
+        settings(prefs).set(WebSearchConfig(false, WebSearchProvider.Exa, mapOf(WebSearchProvider.Exa to WebSearchEntry(apiKey = "exa-key"))))
+        assertSame(managed, settings(prefs, managedSearch = { managed }).service())
+        // The stored setting is left as the user saved it.
+        assertFalse(settings(prefs).get().enabled)
+    }
+
+    @Test fun withoutAManagedSearchTheLocalSettingDecidesAsBefore() {
+        val prefs = MemoryPrefs()
+        assertNull(settings(prefs, managedSearch = { null }).service())
+        settings(prefs).set(WebSearchConfig(true, WebSearchProvider.You))
+        assertTrue(settings(prefs, managedSearch = { null }).service() is YouSearch)
     }
 }

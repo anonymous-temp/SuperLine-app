@@ -16,6 +16,8 @@ import com.wangzan101.mika.core.model.ModelListResult
 import com.wangzan101.mika.core.model.ModelProtocol
 import com.wangzan101.mika.core.model.OpenAiCompatModel
 import com.wangzan101.mika.core.net.LocalHosts
+import com.wangzan101.mika.core.search.DeepSeekSearch
+import com.wangzan101.mika.core.search.WebSearch
 import com.wangzan101.mika.settings.ProviderPresets
 import java.io.IOException
 import java.net.Proxy
@@ -57,20 +59,56 @@ class SuperlineClient(
         require(it.isHttps || LocalHosts.isPrivateOrMesh(it.host))
         require(addressAllowed(it.host))
     }
-    private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    // The server closes idle keep-alive sockets after 5 s. Without retries, a reused socket fails before the
-    // request reaches the server, so API calls never reuse an idle connection.
-    private val apiHttp = direct.newBuilder().connectionPool(singleUseConnections())
-        .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
-    private val uploadHttp = apiHttp.newBuilder().callTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS).build()
+    /** superline: Called with the server's date from replies that carry one (bootstrap, model proxy headers). */
+    @Volatile internal var serverDateListener: ((ServerDate) -> Unit)? = null
+
+    // superline: Every request to our server names the installed build; the server decides from it what this build can
+    // parse (for example the voice block of the bootstrap).
+    private val direct = http.newBuilder().followRedirects(false).followSslRedirects(false)
+        .addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header(APP_BUILD_HEADER, com.wangzan101.mika.BuildConfig.VERSION_CODE.toString()).build())
+        }.build()
+
+    /**
+     * superline: How API calls use connections depends on the entry. The plain-HTTP entry (uvicorn, used in the lab)
+     * closes idle keep-alive sockets on its own schedule, without a Connection: close; without retries a reused socket
+     * that was just closed fails before the request reaches the server, so there each call opens its own connection.
+     * The public HTTPS entry is nginx with HTTP/2: a closing connection says so with GOAWAY, one connection carries
+     * every call at once, and a fresh one costs a TCP and a TLS handshake over a slow overseas route. There the calls
+     * share a pool that drops a connection after [HTTPS_IDLE_SECONDS] idle (nginx keeps one 75 s), and a ping every
+     * [HTTPS_PING_SECONDS] finds a connection the network dropped before a call is lost on it. Blind retries stay off:
+     * several of these calls are not idempotent. The choice follows the current origin, which [useBase] can change.
+     */
+    private val pooled = direct.newBuilder().connectionPool(httpsPool).pingInterval(HTTPS_PING_SECONDS, TimeUnit.SECONDS).build()
+    private val plainApiHttp = apiClient(direct.newBuilder().connectionPool(singleUseConnections()).build())
+    private val pooledApiHttp = apiClient(pooled)
+    private val apiHttp: OkHttpClient get() = if (origin.isHttps) pooledApiHttp else plainApiHttp
+    private val plainUploadHttp = plainApiHttp.newBuilder().callTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS).build()
+    private val pooledUploadHttp = pooledApiHttp.newBuilder().callTimeout(uploadTimeoutSeconds, TimeUnit.SECONDS).build()
+    private val uploadHttp: OkHttpClient get() = if (origin.isHttps) pooledUploadHttp else plainUploadHttp
+    // DeepSeek's own search takes up to 8 s on the server, behind a slow route; the 10 s of an API call is too tight.
+    private val plainSearchHttp = plainApiHttp.newBuilder().callTimeout(SEARCH_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    private val pooledSearchHttp = pooledApiHttp.newBuilder().callTimeout(SEARCH_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
     private val inboxHttp = direct.newBuilder().connectionPool(ConnectionPool()).callTimeout(38, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS).build()
-    private val modelHttp = direct.newBuilder().retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS)
+    // superline: Over HTTPS the model shares the API pool too: a step every ~10 s outlives the 4 s pool of plain HTTP,
+    // so each step paid a fresh handshake. A call lost on a stale connection is asked once more by ManagedProxyModel.
+    private val plainModelHttp = modelClient(direct)
+    private val pooledModelHttp = modelClient(pooled)
+
+    private fun apiClient(base: OkHttpClient) =
+        base.newBuilder().retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()
+
+    private fun modelClient(base: OkHttpClient) = base.newBuilder().retryOnConnectionFailure(false).readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request()
             if (!allows(request.url, "/v1/chat/completions") || request.method != "POST") throw IOException("Invalid model route")
             if ((request.body?.contentLength() ?: 0) > 2_000_000) throw IOException("Model request too large")
             val response = chain.proceed(request)
+            // superline: The proxy stamps its replies with the server's time; the prompt clock takes it as a reading.
+            serverDateListener?.let { listener ->
+                proxyDate(response.header(TIME_HEADER), response.header(TODAY_HEADER))?.let(listener)
+            }
             // The upstream error body may quote prompt or credential data.
             if (response.isSuccessful) response
             else {
@@ -100,8 +138,8 @@ class SuperlineClient(
     suspend fun bootstrap(): BootstrapConfig {
         // Bootstrap embeds the full persona and skill documents in the response.
         // superline: The server sends the voice block only to apps that name a build at or above 104
-        // (1.0.2 and 1.0.3 crash when it appears; see ConditionalCallbackScanTest).
-        val root = apiHttp.newCall(request("/app/v1/bootstrap").header(APP_BUILD_HEADER, com.wangzan101.mika.BuildConfig.VERSION_CODE.toString()).build()).read { response ->
+        // (1.0.2 and 1.0.3 crash when it appears; see ConditionalCallbackScanTest). The build header rides on every request.
+        val root = apiHttp.newCall(request("/app/v1/bootstrap").build()).read { response ->
             Json.parseToJsonElement(responseText(response, 1024 * 1024L)).jsonObject
         }
         val patient = root.obj("patient")
@@ -131,6 +169,7 @@ class SuperlineClient(
         val documents = root.optional<ManagedDocuments>("documents")?.let {
             it.copy(uploadUrl = it.uploadUrl?.let { raw -> page(raw, "/app/v1/uploads") })
         }
+        val clock = (wireClock ?: root).date(root)
         return BootstrapConfig(
             patient = BootstrapConfig.Patient(id, patient.string("alias")),
             assistant = BootstrapConfig.Assistant(
@@ -144,13 +183,13 @@ class SuperlineClient(
                 page(pages.string("memory"), "/m/memory"),
                 page(pages.string("foryou"), "/m/foryou"),
             ),
-            clock = (wireClock ?: root).date(root),
+            clock = clock,
             version = (root["version"] as? JsonPrimitive)?.intOrNull ?: 1,
             medicalLayer = medical,
             voice = root.optional<ManagedVoice>("voice"),
             documents = documents,
             apiBase = (root["api_base"] as? JsonPrimitive)?.stringOrNull(),
-        )
+        ).also { serverDateListener?.invoke(clock) }
     }
 
     internal suspend fun uploadDocument(url: String, file: RequestBody): JsonObject {
@@ -224,10 +263,23 @@ class SuperlineClient(
         apiHttp.newCall(request).read { Unit }
     }
 
+    /**
+     * superline: Web search through our server: `POST /v1/tools/search` speaks DeepSeek's own request and reply, and
+     * takes the device token as its key, so upstream's DeepSeek client is used unchanged. It goes over this client's
+     * connections (no user proxy), not the proxy-aware client upstream's search uses.
+     */
+    fun webSearch(): WebSearch = DeepSeekSearch(
+        token(), if (origin.isHttps) pooledSearchHttp else plainSearchHttp, checkNotNull(origin.resolve(SEARCH_PATH)),
+    )
+
+    /** The client API calls use now; for tests of the connection policy. */
+    internal val apiConnections: OkHttpClient get() = apiHttp
+
     private val modelBase get() = origin.resolve("/v1").toString()
 
     fun model(name: String, apiKey: String = token(), baseUrl: String = modelBase) = ManagedProxyModel(OpenAiCompatModel(
-        endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, modelHttp, allowUnterminatedBufferedSse = false,
+        endpoint(baseUrl, "/v1"), apiKey, name, modelCapabilities, if (origin.isHttps) pooledModelHttp else plainModelHttp,
+        allowUnterminatedBufferedSse = false,
         managedError = ::managedDailyBudget,
     ))
 
@@ -394,8 +446,24 @@ class SuperlineClient(
         internal val managedHttp = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
             .connectionPool(ConnectionPool(5, 4, TimeUnit.SECONDS)).retryOnConnectionFailure(false).build()
         private val bootstrapJson = Json { ignoreUnknownKeys = true }
-        /** The app's version code on the bootstrap request. */
+        /** The app's version code, on every request to our server. */
         const val APP_BUILD_HEADER = "X-SuperLine-Build"
+        /** The server's time and date on every reply of the model proxy. */
+        internal const val TIME_HEADER = "X-Superline-Time"
+        internal const val TODAY_HEADER = "X-Superline-Today"
+        internal const val SEARCH_PATH = "/v1/tools/search"
+        /** HTTPS connections idle longer than this are closed here, before nginx closes them (75 s). */
+        const val HTTPS_IDLE_SECONDS = 60L
+        /** An HTTP/2 ping at this interval; a connection whose ping goes unanswered is dropped from the pool. */
+        const val HTTPS_PING_SECONDS = 30L
+        const val SEARCH_TIMEOUT_SECONDS = 20L
+        /** One pool for every client of the HTTPS entry, so a call finds the connection another call opened. */
+        internal val httpsPool = ConnectionPool(5, HTTPS_IDLE_SECONDS, TimeUnit.SECONDS)
+
+        /** The proxy's time header as a server date; null when absent, malformed or not the date the proxy named. */
+        internal fun proxyDate(time: String?, today: String?): ServerDate? = time?.let {
+            runCatching { ServerDate(today ?: java.time.OffsetDateTime.parse(it).toLocalDate().toString(), it) }.getOrNull()
+        }
         private const val MAX_GREETING_LENGTH = 200
         // Recognition (OCR and structuring) can take well over a minute; the server keeps working after the app gives up.
         const val UPLOAD_TIMEOUT_SECONDS = 120L

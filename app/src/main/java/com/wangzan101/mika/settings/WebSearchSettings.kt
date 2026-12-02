@@ -48,6 +48,8 @@ class WebSearchSettings(
     private val cipher: KeyCipher = KeystoreKeyCipher("mika-web-search-key"),
     private val groundingStatus: () -> GroundingStatus = { GroundingStatus() },
     private val googleSearch: () -> WebSearch? = { null },
+    // superline: The managed build searches through its own server, whatever the local setting says.
+    private val managedSearch: () -> WebSearch? = { null },
 ) {
     fun get(): WebSearchConfig {
         val grounding = groundingStatus()
@@ -97,6 +99,7 @@ class WebSearchSettings(
 
     /** 每次任务重读设置;关闭、没填好或配置损坏时返回 null,任务只会走浏览器。 */
     fun service(): WebSearch? {
+        managedSearch()?.let { return it }
         val config = get()
         if (!config.enabled || config.problem != null) return null
         val entry = config.current
@@ -139,6 +142,10 @@ class WebSearchSettings(
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
                 groundingStatus = { providers()?.groundingStatus() ?: GroundingStatus() },
                 googleSearch = { providers()?.googleGroundingSearch() },
+                managedSearch = {
+                    if (!com.superline.app.bootstrap.ManagedInstallation.enabled) null
+                    else (app as? com.wangzan101.mika.MikaApp)?.managedInstallation?.webSearch()
+                },
             )
         }
     }
