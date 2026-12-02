@@ -303,6 +303,8 @@ fun SettingsScreen(
         if (account != null) add(SettingsRequirement.ManagedAccount)
         if (onOpenPersonas != null) add(SettingsRequirement.Personas)
         if (onOpenMemory != null) add(SettingsRequirement.Memory)
+        // superline: the managed build's model comes from the server and is not named or changed here.
+        if (!com.superline.app.bootstrap.ManagedInstallation.enabled) add(SettingsRequirement.OwnModels)
     }
     val openSearchResult: (SettingsDestination) -> Unit = { d ->
         when (d) {
@@ -329,6 +331,8 @@ fun SettingsScreen(
             mainModel = roles.main?.let { id -> configs.firstOrNull { it.id == id } }?.let(ProviderConnection::displayName)
                 ?: roles.mainGroup?.let { id -> groups.firstOrNull { it.id == id }?.name },
             onBack = onBack, onProblem = onProblem, onOpenModels = onOpenModels,
+            // superline: no model row in the managed build (its model page lists model names).
+            showModels = !com.superline.app.bootstrap.ManagedInstallation.enabled,
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
             onOpenPhoneSetup = { onFix(Fix.OpenPhoneSetup) }.takeIf { medicalEnabled != null },
             medicalEnabled = medicalEnabled,
@@ -567,6 +571,8 @@ internal fun SettingsContent(
     onBack: () -> Unit,
     onProblem: (Problem) -> Unit,
     onOpenModels: () -> Unit,
+    // superline: false hides the model group (managed builds).
+    showModels: Boolean = true,
     onOpenPhoneOps: () -> Unit = {},
     onOpenPhoneSetup: (() -> Unit)? = null,
     medicalEnabled: Boolean? = null,
@@ -630,11 +636,13 @@ internal fun SettingsContent(
 
         StatusSummary(check, onProblem)
 
-        GroupLabel(stringResource(R.string.settings_model))
-        GroupCard {
-            ListRow(MikaIcons.Spark, stringResource(R.string.settings_model), first = true, onClick = onOpenModels) {
-                RowValue(mainModel ?: stringResource(R.string.settings_not_set))
-                RowChevron()
+        if (showModels) {
+            GroupLabel(stringResource(R.string.settings_model))
+            GroupCard {
+                ListRow(MikaIcons.Spark, stringResource(R.string.settings_model), first = true, onClick = onOpenModels) {
+                    RowValue(mainModel ?: stringResource(R.string.settings_not_set))
+                    RowChevron()
+                }
             }
         }
 
