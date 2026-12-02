@@ -176,7 +176,9 @@ class TaskService : Service() {
         val run = if (intent?.hasExtra(EXTRA_RUN) == true) intent.getStringExtra(EXTRA_RUN)?.let(center::byKey) else taskState.shownRun
         when (intent?.action) {
             ACTION_START -> begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), intent.getStringExtra(EXTRA_CONVERSATION),
-                messageId = intent.getStringExtra(EXTRA_MESSAGE_ID), brief = intent.getStringExtra(EXTRA_BRIEF))
+                messageId = intent.getStringExtra(EXTRA_MESSAGE_ID), brief = intent.getStringExtra(EXTRA_BRIEF),
+                // superline: A phone task the managed chat started with delegate_task.
+                delegated = intent.getStringExtra(EXTRA_DELEGATED) == "1")
             ACTION_ENQUEUE_FOLLOWUP -> {
                 val thread = intent.getStringExtra(EXTRA_CONVERSATION)
                 val text = intent.getStringExtra(EXTRA_GOAL).orEmpty()
@@ -391,6 +393,8 @@ class TaskService : Service() {
         internal const val EXTRA_GOAL = "goal"
         internal const val EXTRA_MESSAGE_ID = "message_id"
         internal const val EXTRA_BRIEF = "brief"
+        // superline: Marks a phone task the managed chat started with delegate_task (see ManagedTaskScope).
+        internal const val EXTRA_DELEGATED = "superline_delegated"
         internal const val EXTRA_SOURCE = "source"
         internal const val EXTRA_CONVERSATION = "conversation"
         internal const val EXTRA_TRIGGER_KEY = "trigger_key"
@@ -457,18 +461,22 @@ class TaskService : Service() {
          * 开始任务;其他对话忙时排队。messageId 非空时按插话处理。
          * [goal] 是用户的原话;[brief] 是前台派活时附的补充说明,以 Mika 的说明进任务上下文,不当用户原话。
          */
-        fun start(context: Context, goal: String, conversationId: String? = null, messageId: String? = null, brief: String? = null) {
+        fun start(context: Context, goal: String, conversationId: String? = null, messageId: String? = null, brief: String? = null,
+            // superline: A phone task the managed chat started with delegate_task.
+            delegated: Boolean = false) {
             if (FeatureFlags.get(context).quitRequested()) return
             context.startForegroundService(
                 Intent(context, TaskService::class.java).setAction(ACTION_START)
-                    .apply { startExtras(goal, conversationId, messageId, brief).forEach { (k, v) -> putExtra(k, v) } },
+                    .apply { startExtras(goal, conversationId, messageId, brief, delegated).forEach { (k, v) -> putExtra(k, v) } },
             )
         }
 
         /** [start] 发出的请求带的几项;没有的不带。 */
-        internal fun startExtras(goal: String, conversationId: String?, messageId: String?, brief: String?): List<Pair<String, String>> =
+        internal fun startExtras(goal: String, conversationId: String?, messageId: String?, brief: String?,
+            delegated: Boolean = false): List<Pair<String, String>> =
             listOfNotNull(EXTRA_GOAL to goal, conversationId?.let { EXTRA_CONVERSATION to it },
-                messageId?.let { EXTRA_MESSAGE_ID to it }, brief?.let { EXTRA_BRIEF to it })
+                messageId?.let { EXTRA_MESSAGE_ID to it }, brief?.let { EXTRA_BRIEF to it },
+                (EXTRA_DELEGATED to "1").takeIf { delegated })
 
         /**
          * 用户明确选了「排队」:先在调用方把原话写进持久账本,再让服务认领。

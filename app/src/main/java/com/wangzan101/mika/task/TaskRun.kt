@@ -218,6 +218,8 @@ class TaskRun(
     internal var workflowAttemptId: String? = null
     /** 前台派活时附的补充说明;进任务上下文时是 Mika 的说明,不是用户原话。没有为 null。 */
     internal var brief: String? = null
+    /** superline: A phone task the managed chat started with delegate_task; see [com.superline.app.personal.ManagedTaskScope]. */
+    internal var delegated = false
     internal var channelPeer: ChannelPeer? = null
     internal var channelMessageId: String? = null
     /** 主循环已经给出结局的时间；与结果实际发出之间的耗时用于定位渠道回传延迟。 */
@@ -712,6 +714,9 @@ class TaskRun(
 
     internal var medicalRun = false
         private set
+
+    // superline: What this run takes from the managed installation (server tools, medical skills, persona, step budget).
+    internal val managedScope get() = com.superline.app.personal.ManagedTaskScope(medicalRun, delegated)
 
     // superline: Revocation cancels setup, the active model request and managed tool dispatch.
     suspend fun execute(priorTurns: List<Turn>): TaskState = kotlinx.coroutines.coroutineScope {

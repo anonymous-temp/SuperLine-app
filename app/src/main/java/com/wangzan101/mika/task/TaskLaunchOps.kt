@@ -65,7 +65,7 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     provenance: RunProvenance = RunProvenance(), triggerKey: String? = null,
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null, messageId: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, triggerCondition: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null) {
+    brief: String? = null, delegated: Boolean = false) {
     if (pausedBlocks()) {
         finishPausedStart(provenance, triggerKey, mcpExternalId, workflowAttemptId, channelPeer, channelMessageId, followUp = null)
         return
@@ -102,7 +102,7 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     }
     startNew(newGoal, requestedConversation, provenance, triggerKey, triggerActionGoal, triggerThreadId, mcpExternalId,
         triggerCondition = triggerCondition, channelPeer = channelPeer, channelMessageId = channelMessageId, workflowAttemptId = workflowAttemptId,
-        brief = brief)
+        brief = brief, delegated = delegated)
 }
 
 /**
@@ -114,7 +114,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null,
     followUp: QueuedFollowUp? = null, triggerCondition: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null) {
+    brief: String? = null, delegated: Boolean = false) {
     // superline: Credential-shaped strings are removed before a task or queue item is stored.
     val newGoal = safeConfirmationText(rawGoal)
     if (pausedBlocks()) {
@@ -154,6 +154,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             r.run.mcpExternalId = mcpExternalId
             r.run.workflowAttemptId = workflowAttemptId
             r.run.brief = brief
+            r.run.delegated = delegated
             r.run.channelPeer = channelPeer
             r.run.channelMessageId = channelMessageId
             acceptChannel(r.run)
@@ -184,6 +185,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             run.mcpExternalId = mcpExternalId
             run.workflowAttemptId = workflowAttemptId
             run.brief = brief
+            run.delegated = delegated
             run.channelPeer = channelPeer
             run.channelMessageId = channelMessageId
             acceptChannel(run)

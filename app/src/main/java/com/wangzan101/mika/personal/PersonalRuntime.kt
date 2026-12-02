@@ -87,7 +87,8 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         override fun start(conversationId: String, goal: String, title: String) {
             if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return start(conversationId, goal)
             app.conversations.setTitle(conversationId, title)
-            TaskService.start(app, goal, conversationId)
+            // superline: The chat's own phone task, marked so it starts lean (see ManagedTaskScope).
+            TaskService.start(app, goal, conversationId, delegated = true)
         }
         override fun revise(conversationId: String, instruction: String): String {
             val run = app.taskState.run(conversationId) ?: error("任务还未就绪或已经结束，请先查看任务详情。")

@@ -68,7 +68,8 @@ internal suspend fun TaskRun.assembleTools(a: RunAssembly, m: RunModels, ph: Run
             resources,
             com.wangzan101.mika.mcp.ConversationMcpResultStore(SandboxDirs(service), workspaceKey),
             workspaceKey.wire,
-            includeManaged = medicalRun,
+            // superline: A phone task the chat delegated gets no server tools; the chat does the server work after it.
+            includeManaged = managedScope.serverTools,
         )
         // 连接失败、超过总时限没连上的只在任务卡片上提示一句,不打断任务;详情在设置页的健康状态里
         mcpConnections?.failures?.takeIf { it.isNotEmpty() }?.let { failures ->

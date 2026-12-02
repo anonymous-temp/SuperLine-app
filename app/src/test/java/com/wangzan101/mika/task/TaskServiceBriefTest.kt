@@ -15,5 +15,14 @@ class TaskServiceBriefTest {
         val plain = TaskService.startExtras("订票", conversationId = null, messageId = null, brief = null).toMap()
         assertFalse(TaskService.EXTRA_BRIEF in plain)
         assertFalse(TaskService.EXTRA_CONVERSATION in plain)
+        assertFalse(TaskService.EXTRA_DELEGATED in plain)
+    }
+
+    // superline: The managed chat's own phone tasks are marked; everything else starts as before.
+    @Test fun aTaskTheManagedChatDelegatedIsMarked() {
+        val extras = TaskService.startExtras("在美团外卖买烤串", "c1", null, brief = "只在手机上办", delegated = true).toMap()
+        assertEquals("1", extras[TaskService.EXTRA_DELEGATED])
+        assertEquals("在美团外卖买烤串", extras[TaskService.EXTRA_GOAL])
+        assertEquals("只在手机上办", extras[TaskService.EXTRA_BRIEF])
     }
 }

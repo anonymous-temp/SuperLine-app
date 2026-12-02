@@ -112,8 +112,8 @@ internal suspend fun TaskRun.assembleMemory(m: RunModels, ph: RunPhone): RunMemo
     val plugins = app.plugins.skillsSnapshot()
     val catalog = GuideCatalog.withPersonal(
         skills, memoryRuntime.skills(), legacyNames()::rewrite,
-        // superline: Apply the active installation's skill catalogue to managed tasks.
-        plugins = if (medicalRun) app.managedInstallation.skills(plugins) else plugins,
+        // superline: Apply the active installation's skill catalogue to managed tasks, except a phone task the chat delegated.
+        plugins = if (managedScope.medicalSkills) app.managedInstallation.skills(plugins) else plugins,
     )
     return RunMemory(apps, speed, switches, memory, taskMemory, profileSnapshot, utterances, catalog)
 }
@@ -200,21 +200,27 @@ internal suspend fun TaskRun.assemblePrompt(a: RunAssembly, priorTurns: List<Tur
     // 选项全默认、正文也为空时没有可拼的层。
     val personaLayer = persona?.let { PersonaPrompt.layer(it.name, it.prompt, it.style, assistant) }
     val appLang = AppLanguage.current(service)
-    // superline: Medical tasks use the installed assistant identity and prompt clock.
+    // superline: Medical tasks use the installed assistant identity and prompt clock. A phone task the chat delegated
+    // keeps the clock and these notes but takes the stock identity (the brand comes from the managed copy rewrite): the
+    // server's persona is written for the conversation, not for operating the phone.
     val managedPrompt = (service.application as MikaApp).managedInstallation.promptContext()?.takeIf { medicalRun }
-    val promptWithPersona = if (managedPrompt != null) {
-        SystemPrompt.managedIdentity(managedPrompt.identity + "\n" + """
-            以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。
-            手机工具返回 app_in_use_by_user 时，如果只需用户关闭正在使用的 App，就用 ask_user 问用户是否已关闭，再等回答后重试。
-            登录、付款等需要用户在 App 内亲自操作的情况仍用 hand_to_user。
-        """.trimIndent())
-    } else SystemPrompt.withPersona(SystemPrompt.identity(assistant), personaLayer)
+    val managedNotes = """
+        以这一轮最新运行状态里的服务端日期为准。之前步骤的日期属于历史。
+        手机工具返回 app_in_use_by_user 时，如果只需用户关闭正在使用的 App，就用 ask_user 问用户是否已关闭，再等回答后重试。
+        登录、付款等需要用户在 App 内亲自操作的情况仍用 hand_to_user。
+    """.trimIndent()
+    val promptWithPersona = when {
+        managedPrompt != null && managedScope.persona -> SystemPrompt.managedIdentity(managedPrompt.identity + "\n" + managedNotes)
+        managedPrompt != null -> SystemPrompt.withPersona(SystemPrompt.identity(assistant), personaLayer) + "\n\n" + managedNotes
+        else -> SystemPrompt.withPersona(SystemPrompt.identity(assistant), personaLayer)
+    }
     val basePrompt = SystemPrompt.withLanguage(promptWithPersona, appLang.tag)
     // 这一轮用了人格:拼出了人格层,或者只改了称呼;两样都没有就不记
     val personaLabel = if (persona != null && (personaLayer != null || assistant != PersonaPrompt.DEFAULT_NICKNAME)) {
         Redactor.text("${persona.name} · v${persona.revision}")
     } else null
-    val stepLimit = if (conditionCheck) null else FeatureFlags.get(service).taskStepLimit()
+    // superline: A phone task the chat delegated runs with a step budget (see ManagedTaskScope).
+    val stepLimit = if (conditionCheck) null else managedScope.stepBudget(FeatureFlags.get(service).taskStepLimit())
     val runSpec = RunSpec(RunId(key), goal, conversationId,
         priorTurns,
         provenance, if (conditionCheck) setOf("web", "sandbox") else null, readOnly = conditionCheck,
