@@ -369,6 +369,32 @@ class SuperlineClient(
     internal suspend fun post(path: String, body: JsonObject): JsonObject =
         apiHttp.newCall(jsonPost(path, body)).read(::jsonBody)
 
+    /** superline: The sign-in methods the server offers; asked without the device token, before there is an account. */
+    internal suspend fun loginMethods(): com.superline.app.bootstrap.LoginMethods =
+        com.superline.app.bootstrap.LoginMethods.decode(publicRequest("/app/v1/auth/methods", "application/json").read(::jsonBody))
+
+    /** superline: Text a sign-in code to [phone]; returns the seconds before another may be asked for. */
+    internal suspend fun sendSmsCode(phone: String): Int =
+        accountPost("/app/v1/auth/sms/send", buildJsonObject { put("phone", phone) }).let { reply ->
+            (reply["resend_after"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..3600 }
+                ?: com.superline.app.bootstrap.PhoneLogin.DEFAULT_RESEND_SECONDS
+        }
+
+    /** superline: Prove [phone] with its code; the installation then holds the account that owns the number. */
+    internal suspend fun verifySmsCode(phone: String, code: String): JsonObject =
+        accountPost("/app/v1/auth/sms/verify", buildJsonObject {
+            put("phone", phone)
+            put("code", code)
+        })
+
+    /** superline: The masked number bound to this account, or null. */
+    internal suspend fun accountPhone(): String? =
+        (get("/app/v1/account/phone")["phone"] as? JsonPrimitive)?.stringOrNull()?.takeIf { it.length <= 32 }
+
+    /** A call whose refusal names a stable `reason` (and maybe `Retry-After`), kept on the [SuperlineHttpError]. */
+    private suspend fun accountPost(path: String, body: JsonObject): JsonObject =
+        apiHttp.newCall(jsonPost(path, body)).read(::jsonBody, readUploadError = false, readReason = true)
+
     private fun jsonPost(path: String, body: JsonObject): Request =
         request(path).post(body.toString().toRequestBody("application/json".toMediaType())).build()
 
@@ -392,7 +418,11 @@ class SuperlineClient(
     private suspend fun <T> Call.read(consume: (Response) -> T): T =
         read(consume, readUploadError = false)
 
-    private suspend fun <T> Call.read(consume: (Response) -> T, readUploadError: Boolean): T = suspendCancellableCoroutine { result ->
+    private suspend fun <T> Call.read(
+        consume: (Response) -> T,
+        readUploadError: Boolean,
+        readReason: Boolean = false,
+    ): T = suspendCancellableCoroutine { result ->
         result.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { result.resumeWithException(e) }
@@ -400,10 +430,16 @@ class SuperlineClient(
                 val value = runCatching {
                     response.use {
                         if (!it.isSuccessful) {
-                            val message = if (readUploadError) runCatching {
-                                (jsonBody(it)["message"] as? JsonPrimitive)?.stringOrNull()?.takeIf(String::isNotBlank)
-                            }.getOrNull() else null
-                            throw SuperlineHttpError(it.code, message)
+                            val error = if (readUploadError || readReason) runCatching { jsonBody(it) }.getOrNull() else null
+                            val message = if (readUploadError) {
+                                (error?.get("message") as? JsonPrimitive)?.stringOrNull()?.takeIf(String::isNotBlank)
+                            } else null
+                            // superline: Only a short identifier is kept; the reason picks the words the person reads.
+                            val reason = if (readReason) {
+                                (error?.get("reason") as? JsonPrimitive)?.stringOrNull()?.takeIf { r -> REASON.matches(r) }
+                            } else null
+                            val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.takeIf { s -> s in 1..86_400 }
+                            throw SuperlineHttpError(it.code, message, reason, retryAfter)
                         }
                         consume(it)
                     }
@@ -467,6 +503,8 @@ class SuperlineClient(
         private val bootstrapJson = Json { ignoreUnknownKeys = true }
         /** The app's version code, on every request to our server. */
         const val APP_BUILD_HEADER = "X-SuperLine-Build"
+        /** A refusal's `reason` as the server writes it: a short lower-case identifier. */
+        private val REASON = Regex("[a-z0-9_]{1,64}")
         /** The server's time and date on every reply of the model proxy. */
         internal const val TIME_HEADER = "X-Superline-Time"
         internal const val TODAY_HEADER = "X-Superline-Today"
@@ -527,7 +565,13 @@ class SuperlineClient(
     }
 }
 
-class SuperlineHttpError(val status: Int, internal val uploadMessage: String? = null) : IOException("SuperLine request failed")
+class SuperlineHttpError(
+    val status: Int,
+    internal val uploadMessage: String? = null,
+    /** superline: The server's stable refusal reason, read only on account calls (sign-in by mobile number). */
+    internal val reason: String? = null,
+    internal val retryAfterSeconds: Int? = null,
+) : IOException("SuperLine request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */
 fun singleUseConnections() = ConnectionPool(0, 1, TimeUnit.SECONDS)
