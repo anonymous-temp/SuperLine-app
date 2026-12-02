@@ -26,8 +26,12 @@ data class VolcRealtimeConfig(
     val deskPersona: DeskPersona = DeskPersona(),
     /** [enablePhoneDtmf] 时电话工具说明用的语言,跟通话提示同一种;null 按中文(见 [CallPolicy.isChineseLanguage])。 */
     val languageTag: String? = null,
+    // superline: Our server's realtime relay instead of a provider (OpenAI protocol only): its URL, the device token and
+    // the phone's own tools. [systemPrompt] is then only the phone's context; the server adds the persona.
+    val managed: com.superline.app.voice.ManagedRealtimeEndpoint? = null,
 ) {
     init {
+        require(managed == null || protocol == CallVoiceProtocol.OPENAI_REALTIME) { "A managed realtime call speaks the OpenAI protocol" }
         require(systemPrompt.length <= MAX_PROMPT_CHARS) { "Realtime system prompt is too long" }
         require(speaker.isNotBlank() && speaker.length <= 128) { "Invalid realtime speaker" }
         require(model.isNotBlank() && model.length <= 128 && model.all { it.code in 33..126 }) { "Invalid realtime model" }

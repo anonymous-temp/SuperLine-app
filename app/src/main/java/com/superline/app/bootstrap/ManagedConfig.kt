@@ -58,6 +58,8 @@ private val defaultQuickActions = listOf(
     @SerialName("health_url") val healthUrl: String? = null,
     val language: String? = null,
     @SerialName("finish_timeout_s") val finishTimeoutSeconds: Long? = null,
+    // Kept as raw JSON: a field of an unexpected shape must not fail the whole bootstrap. Read by RealtimeCallEndpoint.from.
+    @SerialName("realtime_call") val realtimeCall: kotlinx.serialization.json.JsonElement? = null,
 )
 
 @Serializable data class ManagedDocuments(

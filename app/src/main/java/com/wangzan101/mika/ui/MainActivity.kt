@@ -708,6 +708,8 @@ private fun MikaRoot(
             companyListener = { app.voice.companyCallListener(useProvisioned = managed) },
             managed = managed,
             managedSpeaker = { com.superline.app.voice.ManagedCallSpeech.forCall(context, managed, installation::speechModel) },
+            // superline: The realtime call through our server when the bootstrap offers it; otherwise the call above.
+            managedRealtime = { com.superline.app.voice.ManagedRealtimeCall.forCall(context, managed) },
             conversationId = { app.chat.ui.value.conversationId },
             newConversation = { app.chat.claimConversation() },
             deskParent = { ConversationStore.shared(context).deskParent(it) },

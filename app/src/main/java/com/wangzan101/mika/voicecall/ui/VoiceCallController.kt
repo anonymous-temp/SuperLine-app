@@ -304,6 +304,19 @@ class VoiceCallController(
         }
         // 会话的回调要回头告诉会话(打字结果已显示):先声明,下面建好
         lateinit var session: VoiceCallSession
+        // superline: The managed personal call is first a realtime call through our server (round 25). These hold what
+        // one connection of it needs: the call it was opened with, the server's call id, the person's words per turn,
+        // whether a server tool is running, and the job that tells it what came back from the phone.
+        var realtimeCall: com.superline.app.voice.ManagedRealtimeCall? = null
+        val serverCallId = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val turnWords = com.superline.app.voice.CallTurnWords()
+        val toolActivity = com.superline.app.voice.RealtimeToolActivity()
+        var taskNotes: kotlinx.coroutines.Job? = null
+        val realtimeEvents = object : com.superline.app.voice.ManagedRealtimeListener {
+            override fun started(callId: String) = serverCallId.set(callId)
+            override fun tool(callId: String, running: Boolean) = toolActivity.update(callId, running)
+            override fun ended(message: String) = session.end(EndReason.Hangup, message)
+        }
         val idleMinutes = VoiceModelEnvironment.get(deps.context).catalog.state.value.selections.idleMinutes
         val callScope = CoroutineScope(SupervisorJob(deps.scope.coroutineContext[kotlinx.coroutines.Job]) + Dispatchers.Default)
         this.callScope = callScope
@@ -313,6 +326,26 @@ class VoiceCallController(
             foregroundResumed = deps.foregroundResumed,
             connect = connect@{
                 if (standard) {
+                    // superline: The realtime call first; anything that fails before its session is ready opens the
+                    // ordinary call below instead, silently and exactly as before.
+                    val managedCall = if (personal != null) deps.managedRealtime() else null
+                    realtimeCall = null
+                    taskNotes?.cancel()
+                    toolActivity.clear()
+                    if (managedCall != null) {
+                        val opened = com.superline.app.voice.realtimeOrNull { managedCall.open(conversation, realtimeEvents) }
+                        if (opened != null) {
+                            realtimeCall = managedCall
+                            // A task of this conversation that comes back while the call is on is told to the call's model.
+                            taskNotes = callScope.launch {
+                                val notes = launch { managedCall.taskNotes(conversation).collect { opened.sendCue(it) } }
+                                opened.awaitClosed()
+                                notes.cancel()
+                                toolActivity.clear()
+                            }
+                            return@connect opened.also { currentRealtime = it }
+                        }
+                    }
                     // superline: The managed call speaks with the server's voice (null keeps the call's own voice).
                     val speaker = deps.managedSpeaker()
                     return@connect try {
@@ -380,12 +413,26 @@ class VoiceCallController(
             onUserTranscript = { text, isFinal ->
                 feed.onUser(text, isFinal)
                 if (isFinal) transcript.onUser(text)
+                if (isFinal) turnWords.heard(text) // superline: the words of this turn, for a phone tool of the call
             },
             onAssistantTranscript = { text, isFinal ->
                 feed.onAssistant(text, isFinal)
                 if (isFinal) transcript.onAssistant(text)
             },
             onAssistantDraft = feed::onAssistantDraft,
+            // superline: A phone tool of the realtime call: the personal agent runs it with the person's words of that
+            // turn (waiting briefly for the transcript, which can come after the call), then the call gets the answer.
+            onClientTool = { callId, name, args ->
+                val call = realtimeCall
+                val turn = turnWords.turn
+                callScope.launch {
+                    val words = turnWords.await(turn, CALL_WORDS_WAIT_MS)
+                    val result = call?.runTool(conversation, serverCallId.get(), name, args, words, turn)
+                        ?: com.superline.app.voice.RealtimeCallTools.unavailable
+                    currentRealtime?.sendToolResult(callId, result)
+                }
+            },
+            onUserSpeaking = turnWords::started,
         )
         // 已有活动会话时服务拒第二通:立即销毁新会话,不让它占音频
         val attached = runCatching { deps.attachService(session) }.getOrElse {
@@ -416,7 +463,8 @@ class VoiceCallController(
         }
         val busy = desk?.active
             ?.map { views -> views.any { it.state == DeskTaskPhase.Running || it.state == DeskTaskPhase.Queued } }
-            ?.stateIn(callScope, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
+            // superline: In the managed call, a server tool the realtime call runs (it stays false in the ordinary call).
+            ?.stateIn(callScope, SharingStarted.Eagerly, false) ?: toolActivity.busy
         stage = VoiceCallStage.InCall(
             VoiceCallHolder(session, busy, VoiceCallAudioRoute(deps.context), transcript, feed, deps.screens, deps.frames, conversation),
         )
@@ -433,6 +481,8 @@ class VoiceCallController(
     private companion object {
         /** 实时会话开场说明里任务板和记忆最多放这么多字(说明总长有上限)。 */
         const val MAX_OPENING_BOARD_CHARS = 4_000
+        /** superline: How long a phone tool waits for the transcript of its turn (the server waits as long for its own). */
+        const val CALL_WORDS_WAIT_MS = 2_500L
     }
 }
 
@@ -479,6 +529,8 @@ class VoiceCallDeps(
     val managed: Boolean = false,
     // superline: The managed call's speaker (the server's voice, see ManagedCallSpeech), built once per connection.
     val managedSpeaker: suspend () -> ((String) -> kotlinx.coroutines.flow.Flow<com.wangzan101.mika.voice.cascade.CascadeVoiceSession.PcmAudioOut>)? = { null },
+    // superline: The realtime call through our server when the bootstrap offers it (round 25); null keeps the ordinary call.
+    val managedRealtime: () -> com.superline.app.voice.ManagedRealtimeCall? = { null },
     /** 对话用量计量器;标准模式通话记入这条对话。 */
     val meter: (String) -> com.wangzan101.mika.core.model.usage.ConversationMeter? = { null },
 )

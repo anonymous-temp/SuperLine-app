@@ -31,8 +31,10 @@ sealed interface VoiceCallState {
     data object MicCheck : VoiceCallState
     data class Active(val startedAt: Long) : VoiceCallState
     /** [idleMinutes] 只对 [EndReason.Idle] 有意义:静了几分钟挂的。 */
-    data class Ended(val reason: EndReason, val idleMinutes: Int = 0) : VoiceCallState
-    data class Failed(val error: VoiceCallError, val attempt: Int) : VoiceCallState
+    // superline: [message] is the line our server sent when it ended a managed call (shown instead of the stock words).
+    data class Ended(val reason: EndReason, val idleMinutes: Int = 0, val message: String? = null) : VoiceCallState
+    // superline: [message] is the line our server sent with a call-ending error of a managed call.
+    data class Failed(val error: VoiceCallError, val attempt: Int, val message: String? = null) : VoiceCallState
 }
 
 /**
@@ -94,6 +96,11 @@ class VoiceCallSession(
     private val micCheckTimeoutMs: Long = MIC_CHECK_TIMEOUT_MS,
     private val clockNanos: () -> Long = System::nanoTime,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    // superline: The managed realtime call's own phone tools (named by the session, whatever the desk calls its tools):
+    // the assembler runs them and answers with the same call id.
+    private val onClientTool: (callId: String, name: String, args: JsonObject) -> Unit = { _, _, _ -> },
+    // superline: The person started speaking: a new turn, whose final transcript is the "原话" of its phone tools.
+    private val onUserSpeaking: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<VoiceCallState>(VoiceCallState.Connecting)
     val state: StateFlow<VoiceCallState> = _state
@@ -176,14 +183,15 @@ class VoiceCallSession(
      * 终态转换:已终态时再调是 no-op(收尾幂等)。唯一例外是 Failed → Ended:
      * 失败后用户不重试、直接离开时通话页负责收场,前台服务据此收工;落了 Ended 后 retry 不再有效。
      */
-    fun end(reason: EndReason) {
+    // superline: [message] is our server's line when it ended a managed call.
+    fun end(reason: EndReason, message: String? = null) {
         val job = synchronized(lock) {
             if (terminal) {
-                if (_state.value is VoiceCallState.Failed) _state.value = endedFor(reason)
+                if (_state.value is VoiceCallState.Failed) _state.value = endedFor(reason, message)
                 return
             }
             terminal = true
-            _state.value = endedFor(reason)
+            _state.value = endedFor(reason, message)
             runJob
         }
         job?.cancel()
@@ -221,11 +229,11 @@ class VoiceCallSession(
         synchronized(lock) { runJob = job }
     }
 
-    private fun fail(error: VoiceCallError, attempt: Int) {
+    private fun fail(error: VoiceCallError, attempt: Int, message: String? = null) {
         val job = synchronized(lock) {
             if (terminal) return
             terminal = true
-            _state.value = VoiceCallState.Failed(error, attempt)
+            _state.value = VoiceCallState.Failed(error, attempt, message)
             runJob
         }
         job?.cancel()
@@ -265,7 +273,7 @@ class VoiceCallSession(
         } catch (failure: VoiceCallFailure) {
             fail(failure.error, attempt)
         } catch (error: VolcRealtimeException) {
-            fail(error.kind.toVoiceCallError(), attempt)
+            fail(error.kind.toVoiceCallError(), attempt, error.line)
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             fail(VoiceCallError.Provider, attempt)
@@ -399,7 +407,10 @@ class VoiceCallSession(
                 VolcRealtimeEvent.UserSpeaking, VolcRealtimeEvent.AssistantInterrupted -> {
                     if (event == VolcRealtimeEvent.UserSpeaking) markActivity(fromMika = false)
                     // 用户又开口:上一句话授权的调用到此为止
-                    if (event == VolcRealtimeEvent.UserSpeaking) requestGate.onUserTurnStart()
+                    if (event == VolcRealtimeEvent.UserSpeaking) {
+                        requestGate.onUserTurnStart()
+                        onUserSpeaking() // superline
+                    }
                     queue.invalidate()
                     audio.interruptPlayback()
                     _speakerLevel.value = 0f
@@ -439,6 +450,8 @@ class VoiceCallSession(
      * 不带原话的照样交出去,由前台执行器拒掉(四个工具都要原话)。
      */
     private fun handleFunctionCall(realtime: CallRealtimeSession, event: VolcRealtimeEvent.FunctionCall) {
+        // superline: A managed call's own tools go to the assembler first (two of their names are also desk tools').
+        if (event.name in realtime.clientToolNames) return onClientTool(event.callId, event.name, event.arguments)
         if (event.name !in VolcRealtimeProtocol.deskToolNames) return
         val words = event.arguments["words"] ?: return onDeskCall(event.callId, event.name, event.arguments)
         val utterance = (words as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
@@ -536,9 +549,10 @@ class VoiceCallSession(
         return (sqrt(sum / samples) / LEVEL_FULL_SCALE).coerceIn(0.0, 1.0).toFloat()
     }
 
-    private fun endedFor(reason: EndReason) = VoiceCallState.Ended(
+    private fun endedFor(reason: EndReason, message: String? = null) = VoiceCallState.Ended(
         reason,
         idleMinutes = if (reason == EndReason.Idle) idleMs?.let { ((it + 30_000L) / 60_000L).toInt().coerceAtLeast(1) } ?: 0 else 0,
+        message = message,
     )
 
     private class VoiceCallFailure(val error: VoiceCallError) : Exception()

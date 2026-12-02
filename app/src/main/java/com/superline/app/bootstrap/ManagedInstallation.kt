@@ -182,6 +182,13 @@ class ManagedInstallation(private val app: MikaApp) {
 
     internal fun companyVoice(): CompanyVoiceConfig? = CompanyVoiceConfig.read(app)
 
+    /** superline: Realtime calls whose turns are not yet in their conversations (round 25). */
+    internal val realtimeCalls: com.superline.app.voice.RealtimeCallSync? by lazy {
+        client?.let { api ->
+            com.superline.app.voice.RealtimeCallSync(com.superline.app.voice.PreferencePendingCalls(app), { id -> api.realtimeCall(id) })
+        }
+    }
+
     /** The server's voice for the call and 朗读, on the managed model's base and token; null in the upstream build. */
     internal fun speechModel(): com.wangzan101.mika.core.model.StreamingTtsModel? {
         val api = client ?: return null

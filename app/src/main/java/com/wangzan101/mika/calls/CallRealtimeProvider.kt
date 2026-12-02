@@ -29,6 +29,9 @@ interface CallRealtimeSession : AutoCloseable {
 
     /** 用户打字说的话,当成一句话来回;不支持返回 false。 */
     fun sendUserText(text: String): Boolean = false
+
+    /** superline: The phone's own tools this session declared (a managed call); their calls go to the assembler by name. */
+    val clientToolNames: Set<String> get() = emptySet()
     override fun close()
 }
 
