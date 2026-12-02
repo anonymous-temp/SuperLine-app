@@ -23,7 +23,11 @@ internal class InstallationAccount(
     val supported = openEnrollment || token.startsWith("sl1.")
     val deletionPending: Boolean get() = prefs.getBoolean("deletion_pending", false)
     val deletionComplete: Boolean get() = prefs.getBoolean("deletion_complete", false)
-    private val active = MutableStateFlow(!deletionPending && (!openEnrollment || prefs.getBoolean("active", false)))
+    /** Logged out on this phone; the local data is wiped next, as after a deletion. */
+    val signedOut: Boolean get() = prefs.getBoolean("signed_out", false)
+    /** Logging out leads to the first-run page (start, or sign in with a recovery code), which only open enrollment has. */
+    val canSignOut: Boolean get() = openEnrollment
+    private val active = MutableStateFlow(!deletionPending && !signedOut && (!openEnrollment || prefs.getBoolean("active", false)))
     val ready = active.asStateFlow()
 
     suspend fun connect(legalVersion: String?, consentChecked: Boolean, code: String? = null) {
@@ -40,9 +44,20 @@ internal class InstallationAccount(
 
     suspend fun rotateRecoveryCode() = client.rotateAccountRecoveryCode()
 
-    fun clearDeletedAccount() {
-        check(deletionComplete)
+    /** After a deletion or a log-out: erase this app's data on the phone (the system closes the app). */
+    fun clearLocalData() {
+        check(deletionComplete || signedOut)
         check(context.getSystemService(ActivityManager::class.java).clearApplicationUserData())
+    }
+
+    /**
+     * Log out on this phone. Nothing is asked of the server: the account stays as it is and opens again with its recovery
+     * code. What follows is the deletion's own local step: the first-run page shows, and [clearLocalData] erases the data.
+     */
+    fun signOut() {
+        check(canSignOut)
+        check(prefs.edit().putBoolean("signed_out", true).commit())
+        active.value = false
     }
 
     suspend fun delete() {
