@@ -119,8 +119,10 @@ class PersonalNativeLoopTest {
         assertEquals(store.state.value.messages.single { it.role == "user" }.id, task.sourceId)
         val (thread, instruction, title) = actions.started.single()
         assertEquals(task.conversationId, thread)
-        assertTrue(instruction.contains(ownerWordings.first()))
-        assertTrue(instruction.endsWith(goal))
+        // The task is started with the goal alone: it is the first thing its conversation shows. What the person said
+        // in the chat rides in the brief, which the task reads as the assistant's notes.
+        assertEquals(goal, instruction)
+        assertTrue(checkNotNull(actions.briefs.single()).contains(ownerWordings.first()))
         assertEquals(task.title, title)
         // The chat follows the latest task that has not ended: its steps and small window are shown from this record.
         assertFalse(task.terminal)

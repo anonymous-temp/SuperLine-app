@@ -32,6 +32,12 @@ internal class LoopActions : PersonalActions {
     val started = mutableListOf<Triple<String, String, String>>()
     override fun start(conversationId: String, goal: String) { started += Triple(conversationId, goal, "") }
     override fun start(conversationId: String, goal: String, title: String) { started += Triple(conversationId, goal, title) }
+    /** The chat's own notes for each started task, in the order of [started]; null where it gave none. */
+    val briefs = mutableListOf<String?>()
+    override fun start(conversationId: String, goal: String, title: String, brief: String?) {
+        briefs += brief
+        start(conversationId, goal, title)
+    }
     override fun revise(conversationId: String, instruction: String) = "补充已交给原任务。"
     override fun cancel(conversationId: String) = "已请求停止"
     override fun remember(text: String, quote: String) = "已保存：$text"
