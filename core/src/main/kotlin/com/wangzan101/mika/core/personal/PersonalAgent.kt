@@ -753,13 +753,24 @@ class PersonalAgent(
                             _preview.value = shown
                         }
                     } else client.complete(prompt, history, offered)
-                    val reply = try { generate() } catch (e: ModelError.Server) {
+                    var reply = try { generate() } catch (e: ModelError.Server) {
                         // superline: A provider that refuses the replayed tool calls still gets the conversation as text.
                         if (e.status != 400 || it != 0 || !toolsReplayed) throw e
                         logTiming("tool_replay_rejected")
                         history.clear()
                         history += plain.asReversed().flatten() + current
                         generate()
+                    }
+                    // superline: Offered no tools, the model can still write a call as markup, which the client turns
+                    // back into a call. Seen 2026-12-04: the twelfth round did exactly that, the call was run, the
+                    // rounds were over, and the person got the fixed stop sentence after 44 seconds. In the last round
+                    // a call is never run: the model is asked once more for words, and the turn closes in words.
+                    if (lastRound && reply.parts.any { part -> part is Part.ToolCall }) {
+                        val words = reply.parts.filterIsInstance<Part.Text>()
+                        reply = if (words.any { part -> part.text.isNotBlank() }) reply.copy(parts = words)
+                            else client.complete(prompt + WORDS_ONLY, history, emptyList()).let { again ->
+                                again.copy(parts = again.parts.filterIsInstance<Part.Text>())
+                            }
                     }
                     // superline: Remember which reasoning field this model sends, for the replay of stored tool calls.
                     val reasoningSeen = ReasoningVia.emptyAppToolReplay(reply.parts)
@@ -779,7 +790,7 @@ class PersonalAgent(
                             ended = true
                         }
                         else -> {
-                            val answer = finish(raw.ifBlank { said })
+                            val answer = finish(raw.ifBlank { said }.ifBlank { if (lastRound) UNFINISHED else "" })
                             val action = if (followup == null && actCheck && toolCount.get() == 0) {
                                 _preview.value = ""
                                 checkAction(prompt)
@@ -1094,6 +1105,9 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         /** Model rounds in one chat turn; the last one is offered no tools and closes the turn in words. */
         private const val MAX_ROUNDS = 12
         private const val LAST_ROUND = "\n这一轮不能再调用工具：用几句话如实告诉对方，这次已经办成了哪些、哪些没办成、哪些还没来得及办。"
+        private const val WORDS_ONLY = "只写给对方看的这几句话，不写任何调用。"
+        /** The last resort when the model gives no words even then: what is true of every turn that got here. */
+        private const val UNFINISHED = "这件事我试了几次，没有全部办成。你告诉我先办哪一件，我重新来。"
         private const val STOCK_ACTIONS = "用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要上网、操作手机、文件、计算等行动时，调用 delegate_task 交给独立任务。按实际进展接话，避免重复播报任务受理状态，不假装获得未返回的结果。\n" +
             "要办的事靠调用工具来办：看手机、操作手机或 App、上网、文件，交给 delegate_task；本轮没有工具结果表明办成，就不说已经办了。"
         // superline: In the managed build the phone work is the assistant's own (one voice to the user), and the public web

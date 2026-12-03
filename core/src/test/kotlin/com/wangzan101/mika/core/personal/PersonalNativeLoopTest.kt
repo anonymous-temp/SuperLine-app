@@ -292,6 +292,37 @@ class PersonalNativeLoopTest {
         assertEquals(12, model.requests.size)
     }
 
+    // Seen on a simulated patient (2026-12-04): offered no tools in the last round, the model still wrote a call (the
+    // client restores call markup into a call), it was run, and the person got the fixed stop sentence after 44 seconds.
+    @Test fun aCallWrittenInTheLastRoundIsNotRunAndTheTurnClosesInWords() = runTest {
+        val memory = LoopMemory()
+        val model = Script { request ->
+            if ("不写任何调用" in request.system) text("过敏那条我删了三次都没删掉，先不折腾了，你看怎么办。")
+            else call("forget_memory", """{"text":"过敏史"}""")
+        }
+        val store = LoopStore()
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions(), serverMemory = memory, turnOwner = { "subject" })
+        agent.send("把过敏那条删干净")
+        runCurrent()
+        val last = store.state.value.messages.last()
+        assertEquals("过敏那条我删了三次都没删掉，先不折腾了，你看怎么办。", last.text)
+        assertFalse(last.error)
+        // Twelve rounds, then one more request for words; the call written in the twelfth round was not run.
+        assertEquals(13, model.requests.size)
+        assertTrue(model.requests.takeLast(2).all { it.tools.isEmpty() })
+    }
+
+    @Test fun aLastRoundWithNoWordsAtAllStillEndsInASentenceNotAnError() = runTest {
+        val model = Script { call("forget_memory", """{"text":"过敏史"}""") }
+        val store = LoopStore()
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions(), serverMemory = LoopMemory(), turnOwner = { "subject" })
+        agent.send("把过敏那条删干净")
+        runCurrent()
+        val last = store.state.value.messages.last()
+        assertEquals("这件事我试了几次，没有全部办成。你告诉我先办哪一件，我重新来。", last.text)
+        assertFalse(last.error)
+    }
+
     @Test fun theMemoryToolsAreOfferedOnlyWhileServerMemoryIsOn() = runTest {
         val memory = LoopMemory(available = false)
         val model = Script { request -> if (request.toolResult == null) call("forget_memory", """{"text":"称呼"}""") else text("现在改不了。") }
