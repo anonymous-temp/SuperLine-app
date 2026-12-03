@@ -160,8 +160,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // superline: 107 is the first build the server offers the realtime call (bootstrap `voice.realtime_call`).
-        versionCode = 108
-        versionName = "1.0.8"
+        versionCode = 109
+        versionName = "1.0.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
         // 关于页版本号后的 Beta 标记;出正式版时改成 false

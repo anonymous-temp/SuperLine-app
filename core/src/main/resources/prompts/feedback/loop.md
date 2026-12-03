@@ -12,7 +12,7 @@ Your reply was cut off by the output limit before it was complete. Continue the 
 ## unconfirmed_nudge
 Before this answer goes to the user:
 {{findings}}
-Check this: read the place again if you can, then reply with your corrected final answer. Anything you still cannot confirm, say plainly in the answer that you could not confirm it instead of stating it as fact. This check happens once; your next answer goes to the user.
+Check this: read the place again if you can, then write your whole final answer again, corrected. Your next answer replaces this one and is the only one the user sees, so keep everything in it that was right, and end it the way the task asked. Anything you still cannot confirm, say plainly in the answer that you could not confirm it instead of stating it as fact. This check happens once.
 
 ## language_nudge
 Before this answer goes to the user: it is written mostly in {{answer}}, but the user's latest message is in {{user}}. Rewrite the whole answer in the language of the user's latest message. Translate what you read; keep the original only for proper names, or for labels the user must find on the screen, written as "translation (original)". Do not change any value: numbers, dates, amounts, units and names stay exactly as read. This check happens once; your next answer goes to the user.
