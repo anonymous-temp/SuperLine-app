@@ -269,6 +269,29 @@ class PersonalNativeLoopTest {
         assertEquals("改好了，现在记的是周三上午。", store.state.value.messages.last().text)
     }
 
+    // Seen on a simulated patient (2026-12-03): one message corrected a medicine and asked for a memory to be deleted,
+    // the model spent every round on memory tools, and the reply was the fixed stop sentence, twice in a row.
+    @Test fun aTurnThatUsesEveryRoundEndsInTheAssistantsOwnAccount() = runTest {
+        val memory = LoopMemory()
+        val model = Script { request ->
+            if (request.tools.isEmpty()) text("过敏那条删了，用药那条还没来得及改。")
+            else call("forget_memory", """{"text":"过敏史"}""")
+        }
+        val store = LoopStore()
+        val agent = PersonalAgent(store, backgroundScope, { model }, LoopActions(), serverMemory = memory, turnOwner = { "subject" })
+        agent.send("把过敏那条删了，再把甲氨蝶呤改成每周一次")
+        runCurrent()
+        val last = store.state.value.messages.last()
+        assertEquals("过敏那条删了，用药那条还没来得及改。", last.text)
+        assertFalse(last.error)
+        // Every round but the last is offered the tools; the last is offered none and told to say what got done.
+        assertTrue(model.requests.dropLast(1).all { it.tools.isNotEmpty() })
+        assertTrue(model.requests.last().tools.isEmpty())
+        assertTrue("不能再调用工具" in model.requests.last().system)
+        assertTrue(model.requests.dropLast(1).none { "不能再调用工具" in it.system })
+        assertEquals(12, model.requests.size)
+    }
+
     @Test fun theMemoryToolsAreOfferedOnlyWhileServerMemoryIsOn() = runTest {
         val memory = LoopMemory(available = false)
         val model = Script { request -> if (request.toolResult == null) call("forget_memory", """{"text":"称呼"}""") else text("现在改不了。") }

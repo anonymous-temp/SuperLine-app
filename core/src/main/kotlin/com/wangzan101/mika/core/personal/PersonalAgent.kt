@@ -734,20 +734,25 @@ class PersonalAgent(
                 // A final step may add nothing after its tools; the turn then ends with what the model last said.
                 var said = ""
                 var ended = false
-                repeat(8) {
+                repeat(MAX_ROUNDS) {
                     if (ended) return@repeat
+                    // superline: The last round offers no tools, so a turn that needed many steps still ends in the
+                    // assistant's own account of what got done. Seen 2026-12-03: a correction and a deletion each used
+                    // all eight rounds on memory tools, and the person twice got only the fixed stop sentence.
+                    val lastRound = it == MAX_ROUNDS - 1
+                    val offered = if (lastRound) emptyList() else tools
                     // superline: Tool continuations are also generation boundaries.
-                    val prompt = if (it == 0 || promptContext == null) system else {
+                    val prompt = (if (it == 0 || promptContext == null) system else {
                         serverTime = promptContext.serverTime()
                         system(snapshot, memory, latestPatient, timePrompt()) + continuation
-                    }
+                    }) + if (lastRound) LAST_ROUND else ""
                     suspend fun generate() = if (promptContext != null && client is StreamingChatModel) {
-                        client.completeStreaming(prompt, history, tools) { cumulative ->
+                        client.completeStreaming(prompt, history, offered) { cumulative ->
                             val shown = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
                             if (shown.isNotBlank() && firstTextMs == null) firstTextMs = elapsed()
                             _preview.value = shown
                         }
-                    } else client.complete(prompt, history, tools)
+                    } else client.complete(prompt, history, offered)
                     val reply = try { generate() } catch (e: ModelError.Server) {
                         // superline: A provider that refuses the replayed tool calls still gets the conversation as text.
                         if (e.status != 400 || it != 0 || !toolsReplayed) throw e
@@ -1083,6 +1088,9 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         internal val NO_ACTION = ToolSpec("no_action", "刚才的回复不需要再调用工具。", """{"type":"object","properties":{},"additionalProperties":false}""")
         private const val DELEGATE = "把要动手的事交给后台任务去办：看手机上有什么、打开或操作手机和 App、上网查资料或看网页、读写文件、计算。"
         /** The two action lines of a build without a managed installation, unchanged. */
+        /** Model rounds in one chat turn; the last one is offered no tools and closes the turn in words. */
+        private const val MAX_ROUNDS = 12
+        private const val LAST_ROUND = "\n这一轮不能再调用工具：用几句话如实告诉对方，这次已经办成了哪些、哪些没办成、哪些还没来得及办。"
         private const val STOCK_ACTIONS = "用户可以连续发消息、换话题。讨论、倾诉和构思用聊天回应；明确交代需要上网、操作手机、文件、计算等行动时，调用 delegate_task 交给独立任务。按实际进展接话，避免重复播报任务受理状态，不假装获得未返回的结果。\n" +
             "要办的事靠调用工具来办：看手机、操作手机或 App、上网、文件，交给 delegate_task；本轮没有工具结果表明办成，就不说已经办了。"
         // superline: In the managed build the phone work is the assistant's own (one voice to the user), and the public web
