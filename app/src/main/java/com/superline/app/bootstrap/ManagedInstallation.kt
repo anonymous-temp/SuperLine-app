@@ -370,6 +370,12 @@ class ManagedInstallation(private val app: MikaApp) {
     )
 
     internal suspend fun scheduleReminder(name: String, result: com.wangzan101.mika.core.cap.mcp.McpResult) {
+        // A changed or cancelled reminder: the server's list is the truth, so this phone's alarms are matched to it
+        // now. Waiting for the half-hourly pass would let the old time ring.
+        if (com.superline.app.reminders.changesReminders(name, result)) {
+            recoverScheduledReminders(force = true)
+            return
+        }
         if (name != "reminder_set") return
         val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
@@ -380,13 +386,13 @@ class ManagedInstallation(private val app: MikaApp) {
 
     private val reminderRefresh = com.superline.app.reminders.ReminderRefresh(android.os.SystemClock::elapsedRealtime)
 
-    private suspend fun recoverScheduledReminders() {
+    private suspend fun recoverScheduledReminders(force: Boolean = false) {
         val api = client ?: return
         val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
         fun current() = isMedicalSession(session) && memoryOwner() == owner
         try {
-            reminderRefresh.run(owner, session, ::current) {
+            reminderRefresh.run(owner, session, ::current, force) {
                 val startedAt = System.currentTimeMillis()
                 val payload = try {
                     api.upcomingReminders()

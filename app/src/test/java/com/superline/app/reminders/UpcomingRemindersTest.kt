@@ -81,6 +81,22 @@ class UpcomingRemindersTest {
         assertEquals(3, fetches)
     }
 
+    // A reminder the person just moved or cancelled is matched to the server's list at once, inside the throttle window.
+    @Test fun aChangedOrCancelledReminderRefreshesAtOnce() = runBlocking {
+        var fetches = 0
+        val refresh = ReminderRefresh { 100L }
+        refresh.run(owner, 1, { true }) { fetches++ }
+        refresh.run(owner, 1, { true }) { fetches++ }
+        assertEquals(1, fetches)
+        refresh.run(owner, 1, { true }, force = true) { fetches++ }
+        assertEquals(2, fetches)
+        val changed = com.wangzan101.mika.core.cap.mcp.McpResult("""{"ok":true,"data":{"id":41,"status":"changed"}}""")
+        assertTrue(changesReminders("reminder_change", changed))
+        assertTrue(changesReminders("reminder_cancel", changed))
+        assertFalse(changesReminders("reminder_set", changed))
+        assertFalse(changesReminders("reminder_cancel", com.wangzan101.mika.core.cap.mcp.McpResult("x", isError = true)))
+    }
+
     @Test fun malformedSnapshotCannotBeInterpretedAsAnEmptySchedule() {
         val malformed = """{"reminders":[{"id":41,"due_at":"2026-11-28","title":"Reminder","body":"Reminder"}]}"""
         assertFalse(runCatching { upcomingReminderPlans(owner, Json.parseToJsonElement(malformed).jsonObject) }.isSuccess)

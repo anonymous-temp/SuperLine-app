@@ -178,6 +178,9 @@ class TaskService : Service() {
         val run = if (intent?.hasExtra(EXTRA_RUN) == true) intent.getStringExtra(EXTRA_RUN)?.let(center::byKey) else taskState.shownRun
         when (intent?.action) {
             ACTION_START -> begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), intent.getStringExtra(EXTRA_CONVERSATION),
+                // superline: A step on the shared cloud phone runs with nobody at the phone (see [start]).
+                provenance = if (intent.getStringExtra(EXTRA_ATTENDANCE) == Attendance.Unattended.name)
+                    RunProvenance(RunOrigin.Ui, Attendance.Unattended) else RunProvenance(),
                 messageId = intent.getStringExtra(EXTRA_MESSAGE_ID), brief = intent.getStringExtra(EXTRA_BRIEF),
                 // superline: A phone task the managed chat started with delegate_task.
                 delegated = intent.getStringExtra(EXTRA_DELEGATED) == "1")
@@ -469,20 +472,24 @@ class TaskService : Service() {
          */
         fun start(context: Context, goal: String, conversationId: String? = null, messageId: String? = null, brief: String? = null,
             // superline: A phone task the managed chat started with delegate_task.
-            delegated: Boolean = false) {
+            delegated: Boolean = false,
+            // superline: Nobody is at this phone to answer, approve or take over (a step on the shared cloud phone). The
+            // run is then not offered the tools that wait for a person, and pays, signs in or confirms nothing.
+            unattended: Boolean = false) {
             if (FeatureFlags.get(context).quitRequested()) return
             context.startForegroundService(
                 Intent(context, TaskService::class.java).setAction(ACTION_START)
-                    .apply { startExtras(goal, conversationId, messageId, brief, delegated).forEach { (k, v) -> putExtra(k, v) } },
+                    .apply { startExtras(goal, conversationId, messageId, brief, delegated, unattended).forEach { (k, v) -> putExtra(k, v) } },
             )
         }
 
         /** [start] 发出的请求带的几项;没有的不带。 */
         internal fun startExtras(goal: String, conversationId: String?, messageId: String?, brief: String?,
-            delegated: Boolean = false): List<Pair<String, String>> =
+            delegated: Boolean = false, unattended: Boolean = false): List<Pair<String, String>> =
             listOfNotNull(EXTRA_GOAL to goal, conversationId?.let { EXTRA_CONVERSATION to it },
                 messageId?.let { EXTRA_MESSAGE_ID to it }, brief?.let { EXTRA_BRIEF to it },
-                (EXTRA_DELEGATED to "1").takeIf { delegated })
+                (EXTRA_DELEGATED to "1").takeIf { delegated },
+                (EXTRA_ATTENDANCE to Attendance.Unattended.name).takeIf { unattended })
 
         /**
          * 用户明确选了「排队」:先在调用方把原话写进持久账本,再让服务认领。

@@ -110,7 +110,10 @@ internal class CloudExecutor(
     /** Run the step on this phone and wait for its end; the server's stop, a person-only page or the limit cut it short. */
     private suspend fun execute(step: CloudStep, conversation: String): StepOutcome = coroutineScope {
         app.conversations.setTitle(conversation, step.title.ifBlank { step.goal.take(16) })
-        TaskService.start(app, step.goal, conversation, brief = step.brief, delegated = true)
+        // Unattended: the step is not offered "ask the person" or "hand the phone over", so at a login wall or a
+        // verification page it tries another source and then hands back what it has (seen 2026-12-03: 京东 asked for a
+        // puzzle, the step asked a person who is not there, was cancelled after five seconds and handed back 「已取消」).
+        TaskService.start(app, step.goal, conversation, brief = step.brief, delegated = true, unattended = true)
         val watching = MutableStateFlow(false)
         val stop = MutableStateFlow<String?>(null)
         fun onControl(control: JsonObject) {

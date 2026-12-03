@@ -60,12 +60,13 @@ internal class ReminderRefresh(private val elapsedMs: () -> Long) {
     private data class Attempt(val owner: String, val session: Long, val at: Long)
     private var last: Attempt? = null
 
-    suspend fun run(owner: String, session: Long, active: () -> Boolean, refresh: suspend () -> Unit) {
+    /** [force]: the person just changed or cancelled a reminder, so the pass runs now whatever the last one's age. */
+    suspend fun run(owner: String, session: Long, active: () -> Boolean, force: Boolean = false, refresh: suspend () -> Unit) {
         lock.withLock {
             if (!active()) return
             val now = elapsedMs()
             val previous = last
-            if (previous != null && previous.owner == owner && previous.session == session &&
+            if (!force && previous != null && previous.owner == owner && previous.session == session &&
                 now - previous.at < REMINDER_REFRESH_MS
             ) return
             last = Attempt(owner, session, now)

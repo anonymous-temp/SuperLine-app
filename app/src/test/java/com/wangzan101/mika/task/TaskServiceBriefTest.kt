@@ -16,6 +16,15 @@ class TaskServiceBriefTest {
         assertFalse(TaskService.EXTRA_BRIEF in plain)
         assertFalse(TaskService.EXTRA_CONVERSATION in plain)
         assertFalse(TaskService.EXTRA_DELEGATED in plain)
+        assertFalse(TaskService.EXTRA_ATTENDANCE in plain)
+    }
+
+    // superline: A step on the shared cloud phone says nobody is at the phone; a task on the person's own phone does not.
+    @Test fun aCloudStepStartsUnattended() {
+        val step = TaskService.startExtras("查京东上这款血糖仪的价格", "c1", null, brief = "x", delegated = true, unattended = true).toMap()
+        assertEquals("Unattended", step[TaskService.EXTRA_ATTENDANCE])
+        val own = TaskService.startExtras("查京东上这款血糖仪的价格", "c1", null, brief = "x", delegated = true).toMap()
+        assertFalse(TaskService.EXTRA_ATTENDANCE in own)
     }
 
     // superline: The managed chat's own phone tasks are marked; everything else starts as before.

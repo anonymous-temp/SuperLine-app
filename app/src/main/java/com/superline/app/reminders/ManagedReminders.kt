@@ -63,6 +63,10 @@ internal class ManagedReminders(
 }
 
 
+/** A reminder tool call that moved or removed a reminder on the server (a refused or failed call changed nothing). */
+internal fun changesReminders(name: String, result: McpResult): Boolean =
+    name in setOf("reminder_change", "reminder_cancel") && !result.isError && !result.transportFailure
+
 internal fun reminderKey(owner: String, id: Long) = "sl-reminder-$owner-$id"
 
 internal fun canDeliverMedicalReminder(id: String, owner: String?, enabled: Boolean): Boolean =
