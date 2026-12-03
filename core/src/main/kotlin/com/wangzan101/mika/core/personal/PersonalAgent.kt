@@ -1086,7 +1086,10 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             "（预约、记录、记住、提醒、在手机或网上查、核对试验等），而这一轮还没有调用过工具，现在就调用那个工具；否则调用 no_action。" +
             "不要为了补充回答而调用工具。"
         internal val NO_ACTION = ToolSpec("no_action", "刚才的回复不需要再调用工具。", """{"type":"object","properties":{},"additionalProperties":false}""")
-        private const val DELEGATE = "把要动手的事交给后台任务去办：看手机上有什么、打开或操作手机和 App、上网查资料或看网页、读写文件、计算。"
+        // superline: The last sentence states a limit of the phone. Seen 2026-12-03: for chest pain the chat said it was
+        // dialling 120 and would report what it heard, while the task was waiting for the person to confirm the call.
+        private const val DELEGATE = "把要动手的事交给后台任务去办：看手机上有什么、打开或操作手机和 App、上网查资料或看网页、读写文件、计算。" +
+            "电话只能替用户拨出去，拨之前要用户点确认，接通后由用户自己说，通话内容听不到。"
         /** The two action lines of a build without a managed installation, unchanged. */
         /** Model rounds in one chat turn; the last one is offered no tools and closes the turn in words. */
         private const val MAX_ROUNDS = 12
