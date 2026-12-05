@@ -9,6 +9,7 @@ import android.content.res.Resources
 import android.icu.util.ULocale
 import android.os.Build
 import android.os.LocaleList
+import java.lang.ref.WeakReference
 import java.util.Locale
 
 /**
@@ -59,9 +60,16 @@ enum class AppLanguage(val tag: String?, val speechTag: String?) {
         @Volatile
         private var legacyLoaded = false
 
-        /** 安卓 12 及以前按选定语言建出的资源,跟着语言换。 */
+        // superline: Keep one localized resource set for the current locale and base configuration.
+        private class LocalizedResources(
+            val context: WeakReference<Context>,
+            val tag: String,
+            val configuration: Configuration,
+            val resources: Resources,
+        )
+
         @Volatile
-        private var cached: Pair<String, Resources>? = null
+        private var cached: LocalizedResources? = null
 
         private val systemManaged get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
@@ -158,10 +166,22 @@ enum class AppLanguage(val tag: String?, val speechTag: String?) {
                 legacy(app)
             }
             if (tag == null) return app.resources
-            cached?.takeIf { it.first == tag }?.let { return it.second }
-            val r = app.createConfigurationContext(Configuration().apply { setLocales(LocaleList.forLanguageTags(tag)) }).resources
-            cached = tag to r
-            return r
+            return localizedResources(app, tag)
+        }
+
+        @Synchronized
+        private fun localizedResources(app: Context, tag: String): Resources {
+            val baseConfiguration = app.resources.configuration
+            cached?.let { entry ->
+                if (entry.context.get() === app && entry.tag == tag && entry.configuration == baseConfiguration) {
+                    return entry.resources
+                }
+            }
+            val configuration = Configuration(baseConfiguration)
+            val localeOverride = Configuration().apply { setLocales(LocaleList.forLanguageTags(tag)) }
+            val resources = app.createConfigurationContext(localeOverride).resources
+            cached = LocalizedResources(WeakReference(app), tag, configuration, resources)
+            return resources
         }
 
         private fun legacyLocales(context: Context): LocaleList? =

@@ -5,10 +5,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -33,7 +35,10 @@ fun Modifier.lazyListScrollbar(
     edge: Dp = 2.dp,
 ): Modifier {
     val scrolling = state.isScrollInProgress
-    val count = state.layoutInfo.totalItemsCount
+    // superline: Layout publishes a new layoutInfo on every measure. Only count changes should recompose the list.
+    val count by remember(state) {
+        derivedStateOf(structuralEqualityPolicy()) { state.layoutInfo.totalItemsCount }
+    }
     var shown by remember { mutableStateOf(true) }
     LaunchedEffect(scrolling, count) {
         if (scrolling) {
