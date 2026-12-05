@@ -73,13 +73,27 @@ open class ScreenAccessibility : AccessibilityService() {
 
     private var overlayHost: OverlayHost? = null
 
+    /** 主屏上点了会开出 App 的地方所在的包:系统界面(通知栏)和桌面(含最近任务)。 */
+    private val launchSurfaces: Set<String> by lazy {
+        val home = runCatching {
+            packageManager.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0)
+                .mapNotNull { it.activityInfo?.packageName }
+        }.getOrDefault(emptyList())
+        (home + SYSTEM_UI).filter { it != packageName }.toSet()
+    }
+
     /** 在用户屏幕上画浮层用的宿主(只在主线程用);服务断开时它加的窗口一起拆掉。 */
     fun overlays(): OverlayHost = overlayHost ?: OverlayHost(this).also { overlayHost = it }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (instance.value !== this) return
         // 只数主屏上的用户交互,不留文字等内容;回锁义务据此判断用户有没有接着用手机
-        if (event.eventType in MAIN_INTERACTIONS && displayOf(event) == Display.DEFAULT_DISPLAY) mainInteractions.incrementAndGet()
+        if (event.eventType in MAIN_INTERACTIONS && displayOf(event) == Display.DEFAULT_DISPLAY) {
+            mainInteractions.incrementAndGet()
+            // 用户在主屏上点了能开出 App 的地方(通知栏、桌面、最近任务):只有这几处开的 App 会落到焦点所在的 Mika 屏上。
+            // 用户在自己的 App 里点来点去不算,不然任务这时开的 App 会被当成用户开的(挪到主屏、不静音)
+            if (event.eventType in MAIN_TAPS && event.packageName?.toString() in launchSurfaces) lastMainTapAt = android.os.SystemClock.uptimeMillis()
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) windowChanges.tryEmit(Unit)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             windowGeneration.incrementAndGet()
@@ -284,6 +298,16 @@ open class ScreenAccessibility : AccessibilityService() {
 
         /** 主屏交互的当前计数;只用来判断「自上次以来用户动没动过主屏」,值本身没有含义。 */
         fun mainInteractionCount(): Long = mainInteractions.get()
+
+        private val MAIN_TAPS = setOf(
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
+        )
+
+        private const val SYSTEM_UI = "com.android.systemui"
+
+        /** 用户最近一次在主屏上点通知栏、桌面或最近任务的时刻(uptime 毫秒);没点过为 0。 */
+        @Volatile var lastMainTapAt = 0L
+            private set
         private val notifications = MutableSharedFlow<ScreenEvent>(
             extraBufferCapacity = EVENT_BUFFER,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,

@@ -46,7 +46,7 @@ internal fun ownResultNotice(
 
 /**
  * 任务总数上限:宽的常量(见 [TaskCapacity]),同时操作手机的任务数由 [seatLimit] 管。
- * 每次决定开始还是排队时发布到 [TaskCenterState.parallelLimit],前台按同一个数预判。
+ * 每次决定开始还是排队时发布到 [TaskCenterState.parallelLimit](它一建好就是同一个数),前台按同一个数预判。
  */
 internal fun TaskService.limit(): ParallelLimit =
     ParallelLimit(TaskCapacity.max(lowRam), null).also { taskState._parallelLimit.value = it }
@@ -107,7 +107,7 @@ internal fun TaskService.startFollowUp(item: QueuedFollowUp) {
 
 internal fun TaskService.channelFor(peer: ChannelPeer, scheduled: Boolean = false): Channel = when (peer.channelId) {
     LocalChannel.ID -> if (scheduled) scheduledLocalChannel else localChannel
-    else -> checkNotNull((application as com.wangzan101.mika.MikaApp).wechat.channelFor(peer.channelId)) {
+    else -> checkNotNull((application as com.wangzan101.mika.MikaApp).channels.channelFor(peer.channelId)) {
         "unknown channel ${peer.channelId}"
     }
 }

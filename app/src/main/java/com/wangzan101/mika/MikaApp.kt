@@ -134,6 +134,12 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     internal val runningCalls get() = if (callRuntime.isInitialized()) calls else null
     val callPort by lazy { com.wangzan101.mika.calls.AndroidPhoneCallPort(calls) }
 
+    /** 手机数据工具(短信、通话记录、联系人、日历、健康、设置……)的 App 侧实现。 */
+    val phoneData by lazy {
+        val phone = com.wangzan101.mika.cap.phone.PhoneServices.of(this)
+        com.wangzan101.mika.cap.phonedata.AndroidPhoneData(this, { phone.shellManager.commandRunner }, { phone.hub.shell.value })
+    }
+
     /** Web 控制台读的对话与运行中任务;只读,不参与任务执行。 */
     val remoteCompanion by lazy {
         com.wangzan101.mika.chat.RemoteConversationReader(conversations) { taskState.runs.value }
@@ -144,6 +150,32 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         com.wangzan101.mika.wechat.WechatRuntime(this,
             com.wangzan101.mika.wechat.WechatStore(java.io.File(filesDir, "wechat"),
                 com.wangzan101.mika.settings.KeystoreKeyCipher("mika-wechat-account")))
+    }
+
+    /** Telegram Bot channel: encrypted token, long-polling monitor, and Channel adapter. */
+    val telegram by lazy {
+        com.wangzan101.mika.telegram.TelegramRuntime(this,
+            com.wangzan101.mika.telegram.TelegramStore(java.io.File(filesDir, "telegram"),
+                com.wangzan101.mika.settings.KeystoreKeyCipher("mika-telegram-account")))
+    }
+
+    /** Discord 渠道：Bot Token、Gateway 监听与渠道适配器；任务仍由 TaskService 执行。 */
+    val discord by lazy { com.wangzan101.mika.discord.DiscordRuntime(this) }
+
+    /** Slack 渠道：Bot/App Token、Socket Mode 监听与渠道适配器；任务仍由 TaskService 执行。 */
+    val slack by lazy { com.wangzan101.mika.slack.SlackRuntime(this) }
+
+    /**
+     * 远程渠道登记表:按 id 找渠道、问能否解锁、启动时拉起、完全退出时停下都走这里。
+     * 新增渠道在这里加一行(再加设置页入口、清单里的服务、备份列表里的加密文件各一行)。
+     */
+    val channels by lazy {
+        com.wangzan101.mika.channel.RemoteChannels(listOf(
+            com.wangzan101.mika.channel.RemoteChannel(com.wangzan101.mika.wechat.WechatChannel.ID) { wechat },
+            com.wangzan101.mika.channel.RemoteChannel(com.wangzan101.mika.telegram.TelegramChannel.ID) { telegram },
+            com.wangzan101.mika.channel.RemoteChannel(com.wangzan101.mika.discord.DiscordChannel.ID) { discord },
+            com.wangzan101.mika.channel.RemoteChannel(com.wangzan101.mika.slack.SlackChannel.ID) { slack },
+        ))
     }
 
     /** 本机授权的主屏唤醒/解锁；电脑连接和无人值守定时任务共用同一条确定性流程。 */
@@ -296,7 +328,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         }
         val local = localChannel(scheduled = false)
         val labels = com.wangzan101.mika.ui.ToolLabels(com.wangzan101.mika.core.assembly.knownTools())
-        RunRecovery(runStore, outbox, { id -> if (id == LocalChannel.ID) local else wechat.channelFor(id) }, object : TriggerOutcomes {
+        RunRecovery(runStore, outbox, { id -> if (id == LocalChannel.ID) local else channels.channelFor(id) }, object : TriggerOutcomes {
             override fun interrupted(key: String, reason: String) = TriggerRuntime.interrupted(app, key, reason)
             override fun delivered(key: String) = TriggerRuntime.delivered(app, key)
             override fun actionFailed(key: String, reason: String) = TriggerRuntime.actionFailed(app, key, reason)
@@ -340,6 +372,15 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     /** 项目定义:整个进程一份。 */
     val projects: ProjectStore by lazy { ProjectStore(this) }
 
+    /** 项目级环境变量(加密):项目工作区里跑的命令都带上。 */
+    val projectEnv: com.wangzan101.mika.chat.ProjectEnvStore by lazy {
+        com.wangzan101.mika.chat.ProjectEnvStore(java.io.File(filesDir, "projects/env"), com.wangzan101.mika.settings.KeystoreKeyCipher("mika-project-env"))
+    }
+
+    /** 沙箱工作区 [wire] 自带的环境变量:项目工作区给项目的,对话自己的工作区没有。 */
+    fun workspaceEnv(wire: String): Map<String, String> =
+        (WorkspaceKey.parse(wire) as? WorkspaceKey.Project)?.let { projectEnv.get(it.id) }.orEmpty()
+
     /** 对话编号到工作区的解析器(不依赖 [chat] 避免循环 lazy)。 */
     val workspaceResolver: WorkspaceResolver by lazy { WorkspaceResolver(conversations, projects) }
 
@@ -366,6 +407,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
                 val imports = com.wangzan101.mika.task.DeviceImportStore.get(app)
                 imports.removeWorkspace(WorkspaceKey.Project(pid).wire)
                 ids.forEach(imports::removeConversation)
+                projectEnv.delete(pid)
             },
         )
     }
@@ -411,8 +453,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         com.wangzan101.mika.settings.AppAccessStore(java.io.File(filesDir, "app-access.json"))
     }
 
-    /** 主动能力:通知白名单、监听与本机收件箱。 */
-    val proactive by lazy {
+    // 要写在 [proactive] 前面:委托在构造时按声明顺序取
+    private val proactiveLazy = lazy {
         com.wangzan101.mika.proactive.ProactiveRuntime.create(this,
             { com.wangzan101.mika.proactive.AppGate.of(appAccess.current()) },
             appAccess.state.map { com.wangzan101.mika.proactive.AppGate.of(it) }.distinctUntilChanged(),
@@ -420,8 +462,17 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             target = { providers.proactiveTarget() }, model = { call -> providers.proactiveTargeted(call) },
             tokensToday = { usage.proactiveTokensToday() }, callsToday = { usage.proactiveCallsToday() },
             usageVersion = { usage.version }, busy = taskState.busy,
-        )) { phone.shellManager.commandRunner }
+        ),
+            // 小应用的通知数据来源开着时监听要一直连着(主动能力关着、锁屏时也是)
+            keepBound = { com.wangzan101.mika.miniapp.NoticeFeedListener.keepBound(this) },
+        ) { phone.shellManager.commandRunner }
     }
+
+    /** 主动能力:通知白名单、监听与本机收件箱。 */
+    val proactive by proactiveLazy
+
+    /** [proactive] 建过没有。通知监听在主动能力关着、又还没建过时不为通知数据来源把它建起来。 */
+    val proactiveCreated: Boolean get() = proactiveLazy.isInitialized()
 
     /** 首页推荐任务。文件还不存在时,由界面用当前语言的内置示例初始化一次。 */
     val recommendedTasks: com.wangzan101.mika.settings.RecommendedTaskStore by lazy {
@@ -439,7 +490,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
     val approvalControl: ApprovalControl by lazy { ApprovalControl(approvals) }
 
     /** 各 Run 的队列与展示状态跟 App 进程走，Service 重建时继续使用同一份。 */
-    val taskState = TaskCenterState()
+    val taskState: TaskCenterState by lazy {
+        TaskCenterState(getSystemService(android.app.ActivityManager::class.java).isLowRamDevice)
+    }
 
     /** 长期个人主会话与其独立任务，由进程持有。 */
     // superline: One coordinator guards startup for the whole process.
@@ -671,7 +724,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             endedRunIds = taskState.endedRunIds,
             shownTask = taskState.shownTask,
             activeConversations = taskState.activeConversations,
-            runGoal = { taskState.run(it)?.goal },
+            // 给人看的那句(见 TaskRun.shownGoal):数据来源的 Run 显示它的名字,条件检查显示条件原文,别的显示 goal
+            runGoal = { taskState.run(it)?.shownGoal },
             runState = { taskState.run(it)?.state },
             runStage = { taskState.run(it)?.takeoverStage },
             runNotes = memory.notes,
@@ -683,6 +737,7 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             sharedFiles = taskState.sharedFiles,
             generatedAudios = taskState.audios,
             generatedVideos = taskState.videos,
+            generatedMiniApps = taskState.miniapps,
             playAudio = { id, path -> playWorkspaceAudio(id, path) },
             generatedPhotos = taskState.photos,
             playVideo = { id, path -> playWorkspaceVideo(id, path) },
@@ -744,7 +799,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
                 executor = { id, words -> desks.executor(id, words) },
                 brain = { id, mainOverride ->
                     com.wangzan101.mika.frontdesk.deskModel(app,
-                        com.wangzan101.mika.core.model.ModelSession.of(id), mainOverride)?.let { model ->
+                        com.wangzan101.mika.core.model.ModelSession.of(id), mainOverride,
+                        conversations.runReasoningEffort(id))?.let { model ->
                         com.wangzan101.mika.core.frontdesk.LlmBrain(
                             model,
                             com.wangzan101.mika.core.frontdesk.DeskPrompt.user(
@@ -855,8 +911,10 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         // 上次进程被杀时没结束的运行:现在就标为中断并告知,不等任务服务起来
         if (!quit) runRecovery.recover().let { if (it.isNotEmpty()) Log.w("MikaTask", "${it.size} runs interrupted by process restart") }
         // 用户已绑定并打开微信渠道时恢复监听；完全退出期间由各运行入口统一拒绝补起
-        wechat.ensureRunning()
+        channels.ensureRunning()
         if (flags.proactive()) proactive.start(paused = quit)
+        // 小应用的通知数据来源开着时启用监听、请系统绑上(不看主动能力);退出期间不绑,重新打开时再对一遍
+        if (!quit) scope.launch(Dispatchers.IO) { com.wangzan101.mika.miniapp.NoticeFeedListener.sync(this@MikaApp) }
         // 先对一下设备时区;退出期间不排闹钟,重新打开时再补排
         if (!quit) scope.launch(Dispatchers.IO) { runCatching { TriggerRuntime.syncTimeZone(this@MikaApp); TriggerRuntime.rearm(this@MikaApp) } }
         // 自动归档:太久没新消息的对话收进归档(设置里开着才跑);退出期间等下次打开再补
@@ -880,10 +938,14 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         scope.launch(Dispatchers.IO) { runCatching { java.io.File(cacheDir, VIDEO_PLAY_DIR).deleteRecursively() } }
         // 上次进程下载到一半的生成视频
         scope.launch(Dispatchers.IO) { runCatching { java.io.File(cacheDir, com.wangzan101.mika.media.AndroidVideoGenerationPort.CACHE_DIR).deleteRecursively() } }
+        // 上次通话中进程被杀留下的录音临时文件(两路原始音频未加密)
+        scope.launch(Dispatchers.IO) { runCatching { com.wangzan101.mika.calls.CallRecordings.cleanupTemp(java.io.File(filesDir, "call-recordings")) } }
         // 更新已经装上后,关于页下好的安装包
         scope.launch(Dispatchers.IO) { runCatching { apkUpdater.dropInstalled() } }
         // 运行环境没准备好(首次启动、Mika 升级后)就在后台准备,不联网、对用户不可见
         if (!quit) RuntimePreparer.ensure(this)
+        // 导入的技能的文件跟打包的脚本一起同步进沙箱
+        SkillsSync.imported = { memory.skills().importedFiles() }
         // 沙箱就绪(启动时已就绪,或刚装好)就把技能目录核对一次:App 更新带来的脚本马上能用
         scope.launch {
             SandboxState.get(this@MikaApp).status.first { it is SandboxStatus.Ready }
@@ -932,8 +994,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         RuntimePreparer.ensure(this)
         autoArchiveNow()
         mcp.ensureRunning()
-        wechat.ensureRunning()
+        channels.ensureRunning()
         if (FeatureFlags.get(this).proactive()) proactive.start(paused = false)
+        scope.launch(Dispatchers.IO) { com.wangzan101.mika.miniapp.NoticeFeedListener.sync(this@MikaApp) }
         scope.launch(Dispatchers.IO) {
             runCatching {
                 TriggerRuntime.syncTimeZone(this@MikaApp)

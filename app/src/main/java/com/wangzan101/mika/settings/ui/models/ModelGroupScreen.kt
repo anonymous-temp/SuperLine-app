@@ -45,6 +45,7 @@ import com.wangzan101.mika.ui.components.InputRow
 import com.wangzan101.mika.ui.components.ListRow
 import com.wangzan101.mika.ui.components.MikaButton
 import com.wangzan101.mika.ui.components.MikaSwitch
+import com.wangzan101.mika.ui.components.PageIntro
 import com.wangzan101.mika.ui.components.RadioRow
 import com.wangzan101.mika.ui.components.RowChevron
 import com.wangzan101.mika.ui.components.RowValue
@@ -89,7 +90,7 @@ fun ModelGroupsScreen(
 ) {
     val c = MikaTheme.colors
     Page(ModelsCopy.GROUPS, onBack) {
-        Text(ModelsCopy.groupLead, Modifier.padding(top = 4.dp, bottom = 12.dp), fontSize = 14.5.sp, lineHeight = 22.sp, color = c.ink2)
+        PageIntro(ModelsCopy.groupLead)
         if (ui.groups.isEmpty()) {
             FooterNote(ModelsCopy.groupEmpty)
         } else {
@@ -109,10 +110,9 @@ fun ModelGroupsScreen(
                 }
             }
         }
-        GroupCard(Modifier.padding(top = 8.dp)) {
+        GroupCard(Modifier.padding(top = 8.dp), note = ModelsCopy.groupFooter) {
             ListRow(MikaIcons.Plus, ModelsCopy.NEW_GROUP, first = true, titleColor = c.accent, tone = TileTone.Accent, onClick = onNew)
         }
-        FooterNote(ModelsCopy.groupFooter)
     }
 }
 
@@ -166,12 +166,11 @@ fun ModelGroupEditorScreen(
                 RadioRow(ModelsCopy.strategyTitle(s), selected = strategy == s.wire, onClick = { strategy = s.wire }, first = i == 0, subtitle = ModelsCopy.strategyNote(s))
             }
         }
-        GroupCard(Modifier.padding(top = 8.dp)) {
+        GroupCard(Modifier.padding(top = 8.dp), note = ModelsCopy.GROUP_STICKY_NOTE) {
             ListRow(null, ModelsCopy.GROUP_STICKY, first = true) {
                 MikaSwitch(sticky, { sticky = it })
             }
         }
-        FooterNote(ModelsCopy.GROUP_STICKY_NOTE)
 
         GroupLabel(ModelsCopy.GROUP_MEMBERS, Modifier.padding(top = 8.dp))
         if (members.isEmpty()) FooterNote(ModelsCopy.GROUP_NO_MEMBERS)

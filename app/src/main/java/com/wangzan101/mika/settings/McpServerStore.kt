@@ -6,6 +6,7 @@ import com.superline.core.mcp.ConfirmOperation
 import com.superline.core.mcp.ConfirmRun
 import com.superline.core.mcp.GuardedMcpEndpoint
 import com.wangzan101.mika.BuildConfig
+import com.wangzan101.mika.R
 import com.wangzan101.mika.core.cap.mcp.HttpMcpEndpoint
 import com.wangzan101.mika.core.cap.mcp.LegacySseMcpEndpoint
 import com.wangzan101.mika.core.cap.mcp.McpCatalog
@@ -27,6 +28,7 @@ import com.wangzan101.mika.core.model.oauth.LoopbackCallback
 import com.wangzan101.mika.core.run.ResourceScope
 import com.wangzan101.mika.core.workspace.AtomicFiles
 import com.wangzan101.mika.core.workspace.SandboxError
+import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.mcp.McpPackageConsent
 import com.wangzan101.mika.mcp.McpPackageProvisioner
 import kotlinx.coroutines.async
@@ -286,6 +288,9 @@ class McpServerStore(
 
     fun validate(config: McpServerConfig): String? {
         if (config.name.isBlank()) return "name is required"
+        // 和各传输的客户端一致:stdio 最长 3600 s,HTTP/SSE 最长 600 s
+        val maxTimeoutSec = if (config.transport == "stdio") 3600 else 600
+        if (config.timeoutSec !in 1..maxTimeoutSec) return "timeout must be 1..$maxTimeoutSec seconds"
         config.presetSnapshot?.let { snapshot ->
             val secretIds = snapshot.fields.filter { it.secret }.map { it.id }.toSet()
             val leaked = secretIds.intersect(config.fieldValues.keys)
@@ -646,10 +651,10 @@ class McpServerStore(
     private fun healthFailure(e: Throwable): McpHealth =
         McpHealth(false, e.message ?: e.javaClass.simpleName, emptyList(), System.currentTimeMillis())
 
-    private fun oauthPage(ok: Boolean): String = if (ok) {
-        "<html><body><h3>superline: 登录成功</h3><p>Sign-in complete. You can return to superline.</p></body></html>"
-    } else {
-        "<html><body><h3>superline: 登录失败</h3><p>Sign-in failed. Return to SuperLine and try again.</p></body></html>"
+    /** 回调后浏览器里显示的那一页,按界面语言写。 */
+    internal fun oauthPage(ok: Boolean): String {
+        val text = tr(if (ok) R.string.mcp_oauth_page_ok else R.string.mcp_oauth_page_failed)
+        return "<html><body><h3>${com.superline.app.Product.NAME}</h3><p>$text</p></body></html>"
     }
 
     private fun loadServers(): List<McpServerConfig> = runCatching {

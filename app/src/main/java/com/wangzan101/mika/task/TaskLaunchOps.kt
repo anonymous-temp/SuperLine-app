@@ -65,7 +65,7 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     provenance: RunProvenance = RunProvenance(), triggerKey: String? = null,
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null, messageId: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, triggerCondition: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null, preauthorizedCallNumber: String? = null, delegated: Boolean = false) {
+    brief: String? = null, preauthorizedCallNumber: String? = null, miniappScope: String? = null, miniappFeed: String? = null, delegated: Boolean = false) {
     if (pausedBlocks()) {
         finishPausedStart(provenance, triggerKey, mcpExternalId, workflowAttemptId, channelPeer, channelMessageId, followUp = null)
         return
@@ -101,7 +101,12 @@ internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
     }
     startNew(newGoal, requestedConversation, provenance, triggerKey, triggerActionGoal, triggerThreadId, mcpExternalId,
         triggerCondition = triggerCondition, channelPeer = channelPeer, channelMessageId = channelMessageId, workflowAttemptId = workflowAttemptId,
-        brief = brief, preauthorizedCallNumber = preauthorizedCallNumber, delegated = delegated)
+        brief = brief, preauthorizedCallNumber = preauthorizedCallNumber, miniappScope = miniappScope, miniappFeed = miniappFeed, delegated = delegated)
+}
+
+/** 数据来源的 Run（[scope] 不为 null）给人看的那句，见 [TaskRun.feedTitle]；别的 Run 不读清单，为 null。 */
+private fun TaskService.feedTitle(scope: String?, goal: String): String? = scope?.let {
+    runCatching { com.wangzan101.mika.miniapp.MiniApps.get(this).feedRunTitle(it, goal) }.getOrNull()
 }
 
 /**
@@ -113,7 +118,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
     triggerActionGoal: String? = null, triggerThreadId: String? = null, mcpExternalId: String? = null,
     followUp: QueuedFollowUp? = null, triggerCondition: String? = null,
     channelPeer: ChannelPeer? = null, channelMessageId: String? = null, workflowAttemptId: String? = null,
-    brief: String? = null, preauthorizedCallNumber: String? = null, delegated: Boolean = false) {
+    brief: String? = null, preauthorizedCallNumber: String? = null, miniappScope: String? = null, miniappFeed: String? = null, delegated: Boolean = false) {
     // superline: Credential-shaped strings are removed before a task or queue item is stored.
     val newGoal = safeConfirmationText(rawGoal)
     if (pausedBlocks()) {
@@ -146,6 +151,9 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             r.run.triggerCondition = triggerCondition?.let(::safeConfirmationText)
             r.run.triggerThreadId = triggerThreadId
             r.run.preauthorizedCallNumber = preauthorizedCallNumber
+            r.run.miniappScope = miniappScope
+            r.run.miniappFeed = miniappFeed
+            r.run.feedTitle = feedTitle(miniappScope, newGoal)
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(r.run.key))?.let {
                 center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
             }
@@ -178,6 +186,9 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             run.triggerCondition = triggerCondition?.let(::safeConfirmationText)
             run.triggerThreadId = triggerThreadId
             run.preauthorizedCallNumber = preauthorizedCallNumber
+            run.miniappScope = miniappScope
+            run.miniappFeed = miniappFeed
+            run.feedTitle = feedTitle(miniappScope, newGoal)
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(run.key))?.let {
                 center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
             }
@@ -260,6 +271,8 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
             run.shellDied = true
             TaskState.Failed(SHELL_DIED, FailKind.Environment)
         } catch (e: UnattendedLockException) {
+            TaskState.Failed(e.message.orEmpty(), FailKind.Environment)
+        } catch (e: UnattendedPauseException) {
             TaskState.Failed(e.message.orEmpty(), FailKind.Environment)
         } catch (e: com.wangzan101.mika.core.device.access.AppAccessDenied) {
             val reason = when (e.code) {

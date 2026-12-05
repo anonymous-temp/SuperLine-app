@@ -67,6 +67,8 @@ import com.wangzan101.mika.browser.ui.WebSitesState
 import com.wangzan101.mika.settings.ui.RoutesScreen
 import com.wangzan101.mika.settings.ui.WebSitesScreen
 import com.wangzan101.mika.settings.ui.models.edit
+import com.wangzan101.mika.skills.ui.SkillImportRequest
+import com.wangzan101.mika.skills.ui.SkillImportScreen
 import com.wangzan101.mika.skills.ui.SkillMarketScreen
 import com.wangzan101.mika.skills.ui.SkillsSection
 import com.wangzan101.mika.ui.Route
@@ -107,6 +109,7 @@ fun MemoryDataScreen(
     onClearRoutes: () -> Unit,
     onBack: () -> Unit,
     medical: Boolean = false,
+    importRequest: SkillImportRequest? = null,
 ) {
     var page by rememberSaveable { mutableStateOf(MemoryDataPage.Home) }
     val toHome = { page = MemoryDataPage.Home }
@@ -117,6 +120,7 @@ fun MemoryDataScreen(
             webSitesCount = webSites.sites.size, onOpenWebSites = { page = MemoryDataPage.WebSites },
             routes = routes, onOpenRoutes = { page = MemoryDataPage.Routes },
             medical = medical,
+            importRequest = importRequest,
         )
         MemoryDataPage.WebSites -> WebSitesScreen(webSites, onBack = toHome)
         MemoryDataPage.Routes -> RoutesScreen(routes, onClear = onClearRoutes, onBack = toHome)
@@ -134,11 +138,18 @@ fun MemoryScreen(
     onOpenRoutes: () -> Unit = {},
     // superline: With the medical layer on, what is remembered lives on the server and is read on 我的记忆; this page keeps the skills.
     medical: Boolean = false,
+    /** 系统分享来的技能文件:进来就打开导入页预览它。 */
+    importRequest: SkillImportRequest? = null,
 ) {
     BackHandler(onBack = onBack)
     var market by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable(importRequest) { mutableStateOf(importRequest != null) }
     if (market) {
-        SkillMarketScreen(onBack = { market = false }, onImport = vm::importSkill)
+        SkillMarketScreen(vm, onBack = { market = false })
+        return
+    }
+    if (importing) {
+        SkillImportScreen(vm, onBack = { importing = false }, request = importRequest)
         return
     }
     val ui by vm.ui.collectAsState()
@@ -169,7 +180,7 @@ fun MemoryScreen(
 
         when (ui.segment) {
             Segment.Memories -> MemoryEntries(vm, ui)
-            Segment.Skills -> SkillsSection(vm, ui.skills, pending = false, onMarket = { market = true })
+            Segment.Skills -> SkillsSection(vm, ui.skills, pending = false, onMarket = { market = true }, onImport = { importing = true })
             Segment.Pending -> {
                 if (ui.pendingCount == 0) {
                     GroupLabel("")

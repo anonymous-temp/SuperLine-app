@@ -1,5 +1,6 @@
 package com.wangzan101.mika.task
 
+import com.wangzan101.mika.core.miniapp.PageValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -33,5 +34,13 @@ class TaskServiceBriefTest {
         assertEquals("1", extras[TaskService.EXTRA_DELEGATED])
         assertEquals("在美团外卖买烤串", extras[TaskService.EXTRA_GOAL])
         assertEquals("只在手机上办", extras[TaskService.EXTRA_BRIEF])
+    }
+
+    /** 只有小应用页面派的活带着页面值的标记进任务;别处进来的字(粘贴、分享、前台转来的)碰巧带着也去掉,不会被当成页面值。 */
+    @Test fun onlyPageAsksCarryPageValueMarks() {
+        val asked = "查 " + PageValues.mark("牛奶")
+        assertEquals("查 牛奶", TaskService.startExtras(asked, "c1", null, brief = asked).toMap()[TaskService.EXTRA_GOAL])
+        assertEquals("查 牛奶", TaskService.startExtras(asked, "c1", null, brief = asked).toMap()[TaskService.EXTRA_BRIEF])
+        assertEquals(asked, TaskService.startExtras(asked, "c1", null, null, fromPage = true).toMap()[TaskService.EXTRA_GOAL])
     }
 }

@@ -7,13 +7,13 @@ The README keeps only the most common questions; this page has all of them. For 
 ## Installing and getting started
 
 **Do I need to pair wireless debugging if I only want to chat, browse and work with files?**
-No. Pairing wireless debugging is only needed to operate phone apps. Chat, the built-in browser and working with files in the sandbox work as soon as the app is installed and a model is added, on Android 11 as well.
+No. Pairing wireless debugging is only needed to operate phone apps. Chat, the built-in browser and working with files in the sandbox work as soon as the app is installed and a model is added, on Android 10 and 11 as well (the sandbox needs an arm64 phone).
 
 **Why recommend Android 14? What about older systems?**
-Mika operates apps on a separate background screen. Phone control is available from Android 12, but background work can affect main-screen focus on Android 12–13. From Android 14 the background screen has its own focus and does not interfere with your typing on the main screen, so it is recommended. Web, sandbox and chat also work on Android 11.
+Mika operates apps on a separate background screen. Phone control is available from Android 12, but background work can affect main-screen focus on Android 12–13. From Android 14 the background screen has its own focus and does not interfere with your typing on the main screen, so it is recommended. Web, sandbox and chat also work on Android 10 and 11.
 
 **Not sure whether your phone works?**
-Run Settings › Recovery & repair › Compatibility self-check. It takes about a minute, and you can send the result to us with one tap as a [device report](https://github.com/wangzan101/Mika/issues/new?template=device-report.yml).
+Run Settings › Advanced › Recovery & repair › Compatibility self-check. It takes about a minute, and you can send the result to us with one tap as a [device report](https://github.com/wangzan101/Mika/issues/new?template=device-report.yml).
 
 **Where do APK updates come from?**
 Only from this repository's [GitHub Releases](https://github.com/wangzan101/Mika/releases). Each release's notes list what changed. In the app, About › Check for updates can also download and install it directly.
@@ -21,7 +21,7 @@ Only from this repository's [GitHub Releases](https://github.com/wangzan101/Mika
 ## Phone control
 
 **Wireless debugging turned itself off?**
-Stock Android turns off wireless debugging when Wi-Fi disconnects or the phone reboots. "Turn on Wireless debugging automatically" (自动打开无线调试) under "Recovery & repair" (恢复与修复) in Settings is on by default: when needed, Mika turns it on and reconnects (this requires allowing Mika to modify system settings). The first time on a given Wi-Fi network, the system asks for permission; turn it on manually once and check "Always allow on this network". If it still cannot connect, go back to the "Set up phone control" (设置手机操作) wizard in Settings and pair again.
+Stock Android turns off wireless debugging when Wi-Fi disconnects or the phone reboots. "Turn on Wireless debugging automatically" (自动打开无线调试) under Settings › Advanced › Recovery & repair (设置 › 高级 › 恢复与修复) is on by default: when needed, Mika turns it on and reconnects (this requires allowing Mika to modify system settings). The first time on a given Wi-Fi network, the system asks for permission; turn it on manually once and check "Always allow on this network". If it still cannot connect, go back to the "Set up phone control" (设置手机操作) wizard in Settings and pair again.
 
 **Can't find wireless debugging on my phone?**
 Some phone systems leave it out. You can start the phone helper from a computer with adb over a USB cable instead; see [Start it from a computer](setup-guide.en.md#another-way-start-it-from-a-computer-usb-cable) in the setup guide.
@@ -31,6 +31,9 @@ The system sometimes stops accessibility services (e.g. after the process is cle
 
 **Some app screens cannot be read or captured?**
 Some screens (e.g. payment or password entry) block screenshots, so Mika cannot see them and will not try to read text on them. You need to take over on those screens and hand back to Mika when done.
+
+**Only one side can be heard on AI calls?**
+Built-in automatic call recording or AI call assistants can take the call audio first, so Mika can only hear or only speak in one direction. Turn them off and try again. On Xiaomi, Redmi and POCO phones: in the Phone app settings, turn off automatic call recording and the AI call assistant (Xiao Ai calls). The phone call audio page in call settings and call records that look one-way show this tip too.
 
 ## Models
 
@@ -48,7 +51,7 @@ Yes. AI tools on your computer can use either CLI + Skill or MCP; normally you p
 ## Language
 
 **Is the app in English?**
-Yes. The app UI comes in 11 languages: English, Arabic, Persian, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, Portuguese, Russian and Indonesian. It follows your system language (English when your system language isn't one of them), and can be switched in Settings › Language & appearance › Language. The built-in app and website knowledge is written in Chinese, but that doesn't limit you: the model reads it fine, and you can talk to Mika in your own language.
+Yes. The app UI comes in English, Simplified Chinese, Traditional Chinese and a number of other languages; the full list is in Settings › Language & appearance › Language. By default it follows your system language (English when your system language isn't one of them), and you can switch it there. The built-in app and website knowledge is written in Chinese, but that doesn't limit you: the model reads it fine, and you can talk to Mika in your own language.
 
 ## Privacy
 

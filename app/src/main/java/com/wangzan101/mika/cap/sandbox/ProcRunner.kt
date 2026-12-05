@@ -29,6 +29,9 @@ object ProcRunner {
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     )
 
+    /** 用户、配置能加进沙箱环境的名字:格式合法,且不是 Mika 自己填的那些。 */
+    fun isAllowedEnvName(name: String): Boolean = ENV_NAME.matches(name) && name !in RESERVED_ENV
+
     /**
      * [cwd]:`/workspace` 下的相对路径,空串为 `/workspace`;[standIns]:`files/sandbox/proc/` 里的替身文件名,
      * 各自绑到 /proc/<名字>。/dev 只绑 [ProotDevices] 列出的设备(不绑整个 /dev,见那里的说明)。
@@ -98,7 +101,7 @@ object ProcRunner {
         }
         // 解析出的显式环境只追加在 allowlist 之上,不覆盖任何基础项;秘密值不进 argv,也不写日志。
         extra.forEach { (name, value) ->
-            require(ENV_NAME.matches(name) && name !in RESERVED_ENV) { "Invalid environment variable name" }
+            require(isAllowedEnvName(name)) { "Invalid environment variable name" }
             require(!value.contains('\u0000')) { "Environment values cannot contain NUL" }
             put(name, value)
         }

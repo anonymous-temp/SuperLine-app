@@ -143,7 +143,7 @@ fun PhoneOpsScreen(
         }
         if (status.sdkInt >= Prerequisites.MIN_SDK) {
             GroupLabel(stringResource(R.string.phone_transport_title))
-            GroupCard {
+            GroupCard(note = stringResource(R.string.phone_transport_sub)) {
                 Box(Modifier.fillMaxWidth().focusHighlightTarget(SettingsFocusKey.SHELL_TRANSPORT)) {
                     // 固定三选一,和其它页面一样用分段控件
                     val options = listOf(
@@ -160,12 +160,11 @@ fun PhoneOpsScreen(
                     )
                 }
             }
-            FooterNote(stringResource(R.string.phone_transport_sub))
 
             val shizuku = status.shizuku
             val permNeeded = shizuku.running && !shizuku.permissionGranted
             GroupLabel(stringResource(R.string.phone_shizuku_group))
-            GroupCard {
+            GroupCard(note = stringResource(R.string.phone_shizuku_footer)) {
                 val actionTitle = stringResource(
                     if (permNeeded) R.string.phone_shizuku_grant
                     else R.string.phone_shizuku_open_app
@@ -190,7 +189,8 @@ fun PhoneOpsScreen(
                     ) { RowChevron() }
                 }
             }
-            FooterNote(stringResource(R.string.phone_shizuku_footer))
+
+            PhoneDataSection()
 
             GroupLabel(stringResource(R.string.phone_channel))
             GroupCard {

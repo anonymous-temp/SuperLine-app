@@ -123,6 +123,8 @@ class AndroidSandbox internal constructor(
     /** APK 内的桥客户端；已有运行环境也要随 APK 更新。 */
     private val clientScript: () -> ByteArray? = { null },
     override val folderFiles: com.wangzan101.mika.core.cap.sandbox.FolderFiles? = null,
+    /** 这个工作区里的命令都带上的环境变量(项目级,见 [com.wangzan101.mika.chat.ProjectEnvStore]);只经进程环境进沙箱。 */
+    private val workspaceEnv: (workspace: String) -> Map<String, String> = { emptyMap() },
 ) : SandboxPort {
     override val tree get() = dirs.tree
 
@@ -135,6 +137,7 @@ class AndroidSandbox internal constructor(
         proxy = { NetProxyStore.get(context).get() },
         clientScript = { context.assets.open("sandbox/mika").use { it.readBytes() } },
         folderFiles = GrantedFolderFiles(context.applicationContext),
+        workspaceEnv = { ws -> (context.applicationContext as? com.wangzan101.mika.MikaApp)?.workspaceEnv(ws).orEmpty() },
     )
 
     private val quota = ShareQuota()
@@ -143,6 +146,9 @@ class AndroidSandbox internal constructor(
     private val sizes = ConcurrentHashMap<String, SizeEntry>()
 
     private fun dir(workspace: String): File = dirs.workspace(WorkspaceKey.parse(workspace))
+
+    /** 工作区自带的环境变量;读不出来时不带,不挡命令。 */
+    private fun envOf(workspace: String): Map<String, String> = runCatching { workspaceEnv(workspace) }.getOrDefault(emptyMap())
 
     override fun status(): SandboxStatus = currentStatus()
 
@@ -186,7 +192,7 @@ class AndroidSandbox internal constructor(
             // 命令结束(含超时、被杀、取消)就关掉桥:旧的名字和令牌不再能用
             val session = if (bridges) bridgeFor(workspace, network, onProgress, phone).open() else null
             try {
-                launch(cmd, ProcRunner.env(dirs, session?.name, session?.token, workspace, if (network) proxy() else ""), timeoutSec * 1000L + FALLBACK_GRACE_MS)
+                launch(cmd, ProcRunner.env(dirs, session?.name, session?.token, workspace, if (network) proxy() else "", extra = envOf(workspace)), timeoutSec * 1000L + FALLBACK_GRACE_MS)
             } finally {
                 session?.close()
             }
@@ -237,7 +243,7 @@ class AndroidSandbox internal constructor(
                     }
                 }
                 val cmd = ProcRunner.argv(dirs, ws, rel, 3600, network, standIns(), argv)
-                val env = ProcRunner.env(dirs, null, null, workspace, if (network) proxy() else "", extra = environment)
+                val env = ProcRunner.env(dirs, null, null, workspace, if (network) proxy() else "", extra = envOf(workspace) + environment)
                 val p = withContext(launcherThread + NonCancellable) {
                     sandboxProcess(cmd, env, mergeStderr = false).start()
                 }
@@ -296,7 +302,7 @@ class AndroidSandbox internal constructor(
                     dirs, ws, "", 0, network, standIns(), listOf("/bin/sh"),
                     pty = true, ptyCols = c, ptyRows = r, ptySizePath = sizeFile,
                 )
-                val env = ProcRunner.env(dirs, null, null, workspace, if (network) proxy() else "", pty = true)
+                val env = ProcRunner.env(dirs, null, null, workspace, if (network) proxy() else "", pty = true, extra = envOf(workspace))
                 val p = withContext(launcherThread + NonCancellable) {
                     sandboxProcess(cmd, env, mergeStderr = true).start().also(started::set)
                 }
@@ -604,6 +610,9 @@ private class SandboxProcessHandle(
     override val stdin: java.io.OutputStream get() = process.outputStream
     override val stdout: java.io.InputStream get() = process.inputStream
     override val stderr: java.io.InputStream get() = process.errorStream
+
+    override fun awaitExit(timeoutMs: Long): Int? =
+        if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) process.exitValue() else null
 
     override fun close() {
         runCatching { process.outputStream.close() }

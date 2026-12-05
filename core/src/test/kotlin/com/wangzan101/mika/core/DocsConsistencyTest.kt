@@ -75,8 +75,8 @@ class DocsConsistencyTest {
     private val notIdentifier = Regex("""[\s<>*…{}()=:"'$,;|#]""")
     private val pathExtensions = setOf("kt", "kts", "java", "md", "json", "xml", "txt", "yml", "yaml", "gradle", "toml", "properties", "py", "sh", "js", "html", "pro", "aidl", "cpp", "h")
     private val tool = Regex("""[a-z][a-z0-9]*(_[a-z0-9]+)+""")
-    // 状态码不是模型工具名,即使其前缀与工具相同;微信消息里的字段名也一样(不是发给模型的工具)。
-    private val nonToolNames = setOf("copy_not_found", "copy_not_opened", "task_progress", "image_item")
+    // 状态码不是模型工具名,即使其前缀与工具相同;微信消息里的字段名、评测题的核对项类型(eval/README.md)也一样(不是发给模型的工具)。
+    private val nonToolNames = setOf("copy_not_found", "copy_not_opened", "task_progress", "image_item", "miniapp_has")
 
     /**
      * 前台(聊天、通话)注册给模型的工具:定义在 [DeskTools],不在 Agent 的工具表里,文档提到它们时按「确实存在」放过。
@@ -93,12 +93,18 @@ class DocsConsistencyTest {
      * 电脑/远程 API 的名字,不是发给模型的工具名。`mika_` 现在是自身工具的前缀,文档里这些
      * 远程调用名不能再靠「前缀不认识」自动放过,逐个列出来。
      */
-    private val remoteApiNames = setOf(
-        "mika_run_task", "mika_task_status", "mika_wait_task", "mika_answer", "mika_steer_task",
-        "mika_cancel_task", "mika_list_tasks", "mika_device_state", "mika_wake_device", "mika_unlock_device",
-        // 电脑侧控制 API 的名字(不是发给模型的工具);`task_` 因 task_memory_* 成了工具前缀后也要逐个列出。
-        "task_steer", "task_id", "task_recovery", "task_files", "task_interrupted", "task_result_v2",
-    )
+    /** 电脑经 MCP 调的工具名:从 core/mcp 源码里的 `"mika_…"` 字面量取,新增工具不用再回来登记。 */
+    private val mcpToolNames: Set<String> by lazy {
+        File(root, "core/src/main/kotlin/com/wangzan101/mika/core/mcp").walkTopDown().filter { it.extension == "kt" }
+            .flatMap { Regex("\"(mika_[a-z_]+)\"").findAll(it.readText()).map { m -> m.groupValues[1] } }.toSet()
+    }
+
+    private val remoteApiNames: Set<String> by lazy {
+        mcpToolNames + setOf(
+            // 电脑侧控制 API 的名字(不是发给模型的工具);`task_` 因 task_memory_* 成了工具前缀后也要逐个列出。
+            "task_steer", "task_id", "task_recovery", "task_files", "task_interrupted", "task_result_v2",
+        )
+    }
 
     private fun isPath(s: String): Boolean =
         !s.startsWith("/") && !s.startsWith("~") && "://" !in s &&

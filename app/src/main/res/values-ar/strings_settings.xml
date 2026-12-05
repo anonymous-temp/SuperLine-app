@@ -58,10 +58,12 @@
     <string name="settings_live_task_updates_detail">اختر ما إذا كنت تريد عرض المهام الجارية في شريط الحالة</string>
     <string name="settings_keep_on">إبقاء الشاشة قيد التشغيل</string>
     <string name="settings_mute">كتم التطبيق المستخدم</string>
+    <string name="settings_animations_off">إيقاف الرسوم المتحركة أثناء العمل</string>
+    <string name="settings_animations_off_summary">تتبدّل الشاشات أسرع، لكن الرسوم المتحركة تتوقف في الهاتف كله أثناء المهام، حتى في التطبيقات التي تستخدمها؛ وتُستعاد إعداداتك عند انتهاء المهام</string>
     <string name="settings_pace">سرعة التشغيل</string>
-    <string name="settings_pace_fast">سريع</string>
+    <string name="settings_pace_fast">سريع (افتراضي)</string>
     <string name="settings_pace_fast_detail">دون توقف بين الخطوات؛ يُملأ النص دفعة واحدة</string>
-    <string name="settings_pace_standard">عادي (افتراضي)</string>
+    <string name="settings_pace_standard">عادي</string>
     <string name="settings_pace_standard_detail">يكتب كالشخص ويتوقف قليلًا بين الخطوات؛ ويبطؤ في التطبيقات التي تمنع الاستخدام السريع</string>
     <string name="settings_pace_human">أقرب إلى تصرف البشر</string>
     <string name="settings_pace_human_detail">بطيء في كل التطبيقات، إذ يقرأ كل شاشة قبل المتابعة</string>
@@ -126,8 +128,8 @@
     <string name="net_proxy_container_only">لا تُستخدم وكلاء https إلا لأوامر «الملفات وبيئة الحوسبة»؛ أما اتصالات Mika نفسها فتبقى مباشرة. استخدم http:// أو socks5:// لتغطية كل شيء.</string>
     <string name="net_proxy_browser_unsupported">لا يستطيع WebView في هذا الهاتف استخدام وكيل منفصل، لذا يتصل متصفح التطبيق مباشرةً.</string>
     <string name="net_proxy_browser_socks_auth">لا يستطيع متصفح التطبيق استخدام وكيل SOCKS يتطلب اسم مستخدم وكلمة مرور، لذا يتصل مباشرةً.</string>
-    <string name="net_proxy_unreachable">تعذر الوصول إلى وكيل الشبكة أو لم يُمرّر الطلب. تحقق من أن الوكيل يعمل ومن صحة العنوان في «الإعدادات › وكيل الشبكة».</string>
-    <string name="net_proxy_auth_failed">رفض وكيل الشبكة اسم المستخدم أو كلمة المرور. تحقق منهما في «الإعدادات › وكيل الشبكة».</string>
+    <string name="net_proxy_unreachable">تعذر الوصول إلى وكيل الشبكة أو لم يُمرّر الطلب. تحقق من أن الوكيل يعمل ومن صحة العنوان في «الإعدادات › متقدم › وكيل الشبكة».</string>
+    <string name="net_proxy_auth_failed">رفض وكيل الشبكة اسم المستخدم أو كلمة المرور. تحقق منهما في «الإعدادات › متقدم › وكيل الشبكة».</string>
     <string name="sandbox_usage">المساحة المستخدمة</string>
     <string name="sandbox_usage_total">الإجمالي</string>
     <string name="sandbox_usage_runtime">بيئة التشغيل</string>
@@ -161,6 +163,9 @@
     <string name="skin_clear">استخدام الخلفية العادية</string>
     <string name="skin_failed">تعذّرت قراءة هذه الصورة</string>
     <string name="skin_change">اختيار صورة أخرى</string>
+    <string name="logo_group">الشعار</string>
+    <string name="logo_reset">استخدام الشعار الافتراضي</string>
+    <string name="logo_about">ستستخدم الكبسولة العائمة والشعار داخل التطبيق هذه الصورة. أيقونة الشاشة الرئيسية لا تتغير.</string>
     <string name="skin_scrim">تعتيم الصورة</string>
     <string name="skin_position">موضع الصورة</string>
     <string name="skin_blur">التمويه</string>
@@ -203,6 +208,8 @@
     <string name="mcp_servers_signing_in">بانتظار تسجيل الدخول من المتصفح…</string>
     <string name="mcp_servers_sign_in_ok">تم تسجيل الدخول. استخدم «حفظ واختبار» للتحقق من الأدوات.</string>
     <string name="mcp_servers_sign_in_failed">فشل تسجيل الدخول: %1$s</string>
+    <string name="mcp_oauth_page_ok">اكتمل تسجيل الدخول. يمكنك العودة إلى Mika.</string>
+    <string name="mcp_oauth_page_failed">فشل تسجيل الدخول. عُد إلى Mika وحاول مرة أخرى.</string>
     <string name="mcp_servers_run_failed">خوادم MCP غير متاحة: %1$s</string>
     <string name="mcp_servers_status_ok">متاح · %1$d أدوات</string>
     <string name="mcp_servers_status_fail">فشل الاتصال: %1$s</string>
@@ -288,6 +295,8 @@
     <string name="settings_capabilities">القدرات</string>
     <string name="settings_preferences">التفضيلات</string>
     <string name="settings_data">البيانات</string>
+    <string name="settings_keep_run_screens">الاحتفاظ بلقطات شاشة التشغيل</string>
+    <string name="settings_keep_run_screens_sub">تحتفظ سجلات التشغيل بالشاشات التي قرأها Mika لتتمكن من مراجعة المهمة لاحقًا. أوقفه لإيقاف حفظها وحذف ما حُفظ منها.</string>
     <string name="settings_extensions">الإضافات والاتصالات</string>
     <string name="settings_network">الشبكة</string>
     <string name="settings_runtime">بيئة التشغيل</string>

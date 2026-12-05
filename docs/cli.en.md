@@ -77,6 +77,14 @@ mika screen --device SERIAL --package com.wangzan101.mika.dev --json
 
 Inspection is read-only: it does not tap, type or change settings, and it does not need the phone's task service. Password fields (and their children) report no text or description, only `password: true`. One inspection reads at most 2,500 elements, 60 levels deep, 1,000 characters per text and about one million characters in total, reading focused and active windows first. Beyond that `truncated` is true and `truncated_by` names the limit (`nodes`, `depth`, `text`, `output`), so check `node_count` and `truncated` before relying on the result. If another UI automation session holds the phone, the result is `screen_unavailable` with `reason` `connect_failed`; if the phone cannot finish within 15 seconds, the reason is `timeout`. An older Mika without this entry point returns `reason` `outdated_app` and asks for an update; an ADB failure is `adb_failed` and output that is not a screen result is `unreadable`. Raw phone output is never treated as a result. The command is not available over LAN-only access (`--url`).
 
+## Diagnose missing app notifications
+
+```bash
+mika notification-doctor --device SERIAL --package com.example.app --json
+```
+
+When an app's notifications don't arrive, this reads that app's notification-related configuration over ADB; it does not need the phone's task service. `--dependency PACKAGE` also checks a related package (repeatable), `--listener PACKAGE/CLASS` checks a notification listener's access and binding, and `--user ID` inspects another Android user or profile (default 0). It does not launch apps, change settings or return notification contents. A clean report does not prove delivery; test with a real incoming notification afterward. The command is not available over LAN-only access (`--url`).
+
 ## Tasks
 
 ```bash
@@ -159,7 +167,7 @@ All paths below are relative to `/api/v1` and use the same Bearer authentication
 
 Business validation errors return 400, missing tasks 404, answers incompatible with the current state 409, and refused starts 503. Authentication, origin and rate-limit policies are shared with `/mcp`. Both adapters control tasks in the same remote task index. When available, status also includes `"run_id"`, separate from the remote task ID.
 
-Phones with history support advertise the `history` capability and the `"history_enabled"` field. The owner must enable history viewing under **Connect a computer → Advanced** on the phone before these GET endpoints can read saved conversations and runs. Missing permission, including revocation during a read, returns `403 history_disabled`. Missing conversations, runs or requests return 404.
+Phones with history support advertise the `history` capability and the `"history_enabled"` field. The owner must enable history viewing (**Allow computers to view history** under **Settings › Advanced › Connect a computer › Advanced settings**) on the phone before these GET endpoints can read saved conversations and runs. Missing permission, including revocation during a read, returns `403 history_disabled`. Missing conversations, runs or requests return 404.
 
 | Path | Response |
 | --- | --- |

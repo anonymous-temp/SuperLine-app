@@ -9,6 +9,7 @@ import com.wangzan101.mika.core.remote.RemoteAccess
 import com.wangzan101.mika.core.remote.RemoteActivity
 import com.wangzan101.mika.core.remote.RemoteHost
 import com.wangzan101.mika.core.remote.RemoteEndpoints
+import com.wangzan101.mika.core.remote.RemoteTaskLog
 import com.wangzan101.mika.core.remote.RelayClient
 import com.wangzan101.mika.core.remote.RelayGateway
 import com.wangzan101.mika.core.workspace.AtomicFiles
@@ -58,8 +59,19 @@ class McpRuntime(
     @Volatile private var host: RemoteHost? = null
     private var hostListen = McpModes.Listen.Off
     private val records: RunExportSource? = (tasks as? RemoteTaskHub)?.let { hub -> RemoteRunExport(hub) { RunStore(context) } }
+    /** 远程任务记录:电脑开的每个任务一条,「电脑连接」页里看。 */
+    val taskLog = RemoteTaskLog(File(context.filesDir, RemoteTaskLog.FILE))
     private val endpoints = RemoteEndpoints(tasks, BuildConfig.VERSION_NAME, device = device.access, history = history, records = records, calls = calls, companion = companion,
-        paused = com.wangzan101.mika.settings.MikaPause.get(context))
+        paused = com.wangzan101.mika.settings.MikaPause.get(context), log = taskLog,
+        // 小应用的工具:每次请求现取端口,取不到也只是没有这些工具
+        miniapps = {
+            runCatching { com.wangzan101.mika.miniapp.MiniApps.get(context).port }
+                .onFailure { android.util.Log.w("McpRuntime", "mini apps unavailable over MCP", it) }.getOrNull()
+        },
+        // 电脑交来的 .mikaapp 和导入页走同一条路（清绑定、保存器的检查和试跑、带的数据照样核对后拷进去），来源记导入
+        miniappInstall = { content ->
+            com.wangzan101.mika.miniapp.MiniAppTransfer.install(context, content, com.wangzan101.mika.core.miniapp.AppOrigin.Imported)
+        })
     private val relayAccess = RemoteAccess(token = { if (relaySettings.config.value.enabled) settings.token() else null })
     // 经网关来的请求要另开「允许经网关唤醒和解锁」才看得到屏幕能力;手机上的远程亮屏与解锁许可照样要开。
     private val relay = RelayClient(CoroutineScope(SupervisorJob() + Dispatchers.IO), { req ->
@@ -68,6 +80,9 @@ class McpRuntime(
     private val relayNetwork = RelayNetwork(context, relay::networkChanged)
     val relayState get() = relay.state
     private val active get() = listen() != McpModes.Listen.Off || relaySettings.config.value.enabled
+
+    /** 记录里那条任务对应的运行编号(有运行记录才有),用来打开运行过程。 */
+    fun runIdFor(taskId: String): String? = runCatching { (tasks as? RemoteTaskHub)?.rememberedRunId(taskId) }.getOrNull()
 
     /** 最近连过的客户端和最后一次请求;没在监听时为空。 */
     val activity: RemoteActivity get() = if (active) endpoints.activity.value else RemoteActivity()
@@ -222,7 +237,7 @@ class McpRuntime(
         private const val TAG = "MikaMcp"
 
         /** 主用户的外部存储在 shell 里也叫 /sdcard;给人看的命令用短写法(和「用电脑启动」的脚本一样)。 */
-        private fun shortPath(path: String) = HelperHandoff.usbCommand(path).removePrefix("adb shell sh ")
+        private fun shortPath(path: String) = HelperHandoff.usbScriptCommand(path).removePrefix("adb shell sh ")
 
         /** 电脑能连的地址:开着的网卡上的局域网、私有组网 IPv4 地址。 */
         fun addresses(): List<String> = runCatching {

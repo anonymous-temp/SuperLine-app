@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -223,6 +224,7 @@ class MainActivity : ComponentActivity() {
         if (!shareHandled && (savedInstanceState == null || isShareIntent(intent))) {
             receiveShare(intent, inCurrentConversation = shareInCurrent)
         }
+        if (!shareHandled) takeDraftText(intent)
         monitor = SystemStatusMonitor(this, PhoneServices.of(this).shellControl)
         val store = ProviderStore.get(this)
         setContent {
@@ -330,6 +332,13 @@ class MainActivity : ComponentActivity() {
         shareHandled = false
         verifiedShareUris = emptyList()
         receiveShare(intent, inCurrentConversation = true)
+        takeDraftText(intent)
+    }
+
+    /** 别处（小应用的「问 Mika」）要开一个新对话并预填输入框：和分享来的文字走同一条路，处理完同样换掉 intent。 */
+    private fun takeDraftText(intent: Intent) {
+        val text = intent.getStringExtra(EXTRA_DRAFT_TEXT)?.takeIf { it.isNotBlank() } ?: return
+        requestedSharedDraft = SharedDraftRequest(SharedDraft("", text), ++shareSerial, inCurrentConversation = false)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -360,6 +369,20 @@ class MainActivity : ComponentActivity() {
                 }
                 verifiedShareUris = uriStrings
                 shareJob = lifecycleScope.launch {
+                    // 分享来的是一份技能(SKILL.md、.skill,或带 SKILL.md 的 zip):直接打开「导入技能」预览,不进对话
+                    if (content.uris.size == 1) {
+                        val skill = withContext(Dispatchers.IO) {
+                            runCatching { com.wangzan101.mika.skills.SkillImportFlow.readUri(this@MainActivity, content.uris[0]) }.getOrNull()
+                                ?.takeIf { (name, bytes) -> com.wangzan101.mika.skills.SkillImportFlow.looksLikeSkill(name, bytes) }
+                        }
+                        if (skill != null) {
+                            shareHandled = true
+                            setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                            com.wangzan101.mika.memory.MemoryRuntime.of(this@MainActivity).requestOpen(com.wangzan101.mika.memory.MemoryOpen(
+                                import = com.wangzan101.mika.skills.ui.SkillImportRequest(fileName = skill.first, bytes = skill.second)))
+                            return@launch
+                        }
+                    }
                     val prepared = SharedDraftImporter(this@MainActivity, (application as MikaApp).sharedDrafts)
                         .attachments(content.text, content.uris, content.type)
                     if (prepared == null) rejectShare()
@@ -533,6 +556,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_CONVERSATION = "open_conversation"
+        /** 开一个新对话，输入框里预填这段文字（不发出）。 */
+        const val EXTRA_DRAFT_TEXT = "draft_text"
         const val EXTRA_OPEN_CALLS = "open_calls"
         const val EXTRA_CALL_HISTORY_ID = "call_history_id"
         const val EXTRA_OPEN_CALL_STANDBY = "open_call_standby"
@@ -894,7 +919,11 @@ private fun MikaRoot(
     if (callBar && liveCall != null) VoiceCallBar(liveCall) { nav.bringToTop(Route.VoiceCall) }
     Box(Modifier.weight(1f).fillMaxWidth().then(if (callBar) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
     AdaptiveWindow(navigation = sidebarPage) {
-        val page: @Composable (() -> Unit) -> Unit = { openDrawer ->
+        // 只在点击时读,放普通容器里:组合中改它不触发重组
+        val openDrawerAction = remember { arrayOf<() -> Unit>({}) }
+        val movablePage = remember { movableContentOf<@Composable () -> Unit> { body -> body() } }
+        val page: @Composable () -> Unit = {
+            val openDrawer: () -> Unit = { openDrawerAction[0]() }
     // 全局换页套滑动推入过渡;页内一律用 route 不用 nav.current:过渡动画期间旧页还在渲染,读实时状态会瞬间变脸
     NavSlide(nav.stack, depth = { it.size }, states = screenStates, pageKey = { it.last().name }) { stack ->
     val route = stack.last()
@@ -1079,12 +1108,14 @@ private fun MikaRoot(
                 } else openLocalMemory,
                 // superline: What Mika keeps beside memory (skills, what waits to be confirmed) stays reachable with the layer on.
                 onOpenSkills = { nav.push(Route.Memory) }.takeIf { medical },
+                onOpenRun = { runId = it; nav.push(Route.Run) },
                 onOpenModels = { nav.push(Route.Models) },
                 onOpenBrowser = { nav.push(Route.Browser) },
                 onOpenFiles = { filesFromDrawer = false; filesConversation = app.chat.ui.value.conversationId; nav.push(Route.Files) },
                 onOpenPersonal = { nav.show(Route.Personal) },
                 onOpenTaskHistory = { openPersonalTasks = true; openPersonalChat() },
                 onOpenPlans = { nav.push(Route.Plans) },
+                onOpenMiniApps = { nav.push(Route.MiniApps) },
                 onOpenPersonas = { nav.push(Route.Persona) }.takeIf { personasOn },
                 autonomous = autonomous, onAutonomous = app.approvalControl::setAutonomous,
                 updateVersion = updateState.update?.version.takeIf { Product.UPSTREAM_UPDATES }, onOpenAbout = { nav.push(Route.About) },
@@ -1123,6 +1154,14 @@ private fun MikaRoot(
         Route.Usage -> com.wangzan101.mika.ui.components.PlainListTheme { UsageScreen(app.usage, store, onBack = back) }
         Route.SpeechModel -> com.wangzan101.mika.ui.components.PlainListTheme { SpeechModelScreen(store, onBack = back, onOpenServices = { nav.push(Route.VoiceServices) }, onOpenVoicePacks = { nav.push(Route.VoicePacks) }) }
         Route.VoicePacks -> com.wangzan101.mika.ui.components.PlainListTheme { com.wangzan101.mika.voice.ui.VoicePacksScreen(onBack = back) }
+        Route.MiniApps -> {
+            val draft = androidx.compose.ui.res.stringResource(R.string.miniapp_new_draft)
+            // 「新建」:开一个新对话,输入框预填「帮我做一个小应用：」,和别处预填文字走同一条路
+            // 列表页加上「导入」「目录」（Task 25）
+            com.wangzan101.mika.miniapp.ui.MiniAppsPage(onBack = back, onNew = {
+                if (app.chat.openSharedDraft(SharedDraft("", draft), inCurrentConversation = false)) nav.reset()
+            })
+        }
         Route.About -> com.wangzan101.mika.ui.components.PlainListTheme { AboutScreen(
             versionName = BuildConfig.VERSION_NAME, build = if (managed) BuildConfig.VERSION_CODE.toString() else BuildConfig.GIT_HASH, beta = BuildConfig.BETA,
             update = updateState,
@@ -1231,6 +1270,7 @@ private fun MikaRoot(
                     },
                     onBack = { memoryRuntime.requestOpen(null); nav.back() },
                     medical = medical,
+                    importRequest = openMemory?.import,
                 )
             }
         }
@@ -1318,9 +1358,15 @@ private fun MikaRoot(
                 frames = if (nav.current == Route.Chat) app.taskState.frames else null,
                 operationRun = app.taskState::run,
                 chatActive = nav.current == Route.Chat || nav.current == Route.Personal,
-                content = page,
+                content = { openDrawer ->
+                    openDrawerAction[0] = openDrawer
+                    movablePage(page)
+                },
             )
-        } else page({})
+        } else {
+            openDrawerAction[0] = {}
+            movablePage(page)
+        }
     }
     }
     }

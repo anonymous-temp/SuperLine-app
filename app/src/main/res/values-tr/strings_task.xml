@@ -20,6 +20,7 @@
     <string name="gate_finish_app">\“%1$s\” ekranda size ihtiyaç duyuyor. Bitince Devam et\'e dokunun</string>
     <string name="gate_finish_unknown">Yeni açılan uygulama ekranda size ihtiyaç duyuyor. Bitince Devam et\'e dokunun</string>
     <string name="gate_moved_away">Bu uygulamayı siz açtınız. Bitince Devam et\'e dokunun</string>
+    <string name="gate_moved_away_gave_up">Bu uygulamayı siz açtınız. %1$d dakika boyunca Devam et\'e dokanulmadı, bu yüzden görev durdu.</string>
     <string name="gate_move_back_failed">Uygulama Mika\'nın ekranına geri taşınamadı. Yeniden denemek için Devam et\'e dokunun</string>
     <string name="gate_shell_down">Telefon kontrolü bağlantısı koptu. Yeniden bağlanınca Devam et\'e dokunun (veya Ayarlar\'da düzeltin)</string>
     <plurals name="queue_ahead">
@@ -27,7 +28,7 @@
         <item quantity="other">Sırada: %1$d görev önde</item>
     </plurals>
     <string name="fail_no_main_model">Henüz kullanılabilir ana model yok. Ayarlar\'da araç çağıran bir model ekleyin.</string>
-    <string name="fail_model_untested">Ana model henüz %1$s üzerinde bir testi geçmedi. Ayarlar › Modeller › %1$s\'e gidin ve kontrol etmek için \“Tekrar test et\”e dokunun.</string>
+    <string name="fail_model_untested">Ana model henüz %1$s üzerinde bir testi geçmedi. Ayarlar › Model › %1$s\'e gidin ve kontrol etmek için \“Tekrar test et\”e dokunun.</string>
     <string name="fail_no_web">Bu cihazda web kullanılamıyor, bu yüzden koşul denetimi çalışamaz</string>
     <string name="task_waiting_display">Sırada: diğer görev bitince başlar</string>
     <string name="task_waiting_seat">“%1$s” telefonla işini bitirene kadar bekleniyor</string>

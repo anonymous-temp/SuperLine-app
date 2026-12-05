@@ -44,13 +44,13 @@ Missing candidates, ambiguous parameters, low probabilities, errors and timeouts
 
 ## Speech to text
 
-The fourth role, used when you hold to talk; pick it under Settings › Models › Voice input. By default it uses the phone's built-in speech recognition, which shows words as you speak and costs nothing. If the phone has none, or it is not accurate enough, pick a provider's speech model: it transcribes after you finish speaking and uses your quota. The list only shows models whose names look like speech models; for anything else, type the model name in by hand under that provider. Picking runs a short test transcription of silence and only selects the model if it works; otherwise you see why right away. If the phone's recognizer never responds when you hold to talk, Mika tells you and points you here; it never switches to a paid model by itself.
+The fourth role, used when you hold to talk; pick it under Settings › Models › Voice › Voice input. By default it uses the phone's built-in speech recognition, which shows words as you speak and costs nothing. If the phone has none, or it is not accurate enough, pick a provider's speech model: it transcribes after you finish speaking and uses your quota. The list only shows models whose names look like speech models; for anything else, type the model name in by hand under that provider. Picking runs a short test transcription of silence and only selects the model if it works; otherwise you see why right away. If the phone's recognizer never responds when you hold to talk, Mika tells you and points you here; it never switches to a paid model by itself.
 
 ### Offline voice packs
 
 If the phone has no usable built-in recognition and you don't want to use a provider's speech model, download an offline voice pack: recognition runs on the phone, hold to talk works without a network, your voice never leaves the phone and no quota is used.
 
-- **Where**: Settings › Models › Voice input › Offline voice packs. Each pack has a card with the languages it recognizes, its size and license; the one recommended for your app language comes first, marked “Recommended”. Only 64-bit ARM (arm64) phones are supported; other phones say so.
+- **Where**: Settings › Models › Voice › Voice input › Offline voice packs. Each pack has a card with the languages it recognizes, its size and license; the one recommended for your app language comes first, marked “Recommended”. Only 64-bit ARM (arm64) phones are supported; other phones say so.
 - **Download**: tap “Download”. Sources are tried in order: your GitHub mirrors from About (when turned on), Mika's release page, then the model's original repository (HuggingFace, at a fixed version); downloads go through Settings › Network proxy. On mobile data or a hotspot you are asked first, with the size. You can cancel at any time and download again later.
 - **Import from files**: if the phone can't download, or is fully offline, tap “Copy download links”, download the files on a computer (as one zip, or as separate files), copy them to the phone and tap “Import from files”.
 - **Downloaded or imported, every file must match the size and checksum built into the app** before the pack is installed; if one doesn't, you're told which.
@@ -80,6 +80,8 @@ DeepSeek, Kimi, and SiliconFlow show the account balance. OpenRouter shows how m
 
 Models on ChatGPT sign-in, xAI sign-in, and the Responses API can adjust **Reasoning effort** below each role card; OpenAI-compatible, Anthropic Messages, and Gemini models can too when the provider's model list states the levels for that model. The default leaves the choice to the provider. "Use main model" inherits its effort; explicitly picking the same model lets each role use a different effort. Options come from the provider's model list when available (the Anthropic model list states each model's levels; models that only take a thinking budget get none). Without listed levels, only Responses models get generic manual options, subject to server support; OpenAI-compatible, Anthropic, and Gemini models are not guessed. Higher effort usually takes longer and uses more tokens.
 
+To change the effort for one conversation only, tap "＋" › "Thinking effort" in that chat (shown only when the current main model has levels). It applies to the next task in this chat; "Default" follows the main model's effort in Settings. "Change model" in the same panel picks a main model just for this chat.
+
 ## Response speed
 
 In **Settings → Models → Providers**, open your OpenAI (API key) or ChatGPT provider and tap a model. Under **Use as**, select **Response speed**. Default uses the server setting. Choose Fast or Ultrafast to request that tier. The choice is saved per provider and model and applies to every role that uses that model. Availability depends on the model, project, or ChatGPT plan, and faster tiers may use more of your API or plan budget. If the server rejects a tier, select Default again.
@@ -96,7 +98,7 @@ When adding a provider choose "Custom" (自定义); the base URL may start with 
 
 ## Network proxy
 
-If you need a proxy to reach a model service but don't want a system-wide VPN, enter an address in **Settings › Network proxy**: `http://host:port` or `socks5://host:port` (`socks5h` works too; host names are resolved by the proxy). For a proxy that needs a login, write `http://user:password@host:port`. The address is stored encrypted on the phone; the screen only shows the scheme, host and port.
+If you need a proxy to reach a model service but don't want a system-wide VPN, enter an address in **Settings › Advanced › Network proxy**: `http://host:port` or `socks5://host:port` (`socks5h` works too; host names are resolved by the proxy). For a proxy that needs a login, write `http://user:password@host:port`. The address is stored encrypted on the phone; the screen only shows the scheme, host and port.
 
 - Goes through the proxy: model requests (chat, speech to text, connection tests), model lists, provider allowance checks, token exchange when you sign in with an account, in-app update downloads, the in-app browser, and commands in Files & computing environment (while network access is on there).
 - Always direct: addresses on this phone or your LAN (localhost, 127.x, 10.x, 172.16–31.x, 192.168.x, 100.64–127.x, names ending in `.local` or `.lan`, and single-word machine names), so local models such as Ollama or LM Studio keep working.
@@ -104,21 +106,21 @@ If you need a proxy to reach a model service but don't want a system-wide VPN, e
 - `https://` proxies (an encrypted connection to the proxy itself) are only used by commands in Files & computing environment; Mika's own connections stay direct. Use `http://` or `socks5://` to cover everything.
 - The in-app browser uses the proxy only if the phone's WebView supports a per-app proxy, and it can't use a SOCKS proxy that needs a login. In those cases the settings row says the browser connects directly.
 
-## API key pool and auto-rotation
+## Multiple API keys and rotation
 
-You can add multiple API keys for any provider by separating them with newlines, commas, or semicolons in the API key field, or using the "Add API Key" button under the provider's details page.
+A provider can have several keys: separate them with commas, semicolons or new lines in the API key field, or tap "Add API Key" in the provider's details.
 
-- **Round-robin load balancing**: When multiple healthy keys are active, Mika rotates requests evenly across the pool, multiplying your rate limit and token throughput.
-- **Sub-50ms failover on rate limits**: If a key hits an `HTTP 429` (rate limit) or `401`/`403` (quota exhausted or invalid), Mika traps the failure, puts the affected key on a temporary cooldown (honoring the server's `Retry-After` header or a default 60s cooldown), and seamlessly swaps to the next key in `<50ms` without interrupting your task.
-- **Auto-unfreeze**: Once a key's cooldown period ends, it automatically returns to active rotation.
+- With several usable keys, requests take turns across them.
+- When a key is rejected, that request is sent again with the next key, trying each key at most once. A key that got `429` (rate limit) cools down for a while (the provider's `Retry-After`, or 60 seconds if none is given) and rejoins the rotation when the cooldown ends. A key that got `401` or `403` (invalid or blocked) is marked unusable and does not recover on its own.
+- If every key has been tried and rejected, the error is handled as before (passed to a fallback model if you have one).
 
-## Multi-model waterfall and fallback
+## Fallback models
 
-To prevent tasks from failing when a provider encounters capacity outages, service degradations, or prompt token limits (e.g. `HTTP 413` or `5xx` errors):
+Under a role card in **Settings › Models** you can add fallback models for the main model and other roles, in order; they take over when the main model is unavailable.
 
-- Mika supports configuring secondary and tertiary fallback models under each role.
-- If all keys for your primary model fail or the provider is temporarily unavailable, execution cascades down your waterfall chain automatically.
-- Once primary keys recover from their cooldown, subsequent tasks automatically ascend back to your primary model.
+- Rate limits, server 5xx errors, network errors, an invalid key, exhausted quota, a missing or unavailable model, no tool support or an expired sign-in move on to the next fallback. Content refusals, an over-long context and malformed requests do not; the error is reported as is.
+- Once a task has switched to a fallback, the rest of that task uses it; the next task starts from the main model again.
+- If the whole chain fails, the error says what went wrong with the main model and with each fallback.
 
 ## ChatGPT reports a workspace access error after switching accounts
 

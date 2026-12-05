@@ -82,7 +82,10 @@ object CardCopy {
     val HIDE_CAPSULE: String get() = tr(R.string.capsule_hide)
 
     /** 关掉胶囊后的提示:到哪里重新打开(「设置 › 悬浮胶囊」,名字和设置里的一致)。 */
-    fun hiddenHint(): String = tr(R.string.capsule_hidden_hint, tr(R.string.settings_title), tr(R.string.capsule_settings_title))
+    /** 关掉胶囊后的提示:在哪里重新打开;[tile] 时(打开了「允许添加到快捷设置」)也说可以点快捷设置磁贴。 */
+    fun hiddenHint(tile: Boolean = false): String =
+        if (tile) tr(R.string.capsule_hidden_hint_tile, tr(R.string.settings_title), tr(R.string.capsule_settings_title), tr(R.string.capsule_tile_label))
+        else tr(R.string.capsule_hidden_hint, tr(R.string.settings_title), tr(R.string.capsule_settings_title))
 }
 
 /** 卡片上的按钮;都转成任务服务现有的动作(见 [CapsuleController])。[runKey] 是按下时那件事的编号。 */
@@ -109,6 +112,8 @@ interface CardActions {
     fun loadEarlier()
     /** 输入框左边的截屏按钮:卡片先藏起来,截下用户此刻的屏幕,挂在输入框上面。 */
     fun captureScreen()
+    /** 长按截屏按钮:冻结当前画面后框选。点按仍走 [captureScreen],长按不会再点按一次。 */
+    fun captureRegion() {}
     /** 附件条上的 ×:不要这张截图。 */
     fun dropScreen()
     /** 留在后台运行的那一页的卡片上的「关闭网页」。 */

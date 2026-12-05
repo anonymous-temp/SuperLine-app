@@ -20,6 +20,7 @@
     <string name="gate_finish_app">“%1$s” needs you on screen. Tap Continue when done</string>
     <string name="gate_finish_unknown">The app just opened needs you on screen. Tap Continue when done</string>
     <string name="gate_moved_away">You opened this app. Tap Continue when you’re done</string>
+    <string name="gate_moved_away_gave_up">You opened this app. Nobody tapped Continue for %1$d minutes, so the task stopped.</string>
     <string name="gate_move_back_failed">Couldn’t move the app back to Mika’s screen. Tap Continue to retry</string>
     <string name="gate_shell_down">Phone control disconnected. Tap Continue once it reconnects (or fix it in Settings)</string>
     <plurals name="queue_ahead">
@@ -27,7 +28,7 @@
         <item quantity="other">Queued: %1$d tasks ahead</item>
     </plurals>
     <string name="fail_no_main_model">No usable main model yet. Add a model with tool calling in Settings.</string>
-    <string name="fail_model_untested">The main model hasn’t passed a test on %1$s yet. Go to Settings › Models › %1$s and tap “Test again” to check it.</string>
+    <string name="fail_model_untested">The main model hasn’t passed a test on %1$s yet. Go to Settings › Model › %1$s and tap “Test again” to check it.</string>
     <string name="fail_no_web">Web isn’t available on this device, so the condition check can’t run</string>
     <string name="task_waiting_display">Queued: starts after the other task finishes</string>
     <string name="task_waiting_seat">Waiting for “%1$s” to finish with the phone</string>
@@ -36,9 +37,9 @@
     <string name="task_no_a11y">Mika’s accessibility service is off. Turn on Mika under Accessibility in system settings.</string>
     <string name="task_a11y_not_running">Mika’s accessibility service is enabled, but Android hasn’t connected it. Turn Mika off and on again under Accessibility in system settings. If Android blocks it, allow restricted settings in Mika’s app info first.</string>
     <string name="task_error">Task error: %1$s</string>
-    <string name="task_app_blocked">“%1$s” is disabled, so Mika can’t read or operate it. Allow it in Settings › Application access and try again.</string>
+    <string name="task_app_blocked">“%1$s” is disabled, so Mika can’t read or operate it. Allow it in Settings › App access and try again.</string>
     <string name="task_app_this_app">This app</string>
-    <string name="task_app_access_unavailable">Application access settings can’t be read. Reset them in Settings › Application access and try again.</string>
+    <string name="task_app_access_unavailable">Application access settings can’t be read. Reset them in Settings › App access and try again.</string>
     <string name="task_app_protected">This screen needs you to handle it yourself; Mika can’t automate it.</string>
     <string name="task_app_unverified">Couldn’t confirm which app is in front, so nothing more was done. Try again, or open the target app first.</string>
     <string name="task_condition_interrupted">Condition check interrupted</string>

@@ -53,7 +53,7 @@ adb shell cat /sdcard/Android/data/com.wangzan101.mika/files/mcp-usb.json
 
 Once it's on:
 
-- A "Computer access is on" notification stays in the shade, and it stays on while Mika is in the background. On the phone, Settings › Connect a computer initially shows "Waiting for a computer"; only after a request arrives does it show "Request received from a computer" and the request time.
+- A "Computer access is on" notification stays in the shade, and it stays on while Mika is in the background. On the phone, Settings › Advanced › Connect a computer initially shows "Waiting for a computer"; only after a request arrives does it show "Request received from a computer" and the request time.
 - **After you unplug and replug the cable** (or adb on the computer restarts), run `adb forward tcp:8765 tcp:8765` again. The token stays the same.
 - Running the command in step 1 again while it's on keeps the token, so clients you already set up keep working.
 - **It turns off when the phone restarts.** Run the command in step 1 again; the token is new then, so update it in your client config.
@@ -64,7 +64,7 @@ To turn it off (any of these; the old token stops working at once and the connec
 adb shell sh /sdcard/Android/data/com.wangzan101.mika/files/connect-computer.sh off
 ```
 
-Or switch off "Connect through USB" in Settings › Connect a computer › Advanced settings on the phone, or tap "Turn off" on the notification (which also turns off the Wi-Fi mode if it's on).
+Or switch off "Connect through USB" in Settings › Advanced › Connect a computer › Advanced settings on the phone, or tap "Turn off" on the notification (which also turns off the Wi-Fi mode if it's on).
 
 What the script does can also be done with plain commands (after turning it on, the connection info file takes a second or two to appear):
 
@@ -78,7 +78,7 @@ adb shell am start-foreground-service -n com.wangzan101.mika/.mcp.McpService -a 
 
 ### Turning it on
 
-1. In Mika, open Settings › Connect a computer, select "MCP" › "Wi-Fi / VPN", then tap "Enable network access". Network access is off by default; selecting a guide does not enable it.
+1. In Mika, open Settings › Advanced › Connect a computer, select "MCP" › "Wi-Fi / VPN", then tap "Enable network access". Network access is off by default; selecting a guide does not enable it.
 2. While it is on, a "Computer access is on" notification stays in the shade to show Mika is listening in the background; its "Turn off" button switches it off right there.
 3. Select an address reachable from the computer, then tap "Copy config" and add it to your MCP client. The copied config contains the address and token. "Preview" is collapsed by default and only displays a token placeholder when expanded.
 4. Connect or refresh tools in the client, then check that the page shows "Request received from a computer" and the request time.
@@ -153,7 +153,7 @@ After steering, use `mika_task_status` to find the `message_id` in `steers`: `re
 
 ## Remote wake and unlock
 
-On the phone, open Settings › Connect a computer › Advanced settings and turn on “Allow remote wake and unlock” (off by default). Clients connecting through a self-hosted gateway also need “Allow wake and unlock through the gateway” on the Remote page (off by default); otherwise these three tools are not offered to them. Swipe/no-credential locks need no saved credential. Configure the current PIN or password twice on that page; the computer cannot set or read it.
+On the phone, open Settings › Advanced › Connect a computer › Advanced settings and turn on “Allow remote wake and unlock” (off by default). Clients connecting through a self-hosted gateway also need “Allow wake and unlock through the gateway” on the Remote page (off by default); otherwise these three tools are not offered to them. Swipe/no-credential locks need no saved credential. Configure the current PIN or password twice on that page; the computer cannot set or read it.
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
@@ -169,6 +169,32 @@ Credentials are encrypted locally and never sent to models, computers or logs. T
 
 Other statuses include `disabled`, `helper_unavailable`, `credential_required`, and `unlock_failed`. Success is based on Android state, not the input command exit code. Unlock the phone manually once after reboot; this feature does not enable remote access before the first unlock, change system lock credentials, or approve task payments/confirmations.
 
+## Mini apps
+
+Mini apps on the phone (small apps with their own database, such as a ledger or a parcel-code board) can also be read, used and changed from the computer.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `mika_miniapp_list` | None | Lists the mini apps on the phone: id, name, purpose, row counts per table and when each was last used. `imported=true` means someone else wrote it. |
+| `mika_miniapp_query` | `id`, either `action` or `sql`, `params` (optional) | Reads a mini app's data: runs one of its declared query actions, or one read-only SELECT on its tables. |
+| `mika_miniapp_run` | `id`, `action`, `params` (optional) | Runs one declared action, such as adding a ledger entry. Writes are recorded as coming from the computer and return an undo number the user can undo on the phone. Actions that hand a task to Mika are refused here; use `mika_run_task`. |
+| `mika_miniapp_authoring` | None | How to write a mini app: manifest, tables and actions, UI components, incremental edits and complete examples. Read it before creating or changing one. |
+| `mika_miniapp_open` | `id`, `file` (optional) | Without `file`, the app's card (current version, tables, actions, files); with `file`, that file in full. |
+| `mika_miniapp_save` | `note` (required), `id`, `baseVersion`, `manifest` / `manifestPatch`, `files`, `confirmDestructive` | Creates a mini app or saves a new version of one (the user can roll back on the phone). Same checks as saving on the phone; on failure nothing is saved and the result lists what to fix. The whole request must stay under 256 KB. |
+| `mika_miniapp_import` | `package` | Installs a `.mikaapp` package from the computer (base64-encoded) as a new mini app, the same way the phone's import does; data sources come switched off. The whole request must stay under 256 KB. |
+
+## Phone calls
+
+These tools are listed over USB and Wi-Fi / private networks; through a self-hosted gateway they are listed only after you also turn on "Allow wake and unlock through the gateway" on the Remote page. Dialing and answering use "AI phone calls" on the phone, and whether they work depends on the phone's own settings; the computer can't turn the feature on or set its credentials.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `mika_call_state` | None | Reads call status, the current call's `"call_id"`, available SIMs and whether AI calling is ready. Never returns API keys. |
+| `mika_call_dial` | `number` (required), `"sim_id"`, `task` (optional) | Places one call to a number with AI calling; `task` says what the call should get done. Carrier and Volcengine charges may apply. Emergency numbers and USSD / MMI codes are never dialed. A submitted dial is not proof of connection; follow up with `mika_call_state`. |
+| `mika_call_answer` | `"call_id"` | Answers this ringing call with the AI assistant configured on the phone. |
+| `mika_call_hangup` | `"call_id"` | Hangs up this call. |
+| `mika_call_takeover` | None | Stops the AI audio and hands the active call back to the person holding the phone, without hanging up. |
+
 ## Security
 
 - **Off by default**; it listens only while on and stops at once when turned off.
@@ -177,8 +203,9 @@ Other statuses include `disabled`, `helper_unavailable`, `credential_required`, 
 - **Every request needs the token.** The token is 32 random bytes and is compared in constant time; 5 wrong tries from one address within a minute lock that address out for a minute.
 - **No browser requests**: anything carrying an `Origin` header is refused, so web pages can't reach the port through your browser.
 - **Private networks only**: both ends must be on a LAN, a private VPN network, or the phone itself; connections from public addresses are dropped immediately.
+- **It really calls and installs**: `mika_call_dial` really places a call, which may cost money; `mika_miniapp_import` installs a package sent from the computer on the phone, and `mika_miniapp_save` and `mika_miniapp_run` change mini apps and their data.
 - **Spending and confirmations stay on the phone**: in tasks handed over from a computer, payments and actions that need your approval are never carried out, whether or not "Autonomous mode" is on; a step handed over for you to do yourself can only be done on the phone. `mika_answer` answers questions only and cannot approve any of these.
-- **Only the computer's own tasks**: a computer can't see or stop tasks you started on the phone, and the conversations it opens use a fixed prefix, so it can't join your conversations on the phone.
+- **Only the computer's own tasks**: a computer can't stop tasks you started on the phone, and the conversations it opens use a fixed prefix, so it can't join your conversations on the phone. By default it can't see your phone conversations either; once "Allow computers to view history" is on under Advanced settings, the [task desk](computer.en.md#task-desk-mika-ui) connected over USB or a private network can view saved phone conversations and run records read-only (not offered through MCP tools or the self-hosted gateway).
 - Every run record notes that the run was started by a computer (MCP).
 - The transport is plain HTTP, so use it only on networks you trust. Don't share the token; if you think it leaked, use "New token".
 
@@ -192,4 +219,4 @@ Other statuses include `disabled`, `helper_unavailable`, `credential_required`, 
 - **HTTP 429**: too many wrong tokens from one address; wait a minute. Over USB, everything on the phone that connects to the local port counts as the same address.
 - **The computer can't connect**: make sure both are on the same network; some Wi-Fi networks (guest networks, for example) block devices from reaching each other.
 - **The task never starts** (the call fails right away, or the task turns `failed` after two minutes): open Mika on the phone and try again. Android sometimes stops a background app from starting work on its own; once you've opened Mika it works.
-- **The task stays `paused`**: the phone is most likely locked. Mika needs the phone unlocked to work.
+- **The task stays `paused`**: the phone is most likely locked. Unlock it on the phone, or call `mika_unlock_device` if remote unlock is allowed on the phone; waking the screen alone may not dismiss the lock.

@@ -40,7 +40,7 @@ Windows PowerShell：
 Invoke-WebRequest https://github.com/wangzan101/Mika/archive/refs/tags/<tag>.zip -OutFile mika.zip
 Expand-Archive mika.zip -DestinationPath mika-src
 New-Item -ItemType Directory -Force "<技能目录>" | Out-Null
-Copy-Item -Recurse mika-src\Mika-<ver>\tools\mika "<技能目录>\mika"
+Copy-Item -Recurse mika-src\Mika-<ver>\companions\mika "<技能目录>\mika"
 py -3 "<技能目录>\mika\scripts\mika_cli.py" --version
 ```
 
@@ -48,7 +48,7 @@ py -3 "<技能目录>\mika\scripts\mika_cli.py" --version
 
 ## 4. 连接
 
-按用户在手机上选的方式连接（设置 › 连接电脑）。Agent 看不到手机：用户没说用哪种时，问一次，不要猜。
+按用户在手机上选的方式连接（设置 › 高级 › 连接电脑）。Agent 看不到手机：用户没说用哪种时，问一次，不要猜。
 
 1. USB：用已授权的 ADB。
    ```sh

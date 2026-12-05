@@ -102,8 +102,8 @@ capabilities/groups.md、channels.md、phone.md、web.md、sandbox.md …（按�
 - `app/.../settings/PersonaStore.kt`
 - `app/.../chat/ConversationStore.kt`（`persona` / `setPersona`：上游 v1 的对话绑定，已不再使用）
 - `app/.../task/TaskRun.kt`（开局拼装、条件检查排除、子任务共用）
-- `app/.../ui/PersonaScreen.kt`
-- `app/.../ui/SettingsScreen.kt`、`MainActivity.kt`、`Navigation.kt`
+- `app/.../settings/ui/PersonaScreen.kt`
+- `app/.../settings/ui/SettingsScreen.kt`、`app/.../ui/MainActivity.kt`、`Navigation.kt`
 - `app/src/main/res/values*/strings_persona.xml`
 
 ## 暂不做

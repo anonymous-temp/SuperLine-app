@@ -77,6 +77,14 @@ mika screen --device SERIAL --package com.wangzan101.mika.dev --json
 
 只读:不点击、不输入、不改设置,也不需要手机上的任务服务。密码框(及其子控件)不输出文字和描述,只标 `password: true`;单次最多 2500 个控件、60 层,每段文字最多 1000 个字符,整次输出约 100 万个字符;获得焦点的、活动的窗口先读。超出时 `truncated` 为真,`truncated_by` 写明是哪一项(`nodes`、`depth`、`text`、`output`),用结果前先看 `node_count` 和 `truncated`。另一个界面自动化会话正占用时返回 `screen_unavailable`(`reason` 为 `connect_failed`),手机上 15 秒内读不完返回 `timeout`。需要包含此入口的 Mika 版本;旧版本返回 `reason` `outdated_app` 并提示更新,ADB 出错为 `adb_failed`,输出不是读屏结果为 `unreadable`,都不会把手机上的原始输出当结果。只用局域网连接(`--url`)时没有这个命令。
 
+## 排查 App 通知收不到
+
+```bash
+mika notification-doctor --device SERIAL --package com.example.app --json
+```
+
+某个 App 的通知收不到时，用它经 ADB 读出这个 App 的通知相关配置，不需要手机上的任务服务。`--dependency 包名` 一并检查相关的包（可重复），`--listener 包名/类名` 检查某个通知监听服务的授权和绑定，`--user ID` 查看别的安卓用户或分身（默认 0）。它不打开 App、不改设置，也不返回通知内容。报告里没发现问题不代表通知一定能送达，之后再用一条真实通知试一下。只用局域网连接（`--url`）时没有这个命令。
+
 ## 任务命令
 
 ```bash
@@ -159,7 +167,7 @@ mika ui --device SERIAL --no-open
 
 业务校验失败为 400,任务不存在为 404,当前状态不能回答为 409,任务服务拒绝启动为 503。认证、来源和限流策略与 `/mcp` 共用。两种入口使用同一远程任务索引；任务控制接口只认电脑交来的任务。状态中有运行记录时额外返回 `"run_id"`，任务 ID 与运行 ID 各自保留。
 
-支持历史查询的手机在发现响应中报告 `history` 能力及 `"history_enabled"` 字段。机主先在手机「连接电脑 → 高级设置」授权历史查看，以下 GET 接口才可读取本机对话与运行记录。未授权或读取期间撤销授权返回 `403 history_disabled`，缺失的对话、运行或请求返回 404。
+支持历史查询的手机在发现响应中报告 `history` 能力及 `"history_enabled"` 字段。机主先在手机「设置 › 高级 › 连接电脑 › 高级设置」打开「允许电脑查看历史记录」，以下 GET 接口才可读取本机对话与运行记录。未授权或读取期间撤销授权返回 `403 history_disabled`，缺失的对话、运行或请求返回 404。
 
 | 路径 | 返回 |
 | --- | --- |

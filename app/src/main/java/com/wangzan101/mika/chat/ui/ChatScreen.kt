@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import com.wangzan101.mika.core.agent.QuoteMessage
 import com.wangzan101.mika.ui.components.DirectionalIcon
 import com.wangzan101.mika.ui.components.GlassSurface
+import com.wangzan101.mika.ui.theme.MikaShapes
 import com.wangzan101.mika.voicecall.ui.CallRecordsSheet
 import android.graphics.Bitmap
 import android.widget.Toast
@@ -11,6 +12,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -240,6 +244,7 @@ fun ChatScreen(
     // superline: The managed build names no model anywhere and has no model picker: neither the 「＋」 panel's 换模型 row
     // nor the per-conversation chip beside 「＋」 is drawn (an unavailable MainModelUi hides both).
     val shownMainModel = if (com.superline.app.bootstrap.ManagedInstallation.enabled) MainModelUi() else ui.mainModel
+    var showThinking by rememberSaveable(ui.conversationId) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var saveTaskPrompt by remember(ui.conversationId) { mutableStateOf<String?>(null) }
@@ -253,12 +258,6 @@ fun ChatScreen(
             fillTaskTitle = task.title
             fillTaskPrompt = task.prompt
         } else fillDraft(task.prompt)
-    }
-    // 推广卡点了直接发;输入框里已经有草稿、附件或引用,或者此刻发不出去(还没配好模型、正在学习……)时,退回填进输入框
-    val sendTask: (RecommendedTask) -> Unit = { task ->
-        val now = vm.ui.value
-        val clean = now.input.isEmpty() && now.attachments.isEmpty() && now.quote == null
-        if (!clean || !vm.send(task.prompt, check)) pickTask(task)
     }
     var retryFailures by remember { mutableStateOf<Pair<String, String>?>(null) }
     var voiceHolding by remember { mutableStateOf(false) }
@@ -277,6 +276,9 @@ fun ChatScreen(
         if (jumpHighlight == active) jumpHighlight = null
     }
 
+    var confirmEditSave by remember(ui.conversationId) { mutableStateOf(false) }
+    var confirmResendTurn by remember(ui.conversationId) { mutableStateOf<Int?>(null) }
+    androidx.activity.compose.BackHandler(enabled = ui.editing != null && !confirmEditSave) { vm.cancelEditMessage() }
     var cardFlash by remember { mutableStateOf<CardFlash?>(null) }
     LaunchedEffect(cardFlash) {
         val active = cardFlash ?: return@LaunchedEffect
@@ -434,20 +436,23 @@ fun ChatScreen(
     /** 空对话:只有问候和推荐卡片,左右不套消息列表那圈留白,由卡片自己和输入栏对齐。 */
     val emptyConversation = ui.exchanges.isEmpty() && ui.blocked == null && calls.isEmpty()
     PageBackground {
-        CompositionLocalProvider(LocalMessageMenu provides menuHost) {
+        CompositionLocalProvider(
+            LocalMessageMenu provides menuHost,
+            LocalResendEditedTurn provides { idx -> if (vm.editableTurn("u$idx") != null) confirmResendTurn = idx },
+        ) {
             LazyColumn(
                 Modifier.fillMaxSize().testTag("chat-list").behindMenu(menuOpen) { lift.value }.voiceDim(voiceHolding, reduceMotion).glassSource(backdrop),
                 state = listState,
                 contentPadding = with(density) {
                     PaddingValues(
                         start = if (emptyConversation) 0.dp else 16.dp, end = if (emptyConversation) 0.dp else 16.dp,
-                        top = topHeight.toDp() + 4.dp, bottom = composerHeight.toDp() + 12.dp,
+                                        top = topHeight.toDp() + 4.dp, bottom = composerHeight.toDp() + if (emptyConversation) 0.dp else 12.dp,
                     )
                 },
             ) {
                 if (emptyConversation) {
                     item("empty") {
-                        EmptyState(ui.conversationId, Modifier.fillParentMaxHeight(), reduceMotion = reduceMotion, onPick = pickTask, onSend = sendTask)
+                        EmptyState(ui.conversationId, Modifier.fillParentMaxHeight(), reduceMotion = reduceMotion, inputEmpty = input.isEmpty(), onPick = pickTask)
                     }
                 }
                 ui.exchanges.forEachIndexed { i, ex ->
@@ -557,7 +562,20 @@ fun ChatScreen(
             onText = vm::input,
             mode = ui.composer,
             hasHistory = ui.exchanges.isNotEmpty(),
-            onSend = { vm.send(input, check) },
+            onSend = {
+                val editing = ui.editing
+                if (editing != null) {
+                    if (!vm.hasPendingEditChanges()) {
+                        vm.saveEditOnly()
+                    } else if (!editing.hasReply && !editing.hasLaterTurns) {
+                        vm.saveEditAndResend(check)
+                    } else {
+                        confirmEditSave = true
+                    }
+                } else {
+                    vm.send(input, check)
+                }
+            },
             onStop = vm::stopAll,
             working = ui.deskTasks.any { it.inProgress } || ui.exchanges.any { it.deskReply != null && it.status == ExchangeStatus.Working },
             queued = ui.queued,
@@ -583,6 +601,8 @@ fun ChatScreen(
             onDismissRejected = vm::dismissRejected,
             quote = ui.quote,
             onRemoveQuote = vm::clearQuote,
+            editing = ui.editing,
+            onCancelEdit = { confirmEditSave = false; vm.cancelEditMessage() },
             mainModel = shownMainModel,
             onMainModel = { showMainModel = true },
             onResetMainModel = { vm.chooseMainModel(null) },
@@ -645,11 +665,15 @@ fun ChatScreen(
                 onDismiss = { showMainModel = false },
             )
         }
+        if (showThinking) {
+            ThinkingLevelDialog(ui = ui.mainModel, onPick = vm::chooseReasoningEffort, onDismiss = { showThinking = false })
+        }
         if (showPlus) {
             ChatPlusSheet(
                 selected = ui.attachments,
                 mainModel = shownMainModel,
                 onMainModel = { showPlus = false; showMainModel = true },
+                onThinking = { showPlus = false; showThinking = true },
                 onDismiss = { showPlus = false },
                 onPicked = { uris ->
                     vm.attach(uris, ui.conversationId)
@@ -766,6 +790,7 @@ fun ChatScreen(
             val canEdit = input.isBlank() && ui.quote == null && ui.attachments.isEmpty() && !ui.importing
             val branchTurn = vm.branchTurn(m.key)
             val retryTurn = vm.retryTurn(m.key)
+            val editableUser = vm.editableTurn(m.key)
             MessageMenu(
                 m, progress = { lift.value },
                 onSaveTask = {
@@ -829,9 +854,12 @@ fun ChatScreen(
                         }
                     }
                 } },
-                onEdit = { closeMenu {
-                    pending?.let { n -> vm.editSteer(n.id)?.let { editRequest++ } }
-                } }.takeIf { pending != null && canEdit && editableSteer(pending.text) },
+                onEdit = {
+                    closeMenu {
+                        if (pending != null) vm.editSteer(pending.id)?.let { editRequest++ }
+                        else if (editableUser != null && vm.startEditMessage(editableUser)) editRequest++
+                    }
+                }.takeIf { (pending != null && canEdit && editableSteer(pending.text)) || (pending == null && editableUser != null) },
                 onWithdraw = { closeMenu { pending?.let { n -> vm.withdrawSteer(n.id) } } }.takeIf { pending != null },
             )
         }
@@ -843,6 +871,58 @@ fun ChatScreen(
             title = { Text(stringResource(R.string.chat_branch_attachments_skipped)) },
             text = { Text(details) },
             confirmButton = { TextButton({ retryFailures = null }) { Text(stringResource(R.string.ok_got_it)) } },
+        )
+    }
+
+    if (confirmEditSave) ui.editing?.let { editing ->
+        MikaDialog(
+            onDismissRequest = { confirmEditSave = false },
+            title = { Text(stringResource(R.string.chat_edit_save_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (editing.hasLaterTurns) R.string.chat_edit_resend_warning_later
+                        else R.string.chat_edit_resend_warning_reply,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirmEditSave = false
+                    vm.saveEditAndResend(check)
+                }) { Text(stringResource(R.string.chat_edit_save_and_resend)) }
+            },
+            dismissButton = {
+                TextButton({
+                    confirmEditSave = false
+                    vm.saveEditOnly()
+                }) { Text(stringResource(R.string.chat_edit_save_only)) }
+            },
+        )
+    }
+
+    confirmResendTurn?.let { turnIndex ->
+        val hasLater = turnIndex < ui.exchanges.lastIndex
+        MikaDialog(
+            onDismissRequest = { confirmResendTurn = null },
+            title = { Text(stringResource(R.string.chat_resend_edited_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (hasLater) R.string.chat_edit_resend_warning_later
+                        else R.string.chat_edit_resend_warning_reply,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirmResendTurn = null
+                    vm.resendEditedTurn(turnIndex, check)
+                }) { Text(stringResource(R.string.chat_edited_resend)) }
+            },
+            dismissButton = {
+                TextButton({ confirmResendTurn = null }) { Text(stringResource(R.string.cancel)) }
+            },
         )
     }
 

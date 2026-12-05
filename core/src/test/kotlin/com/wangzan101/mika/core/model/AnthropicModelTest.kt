@@ -53,6 +53,13 @@ class AnthropicModelTest {
         assertEquals("claude-x", j.str("model"))
     }
 
+    @Test fun baseUrlEndingInV1IsNotDoubled() = runTest {
+        server.enqueue(ok("""{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}"""))
+        AnthropicModel(server.url("/anthropic/v1/").toString(), "k", "m", Capabilities(true, false, 200000, false), OkHttpClient())
+            .complete("s", user, emptyList())
+        assertEquals("/anthropic/v1/messages", server.takeRequest().path)
+    }
+
     @Test fun parsesThinkingBlocksAndStopReasons() = runTest {
         server.enqueue(ok("""{"content":[{"type":"thinking","thinking":"想","signature":"s"},{"type":"text","text":"好"}],"stop_reason":"end_turn"}"""))
         val r = model().complete("s", user, emptyList())
@@ -273,9 +280,16 @@ class AnthropicModelTest {
         }
 
         assertTrue(streamError("rate_limit_error") is ModelError.RateLimited)
+        assertTrue(streamError("rate_limit_exceeded") is ModelError.RateLimited)
         val overloaded = streamError("overloaded_error") as ModelError.Server
         assertEquals(529, overloaded.status)
         assertTrue(overloaded.message.orEmpty().contains("busy"))
+        // Anthropic 偶发的上游故障:按 5xx 走重试和备援,不算成回复读不懂。
+        val apiError = streamError("api_error") as ModelError.Server
+        assertEquals(500, apiError.status)
+        assertEquals("busy", apiError.detail)
+        assertTrue(apiError.message.orEmpty().contains("busy"))
+        assertTrue(ModelErrors.transient(apiError))
     }
 
     @Test fun marksCacheOnSystemAndTools() = runTest {
