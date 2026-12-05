@@ -15,9 +15,17 @@ sealed interface SystemAction {
         val location: String? = null, val description: String? = null,
     ) : SystemAction
 
+    // superline: A device audio action uses AudioManager directly and needs no activity.
+    data class Volume(val stream: VolumeStream, val operation: VolumeOperation, val level: Int? = null) : SystemAction
+
     /** 交给 App 后不留界面(闹钟、计时器);其余在 Mika 的屏上打开那个 App 的页面。 */
     val silent: Boolean get() = this is SetAlarm || this is SetTimer
 }
+
+// superline: Only these four user-facing streams are offered to a phone task.
+enum class VolumeStream { Media, Ring, Alarm, Call }
+enum class VolumeOperation { Get, Raise, Lower, Set }
+data class VolumeReading(val before: Int, val level: Int, val min: Int, val max: Int)
 
 /**
  * 系统动作的结果。[result] 失败时原因为 [NOT_SUPPORTED](没有 App 接这个动作)、app_in_use_by_user、launch_failed 等;
@@ -33,6 +41,8 @@ data class SystemActionResult(
     val showing: Boolean = false,
     /** 批量直写日程成功后，日历提供方逐条返回的事件地址。 */
     val eventUris: List<String> = emptyList(),
+    // superline: Read back the actual volume after a write.
+    val volume: VolumeReading? = null,
 ) {
     companion object {
         const val NOT_SUPPORTED = "not_supported"

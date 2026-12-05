@@ -11,7 +11,11 @@ import com.superline.app.net.SuperlineHttpError
 import com.superline.core.cloud.CloudErrandView
 import com.wangzan101.mika.chat.ui.ExchangeStatus
 import com.wangzan101.mika.chat.ui.StepState
+import com.wangzan101.mika.core.agent.GateReason
+import com.wangzan101.mika.core.agent.RunProgress
+import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.personal.PersonalTask
+import com.wangzan101.mika.task.hasStartedTaskSteps
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -53,6 +57,14 @@ class CloudErrandsTest {
         }
         override suspend fun watch(errand: String, watching: Boolean) = Unit
         override suspend fun frame(errand: String, after: Long, wait: Int): Pair<Long, ByteArray>? = null
+    }
+
+    @Test fun preparingAndQueueStatesDoNotCountAsStarted() {
+        assertFalse(hasStartedTaskSteps(null))
+        assertFalse(hasStartedTaskSteps(TaskState.Running(0, "Preparing")))
+        assertFalse(hasStartedTaskSteps(TaskState.Held(GateReason.queued("Waiting"))))
+        assertTrue(hasStartedTaskSteps(TaskState.Running(1, "")))
+        assertTrue(hasStartedTaskSteps(TaskState.Running(0, "", progress = RunProgress.Replay(1, 2))))
     }
 
     @Test fun aStepStartsOnTheCloudAndIsFollowedUntilItEnds() = runTest {

@@ -2,6 +2,7 @@ package com.wangzan101.mika.core.personal
 
 import com.superline.core.mcp.ConfirmGrant
 import com.wangzan101.mika.core.model.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceTimeBy
@@ -12,7 +13,7 @@ import org.junit.Test
 
 /**
  * R14: after a reply that called no tool, one hidden step lets the model make the call its words announced. The
- * model chooses, under a required tool choice, between that call and no_action; the reply itself is never touched.
+ * reply streams as the preview meanwhile; it is stored only if that step yields no action, and withdrawn otherwise.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PersonalActCheckTest {
@@ -22,11 +23,32 @@ class PersonalActCheckTest {
 
     @Test fun noActionLeavesExactlyTheFirstText() = runTest {
         val reply = "下周二上午八点半还有号，要约吗？"
-        val model = Script { request -> if (request.toolChoice == "required") call("no_action", "{}") else text(reply) }
+        val checked = CompletableDeferred<Unit>()
+        val streamed = CompletableDeferred<Unit>()
+        val model = Script { request ->
+            if (request.toolChoice == "required") {
+                checked.await()
+                call("no_action", "{}")
+            } else {
+                request.stream(reply)
+                streamed.await()
+                text(reply)
+            }
+        }
         val store = LoopStore()
         val log = mutableListOf<String>()
         val agent = managedAgent(store, model, actCheck = true, log = { log += it })
         agent.send("下周二上午还有号吗")
+        runCurrent()
+        // The words stream at once, as for any reply; nothing is stored yet.
+        assertEquals(emptyList<PersonalMessage>(), store.assistant())
+        assertEquals(reply, agent.preview.value)
+        streamed.complete(Unit)
+        runCurrent()
+        assertTrue(store.assistant().isEmpty())
+        assertTrue(model.requests.last().isCheck)
+        assertEquals(reply, agent.preview.value)
+        checked.complete(Unit)
         runCurrent()
         assertEquals(listOf(reply), store.assistant().map { it.text })
         assertTrue(store.state.value.messages.none { it.error })
@@ -53,7 +75,7 @@ class PersonalActCheckTest {
         assertTrue(next.calls.isEmpty())
     }
 
-    @Test fun aPromiseWithoutACallIsFollowedByTheCallAndASecondMessage() = runTest {
+    @Test fun anActedOnPromiseNeverAppearsAndTheClosingReplyHasTheCard() = runTest {
         val promise = "我先给你出周二 8 点半的新卡，卡出来后点同意就能约上。"
         val closing = "约好了，下周二早上八点半抽血。"
         val hospital = Hospital { ConfirmGrant.Approved(LoopFixtures.TOKEN) }
@@ -79,13 +101,10 @@ class PersonalActCheckTest {
         // The native confirmation ran from the act-check's call, and the app submitted on consent.
         assertEquals(listOf("booking_propose", "booking_submit"), hospital.received.map { it.first })
         assertEquals(1, hospital.shown.size)
-        // Two messages: the first exactly as it was said, then the model's closing words with the card.
-        val (first, second) = store.assistant()
-        assertEquals(promise, first.text)
-        assertTrue(first.cardIds.isEmpty())
-        assertEquals(closing, second.text)
-        assertEquals(listOf("card_0123456789ab"), second.cardIds)
-        assertEquals(2, store.assistant().size)
+        val answer = store.assistant().single()
+        assertEquals(closing, answer.text)
+        assertEquals("", agent.preview.value)
+        assertEquals(listOf("card_0123456789ab"), answer.cardIds)
         assertTrue(store.state.value.messages.none { it.error })
         assertTrue(log.single().endsWith(" act_check=1 acted=1"))
 
@@ -97,14 +116,14 @@ class PersonalActCheckTest {
         assertEquals(listOf("booking_propose", "booking_submit"), last.calls.map { it.name })
         assertEquals(turnTools(model.requests[0]), turnTools(last))
 
-        // The calls are kept on the reply they followed, and the next turn shows them after its words.
-        assertEquals(listOf("booking_propose", "booking_submit"), first.toolCalls.map { it.call.name })
-        assertTrue(store.state.value.messages.first { it.role == "user" }.toolCalls.isEmpty())
+        // Replays retain the actual calls without storing the tentative promise.
+        assertEquals(listOf("booking_propose", "booking_submit"),
+            store.state.value.messages.first { it.role == "user" }.toolCalls.map { it.call.name })
         agent.send("好的")
         runCurrent()
         val next = model.requests[3]
         assertEquals(listOf(Role.User, Role.Assistant, Role.Tool, Role.Assistant, Role.Tool, Role.Assistant, Role.User), next.messages.map { it.role })
-        assertEquals(listOf(Part.Text(promise)), next.messages[1].parts.filterIsInstance<Part.Text>())
+        assertFalse(promise in next.texts)
         assertEquals("booking_propose", next.messages[1].parts.filterIsInstance<Part.ToolCall>().single().name)
         assertEquals("booking_submit", next.messages[3].parts.filterIsInstance<Part.ToolCall>().single().name)
         assertEquals(listOf(Part.Text(closing)), next.messages[5].parts)
@@ -144,7 +163,7 @@ class PersonalActCheckTest {
         assertEquals(listOf(null, "required", null, null), model.requests.map { it.toolChoice })
         assertTrue(model.requests[2].isCheck && model.requests[2].tools.any { it.name == "no_action" })
         assertEquals(1, store.state.value.tasks.size)
-        assertEquals(listOf("我去手机上看看。", "开始看了。"), store.assistant().map { it.text })
+        assertEquals(listOf("开始看了。"), store.assistant().map { it.text })
         assertTrue(store.state.value.messages.none { it.error })
     }
 
@@ -175,7 +194,7 @@ class PersonalActCheckTest {
         val agent = managedAgent(slow, hanging, actCheck = true)
         agent.send("帮我看看手机上有啥好玩的")
         runCurrent()
-        assertEquals(listOf(reply), slow.assistant().map { it.text })
+        assertTrue(slow.assistant().isEmpty())
         assertTrue(agent.busy.value)
         advanceTimeBy(31_000)
         runCurrent()

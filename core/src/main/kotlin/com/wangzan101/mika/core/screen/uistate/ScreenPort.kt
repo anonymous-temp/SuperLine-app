@@ -314,6 +314,9 @@ interface ScreenPort {
      */
     suspend fun shareVideo(packageName: String, path: String, text: String?): ActionResult = ActionResult.Failed("unsupported")
 
+    // superline: The device can read or change volume without opening an app.
+    val hasVolumeControl: Boolean get() = false
+
     /**
      * 经安卓标准接口做一个系统动作(见 [SystemAction]):先查有没有 App 接,没有报 not_supported;有就在 Agent 的屏上交给它
      * (第一次用时建屏,用户正在主屏用那个 App 时不打开)。不支持的端口返回 unsupported。

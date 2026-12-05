@@ -82,7 +82,7 @@ internal class CloudExecutor(
         } catch (e: SuperlineHttpError) {
             if (e.status == 404 || e.status == 409) return else throw e
         }
-        val conversation = "cloud-" + UUID.randomUUID()
+        val conversation = CLOUD_CONVERSATION_PREFIX + UUID.randomUUID()
         try {
             report(errand, execute(step, conversation))
         } finally {
@@ -113,7 +113,10 @@ internal class CloudExecutor(
         // Unattended: the step is not offered "ask the person" or "hand the phone over", so at a login wall or a
         // verification page it tries another source and then hands back what it has (seen 2026-12-03: 京东 asked for a
         // puzzle, the step asked a person who is not there, was cancelled after five seconds and handed back 「已取消」).
-        TaskService.start(app, step.goal, conversation, brief = step.brief, delegated = true, unattended = true)
+        val began = SystemClock.elapsedRealtime()
+        val deadline = began + step.remainingSeconds * 1000L
+        val startBy = minOf(began + START_GRACE_MS, deadline)
+        if (startBy <= began || !sendToService { TaskService.prepareCloudErrand(app) }) return@coroutineScope START_FAILED
         val watching = MutableStateFlow(false)
         val stop = MutableStateFlow<String?>(null)
         fun onControl(control: JsonObject) {
@@ -150,10 +153,9 @@ internal class CloudExecutor(
             }
         }
         try {
-            val began = SystemClock.elapsedRealtime()
-            val deadline = began + step.remainingSeconds * 1000L
             var lastTitle: String? = null
-            var seenRun = false
+            var startRequested = false
+            var started = false
             var personSince = 0L
             var cancelSent = false
             var wrapSent = false
@@ -162,11 +164,20 @@ internal class CloudExecutor(
                 val turn = app.conversations.turns(conversation).lastOrNull()
                 val now = SystemClock.elapsedRealtime()
                 val run = app.taskState.run(conversation)
+                val state = run?.state?.value
+                started = started || run?.startedWork == true || state is TaskState.Terminal
                 if (turn != null) {
                     outcome = stepOutcome(turn.status, turn.result, turn.outcome, stop.value)
-                } else if (run != null) {
-                    seenRun = true
-                    val state = run.state.value
+                } else if (!started && (now >= startBy || stop.value != null)) {
+                    run?.let { sendToService { TaskService.cancel(app, it.key) } }
+                    outcome = if (stop.value == STOP_SERVER) StepOutcome("cancelled", "云手机上这一步停了。", null)
+                        else START_FAILED
+                } else if (!startRequested && app.taskState.runs.value.isEmpty()) {
+                    startRequested = sendToService { TaskService.startCloudErrand(app, step.goal, conversation, step.executorBrief(), startBy) }
+                    if (!startRequested) outcome = START_FAILED
+                } else if (now > deadline + END_GRACE_MS) {
+                    outcome = StepOutcome("failed", "云手机上这一步没有交回结果。", null)
+                } else if (run != null && state != null) {
                     val title = stepTitle(state)
                     if (title != null && title != lastTitle) {
                         lastTitle = title
@@ -175,7 +186,7 @@ internal class CloudExecutor(
                     }
                     // Nobody is at this phone to answer, approve or take over: the step ends with what it has.
                     val needsPerson = state is TaskState.WaitingInput || state is TaskState.WaitingConfirmation ||
-                        state is TaskState.WaitingTakeover
+                        state is TaskState.WaitingTakeover || state is TaskState.Held && state.reason.needsYou
                     personSince = if (!needsPerson) 0L else if (personSince == 0L) now else personSince
                     if (personSince != 0L && now - personSince > NEEDS_PERSON_MS) stop.compareAndSet(null, STOP_NEEDS_PERSON)
                     // Before the limit the step is told to hand back what it found, so a long search ends as a
@@ -198,8 +209,6 @@ internal class CloudExecutor(
                         persisted != null && persisted.phase == RunPhase.Ended && reply != null ->
                             stepOutcome(if (persisted.runSucceeded == true) "done" else "failed", null, reply, stop.value)
                         persisted != null && persisted.phase == RunPhase.Interrupted -> StepOutcome("failed", "云手机上这一步中断了。", null)
-                        !seenRun && now - began > START_GRACE_MS -> StepOutcome("failed", "云手机没能开始这一步。", null)
-                        seenRun && now > deadline + END_GRACE_MS -> StepOutcome("failed", "云手机上这一步没有交回结果。", null)
                         else -> null
                     }
                 }
@@ -210,6 +219,16 @@ internal class CloudExecutor(
             control.cancel()
             frames.cancel()
         }
+    }
+
+    /** Android can refuse a background service request before TaskService sees it. */
+    private inline fun sendToService(send: () -> Unit): Boolean = try {
+        send()
+        true
+    } catch (_: IllegalStateException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     internal fun stepTitle(state: TaskState): String? = when (state) {
@@ -237,7 +256,9 @@ internal class CloudExecutor(
         private const val CURSOR = "executor_inbox_cursor"
         private const val CONTROL_WAIT_S = 20
         private const val POLL_MS = 1_000L
+        // Allow normal teardown and a cold task setup, while returning control well before the server's 10-minute limit.
         private const val START_GRACE_MS = 45_000L
+        private val START_FAILED = StepOutcome("failed", "云手机这会儿忙，没能开始。", null)
         private const val END_GRACE_MS = 60_000L
         private const val NEEDS_PERSON_MS = 5_000L
         internal const val WRAP_UP_MS = 90_000L
@@ -268,6 +289,10 @@ internal class CloudExecutor(
         }
     }
 }
+
+private const val CLOUD_CONVERSATION_PREFIX = "cloud-"
+
+internal fun isCloudErrandConversation(id: String): Boolean = id.startsWith(CLOUD_CONVERSATION_PREFIX)
 
 /** How a step ended, as the executor reports it: the server's status, the reply's words, the handover it ended with. */
 internal data class StepOutcome(val status: String, val text: String, val handover: CloudHandover?) {

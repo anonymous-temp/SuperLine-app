@@ -1,5 +1,6 @@
 package com.superline.core.cloud
 
+import com.superline.core.personal.PHONE_TASK_RULES
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -101,6 +102,9 @@ data class CloudStep(
     val id: String, val goal: String, val title: String, val brief: String, val limitSeconds: Int, val remainingSeconds: Int,
     val frame: FrameSpec,
 ) {
+    /** Keep the server's handover format alongside the standard phone-task rules. */
+    fun executorBrief(): String = listOf(brief, PHONE_TASK_RULES).filter(String::isNotBlank).joinToString("\n\n")
+
     data class FrameSpec(val intervalMs: Long = 1000, val maxEdge: Int = 480, val quality: Int = 50)
 
     companion object {

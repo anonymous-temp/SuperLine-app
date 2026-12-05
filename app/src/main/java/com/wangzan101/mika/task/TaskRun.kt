@@ -870,6 +870,10 @@ class TaskRun(
         publish(s.copy(note = text))
     }
 
+    // superline: Latch actual work even if the run switches to a held state between executor polls.
+    @Volatile internal var startedWork = false
+        private set
+
     internal fun publish(state: TaskState) {
         // 被挪走后到 gate 拦下之前,循环可能还在推理:对外先显示暂停
         // 循环自己报的终态不往外发:终态只由 [end] 在记好运行编号之后写,否则界面先收到结束、拿不到编号
@@ -884,6 +888,8 @@ class TaskRun(
         }
         synchronized(runState.publishLock) {
             if (runState.ended) return
+            // superline: Preparing and queued states do not count as work.
+            if (hasStartedTaskSteps(state)) startedWork = true
             runState.setState(shown)
             awake?.onState(state)
         }
@@ -906,3 +912,7 @@ class TaskRun(
         const val TAG = "MikaTask"
     }
 }
+
+// superline: TaskService itself also publishes Running(0) while preparing.
+internal fun hasStartedTaskSteps(state: TaskState?): Boolean =
+    state is TaskState.Running && (state.step > 0 || state.progress != null)

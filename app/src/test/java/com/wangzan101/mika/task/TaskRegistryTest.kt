@@ -149,6 +149,26 @@ class TaskRegistryTest {
         assertEquals(RunPhase.Ended, registry.store.get(RunId(b.key))?.phase)
     }
 
+    @Test fun cloudPreemptionRemovesLocalQueueBeforeRunningTasksCanPromoteIt() {
+        limit = ParallelLimit(2, null)
+        val cloud = (registry.tryStart("cloud-existing", "errand") as StartResult.Started).run
+        val local = (registry.tryStart("local", "active") as StartResult.Started).run
+        val queued = (registry.tryStart("other", "queued") as StartResult.Queued).run
+        val pending = QueuedFollowUp("next", "local", "follow-up", 0L, QueuedSource.Explicit)
+        val cloudPending = pending.copy(id = "cloud-next", conversationId = cloud.conversationId)
+        registry.followUps.add(pending)
+        registry.followUps.add(cloudPending)
+
+        val (cancel, removed) = registry.preemptForCloud { it.startsWith("cloud-") }
+
+        assertEquals(listOf(local), cancel)
+        assertEquals(listOf(queued), removed)
+        assertEquals(listOf(cloudPending), registry.followUps.changes.value)
+        assertEquals(RunPhase.Ended, registry.store.get(RunId(queued.key))?.phase)
+        assertTrue(registry.onEnded(local).isEmpty())
+        assertEquals(listOf(cloud), registry.runs())
+    }
+
     @Test fun centerStoresTransitionsBeforeAndAfterDelivery() {
         limit = ParallelLimit(1, null)
         val a = (registry.tryStart("a", "一") as StartResult.Started).run

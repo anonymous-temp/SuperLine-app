@@ -132,6 +132,14 @@ class TaskCenter<R : Any>(
         return queued.removeAll { it === run }
     }
 
+    // superline: Remove local queued runs before cancelling active ones, which would otherwise promote the queue.
+    @Synchronized
+    internal fun preemptForCloud(isCloud: (String) -> Boolean): Pair<List<R>, List<R>> {
+        followUps.clear { !isCloud(it.conversationId) }
+        val removed = queued.filterNot { isCloud(conversationOf(it)) }.filter(::cancelIfQueued)
+        return running.filterNot { isCloud(conversationOf(it)) } to removed
+    }
+
     /** 任务结束(或排队时被取消);返回因此从队里放出来、该开始跑的任务。 */
     @Synchronized
     fun onEnded(run: R): List<R> {

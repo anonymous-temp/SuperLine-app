@@ -85,6 +85,11 @@ class CloudErrandTest {
             "brief":"我在云手机上办","limit_s":600,"remaining_s":590,"frame":{"interval_ms":1000,"max_edge":480,"quality":50}}}"""))
         assertEquals(CloudStep("err_0123456789abcdef", "在网页上比较三家烤串店", "比烤串店", "我在云手机上办", 600, 590,
             CloudStep.FrameSpec(1000, 480, 50)), step)
+        val brief = step.executorBrief()
+        assertTrue(brief.startsWith(step.brief))
+        assertTrue("不安装或卸载 App" in brief)
+        assertTrue("不点「不允许」" in brief)
+        assertTrue("用一两句大白话" in brief)
         assertThrows(IllegalArgumentException::class.java) {
             CloudStep.decode(json("""{"step":{"id":"err_0123456789abcdef","goal":"","limit_s":600,"remaining_s":1}}"""))
         }

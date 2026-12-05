@@ -289,6 +289,8 @@ class AndroidScreen(
 
     override suspend fun listApps(): List<Pair<String, String>> = withContext(Dispatchers.IO) { launchableApps(a11y.packageManager, a11y.packageName) }
 
+    override val hasVolumeControl: Boolean get() = true // superline: Use the Android audio service.
+
     override suspend fun systemAction(action: SystemAction): SystemActionResult = links.systemAction(action)
 
     override suspend fun bulkCalendarInsert(events: List<SystemAction.AddCalendarEvent>): SystemActionResult =

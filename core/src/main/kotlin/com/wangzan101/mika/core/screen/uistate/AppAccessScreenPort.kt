@@ -181,6 +181,9 @@ class AppAccessScreenPort(
         return inner.awaitAppFree(packageName, userId, timeoutMs)
     }
 
+    // superline: Volume is global to the device and does not open a target app.
+    override val hasVolumeControl: Boolean get() = inner.hasVolumeControl
+
     /** 接手的 App 由端口按名单挑(由谁接只有端口知道);做完后的前台由执行入口照常核对。 */
     override suspend fun systemAction(action: SystemAction) = inner.systemAction(action)
 

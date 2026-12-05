@@ -194,10 +194,11 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
 
     /** 用户暂停了 Mika:整个队列清空并落盘,恢复后不会自己跑起来。返回拿掉的项。 */
     @Synchronized
-    fun clear(): List<QueuedFollowUp> {
-        val current = _changes.value
-        if (current.isEmpty() || !publish(emptyList())) return emptyList()
-        return current
+    // superline: The cloud executor clears only local follow-ups.
+    fun clear(remove: (QueuedFollowUp) -> Boolean = { true }): List<QueuedFollowUp> {
+        val (removed, kept) = _changes.value.partition(remove)
+        if (removed.isEmpty() || !publish(kept)) return emptyList()
+        return removed
     }
 
     @Synchronized

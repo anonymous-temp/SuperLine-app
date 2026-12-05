@@ -129,7 +129,8 @@ internal fun TaskService.acceptChannel(run: TaskRun) {
 }
 
 /** 排队中的任务被取消(已移出队伍):没开跑,直接记为已取消;排在它后面的下一件接着取。 */
-internal fun TaskService.cancelQueued(run: TaskRun) {
+// superline: An executor clearing its queues must not launch a follow-up while cancelling.
+internal fun TaskService.cancelQueued(run: TaskRun, drain: Boolean = true) {
     run.handoffUnconsumed(cancelled = true)
     run.mcpExternalId?.let { (application as com.wangzan101.mika.MikaApp).remoteTasks.ended(it, TaskState.Cancelled, run.steers.value, run.runId.value, run.sharedFiles.value) }
     run.workflowAttemptId?.let { attempt ->
@@ -143,5 +144,5 @@ internal fun TaskService.cancelQueued(run: TaskRun) {
     run.mcpExternalId = null
     publishRuns()
     center.queued().forEachIndexed { i, q -> q.queue(i + 1) }
-    drainReady(run.conversationId)
+    if (drain) drainReady(run.conversationId)
 }

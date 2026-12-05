@@ -36,6 +36,8 @@ class LazyPhoneScreen(
     override val canShareImage: Boolean = false,
     override val canShareVideo: Boolean = false,
     private val calendarBulkWriter: (suspend (List<SystemAction.AddCalendarEvent>) -> SystemActionResult)? = null,
+    // superline: AudioManager is accessible even when no shell or accessibility service is connected.
+    private val volumeControl: (suspend (SystemAction.Volume) -> SystemActionResult)? = null,
     private val acquire: suspend () -> ScreenPort,
 ) : ScreenPort {
     private val lock = Mutex()
@@ -82,7 +84,12 @@ class LazyPhoneScreen(
         built()?.shareImage(packageName, path, text) ?: unavailable()
     override suspend fun shareVideo(packageName: String, path: String, text: String?): ActionResult =
         built()?.shareVideo(packageName, path, text) ?: unavailable()
-    override suspend fun systemAction(action: SystemAction): SystemActionResult = built()?.systemAction(action) ?: SystemActionResult(unavailable())
+    // superline: Volume never has to acquire the phone screen.
+    override val hasVolumeControl: Boolean get() = volumeControl != null || port?.hasVolumeControl == true
+    override suspend fun systemAction(action: SystemAction): SystemActionResult =
+        (action as? SystemAction.Volume)?.let { volumeControl?.invoke(it) }
+            ?: built()?.systemAction(action)
+            ?: SystemActionResult(unavailable())
     override suspend fun bulkCalendarInsert(events: List<SystemAction.AddCalendarEvent>): SystemActionResult =
         calendarBulkWriter?.invoke(events)
             ?: built()?.bulkCalendarInsert(events)
