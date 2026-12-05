@@ -212,7 +212,7 @@ internal class CapsuleTalk(
     private var startedAt = 0L
 
     /** 能不能用、有没有录音权限:都行才开始听。胶囊不是 Activity,弹不了系统的权限框。 */
-    fun begin(title: String, byTouch: Boolean, draft: VoiceDraft): Begin {
+    fun begin(title: String, byTouch: Boolean, draft: VoiceDraft? = null): Begin {
         if (active && !released) return Begin.Started
         val source = voice()
         val spec = source.spec()
