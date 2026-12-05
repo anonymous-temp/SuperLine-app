@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.res.stringResource
 import com.wangzan101.mika.R
@@ -32,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +122,13 @@ internal fun PersonalComposer(
     var attachmentSheet by rememberSaveable { mutableStateOf(false) }
     val attachments = rememberAttachmentFlow(installation, onNativeAttachment, onLabOutcome)
     val quickActions = patientQuickActions(attachments.quickActions)
+    val ideas = installation?.composerIdeas
+    val ideasUnsupported = ideas?.unsupported?.collectAsState()?.value == true
+    val showMore = attachments.medical && ideas != null && !ideasUnsupported
+    var showIdeas by remember { mutableStateOf(false) }
+    LaunchedEffect(showMore) {
+        if (!showMore) showIdeas = false
+    }
     // A photo shared in from another app is read exactly like one picked from the album.
     LaunchedEffect(sharedPhoto) {
         sharedPhoto?.let { shared -> attachments.pickShared(shared.uri, "") { onSharedPhotoDone(shared) } }
@@ -129,6 +139,12 @@ internal fun PersonalComposer(
     fun edit() {
         layout = ComposerLayout.Text
         focusEditor = true
+    }
+    fun fillDraft(fill: String) {
+        val merged = appendComposerFill(text, fill)
+        field = TextFieldValue(merged, TextRange(merged.length))
+        onText(merged)
+        edit()
     }
     fun closeEditor() {
         focusEditor = false
@@ -221,19 +237,13 @@ internal fun PersonalComposer(
             .padding(start = MikaSpace.Page, end = MikaSpace.Page, top = 6.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (quickActions.isNotEmpty()) {
-            QuickActions(quickActions, available) { action ->
+        if (quickActions.isNotEmpty() || showMore) {
+            QuickActions(quickActions, available, showMore) { action ->
                 if (!MedicalLayer.isEnabled(context)) return@QuickActions
-                action.dispatch(
-                    camera = camera,
-                    fill = { fill ->
-                        val merged = if (text.isBlank()) fill else text + "\n" + fill
-                        field = TextFieldValue(merged, TextRange(merged.length))
-                        onText(merged)
-                        edit()
-                    },
-                    send = { send(it, false) },
-                )
+                if (action == null) {
+                    keyboard?.hide()
+                    showIdeas = true
+                } else action.dispatch(camera = camera, fill = ::fillDraft, send = { send(it, false) })
             }
         }
         attachments.message?.let {
@@ -333,6 +343,12 @@ internal fun PersonalComposer(
             )
         }
     }
+    if (showIdeas && showMore && ideas != null) {
+        ComposerIdeasSheet(ideas, onDismiss = { showIdeas = false }, onPick = {
+            showIdeas = false
+            fillDraft(it)
+        })
+    }
     hold?.let { VoiceSheetHost(it, onPickSpeech, onOpenVoicePacks) }
 }
 
@@ -370,24 +386,29 @@ private fun MessageField(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, onAction: (QuickAction) -> Unit) {
-    val colors = MikaTheme.colors
-    val shape = MikaShapes.Pill
-    Row(
+private fun QuickActions(actions: List<QuickAction>, enabled: Boolean, showMore: Boolean, onAction: (QuickAction?) -> Unit) {
+    FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        actions.forEach { action ->
-            Box(
-                Modifier.weight(1f, fill = false).heightIn(min = 36.dp).clip(shape).background(colors.surface).border(0.5.dp, colors.edge, shape)
-                    .clickable(enabled = enabled, role = Role.Button) { onAction(action) }
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(action.label, color = if (enabled) colors.ink else colors.ink3, style = MikaType.Caption)
-            }
-        }
+        actions.forEach { action -> QuickActionButton(action.label, enabled) { onAction(action) } }
+        if (showMore) QuickActionButton("更多", enabled) { onAction(null) }
+    }
+}
+
+@Composable
+private fun QuickActionButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MikaTheme.colors
+    val shape = MikaShapes.Pill
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(shape).background(colors.surface).border(0.5.dp, colors.edge, shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (enabled) colors.ink else colors.ink3, style = MikaType.Caption)
     }
 }
 

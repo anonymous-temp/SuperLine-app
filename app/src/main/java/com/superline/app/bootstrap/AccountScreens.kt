@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +73,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) {
+    val pendingRecovery by account.recoveryCodePending.collectAsState()
+    if (pendingRecovery) {
+        RecoveredAccount(account)
+        return
+    }
     val scope = rememberCoroutineScope()
     // superline: After a deletion or a log-out the page only erases this phone's data, the same way for both.
     val signedOut = account.signedOut
@@ -294,6 +300,46 @@ internal fun AccountEntry(account: InstallationAccount, release: PublicRelease) 
         }
     }
     document?.let { LegalViewer(release, it) { document = null } }
+}
+
+@Composable
+private fun RecoveredAccount(account: InstallationAccount) {
+    val context = LocalContext.current
+    var code by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(account, attempt) {
+        failed = false
+        try {
+            code = account.recoveredRecoveryCode()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    BackHandler {}
+    val c = MikaTheme.colors
+    PageBackground {
+        Column(
+            Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("新的恢复码", style = MikaType.LargeTitle, color = c.ink)
+            Text("旧码已经不能用了。", style = MikaType.Value, color = c.ink2)
+            val shown = code
+            when {
+                shown != null -> {
+                    RecoveryCodeText(shown)
+                    MikaButton("复制恢复码", { copyRecoveryCode(context, shown) },
+                        Modifier.fillMaxWidth(), kind = ButtonKind.Secondary)
+                    MikaButton("我记下了", account::acknowledgeRecoveryCode, Modifier.fillMaxWidth())
+                }
+                failed -> MikaButton("重试", { attempt++ }, Modifier.fillMaxWidth())
+                else -> PatientLoadingDots()
+            }
+        }
+    }
 }
 
 @Composable

@@ -107,9 +107,13 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             TaskService.cancel(app, run.key)
             return "已请求停止，等待执行服务交代当前进展。"
         }
-        // superline: A step on the cloud phone (docs/design/cloud-local-phones.md); null runs it on this phone.
-        override suspend fun startCloud(requestId: String, goal: String, title: String): String? =
+        // superline: A repeat start resolves the original cloud request even while bootstrap is refreshing.
+        override suspend fun startCloud(requestId: String, goal: String, title: String) =
             app.managedInstallation.cloudErrands?.start(requestId, goal, title)
+                ?: com.superline.core.cloud.CloudStart.Unknown
+        override suspend fun replayCloud(requestId: String, goal: String, title: String) =
+            app.managedInstallation.cloudErrands?.start(requestId, goal, title, replay = true)
+                ?: com.superline.core.cloud.CloudStart.Unknown
         override fun cancelCloud(errand: String): String {
             app.managedInstallation.cloudErrands?.stop(errand)
             return "已请求停止云手机上那一步。"
@@ -423,6 +427,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
                 val task = tasks.value.firstOrNull { it.id == id }
                     ?: throw PersonalSystemException("stop_not_ready", "任务还未就绪或已经结束，请查看任务详情。")
                 // superline: A cloud step is stopped on the server, which tells the cloud phone.
+                require(!task.cloudStartPending) { "还在确认云手机有没有接单。" }
                 task.cloudErrand?.let(actions::cancelCloud) ?: actions.cancel(task.conversationId)
             }.onFailure { _error.value = it }
         }
@@ -437,7 +442,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     }
 
     private suspend fun refresh(agent: PersonalAgent, tasks: List<PersonalTask>) {
-        tasks.filter { it.needsRefresh }.forEach { task ->
+        tasks.filter { it.needsRefresh && !it.cloudStartPending }.forEach { task ->
             // superline: A step on the cloud phone reports from the server (docs/design/cloud-local-phones.md).
             task.cloudErrand?.let { errand ->
                 com.superline.app.cloud.refreshCloudTask(app.managedInstallation.cloudErrands, agent, task, errand) { managed?.serverTime() }

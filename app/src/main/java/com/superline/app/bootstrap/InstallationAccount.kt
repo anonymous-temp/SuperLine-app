@@ -5,10 +5,12 @@ import android.content.Context
 import com.superline.app.net.SuperlineClient
 import com.superline.app.release.PublicRelease
 import com.superline.app.release.consentAllowsConnection
+import com.superline.core.mcp.wireString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -30,8 +32,12 @@ internal class InstallationAccount(
     val signedOut: Boolean get() = prefs.getBoolean("signed_out", false)
     /** Logging out leads to the first-run page (start, or sign in with a recovery code), which only open enrollment has. */
     val canSignOut: Boolean get() = openEnrollment
-    private val active = MutableStateFlow(!deletionPending && !signedOut && (!openEnrollment || prefs.getBoolean("active", false)))
+    private val awaitingRecoveryCode = MutableStateFlow(prefs.getBoolean("recovery_code_pending", false))
+    val recoveryCodePending = awaitingRecoveryCode.asStateFlow()
+    private val active = MutableStateFlow(!awaitingRecoveryCode.value && !deletionPending && !signedOut &&
+        (!openEnrollment || prefs.getBoolean("active", false)))
     val ready = active.asStateFlow()
+    private var recoveryReceipt: JsonObject? = null
 
     suspend fun connect(legalVersion: String?, consentChecked: Boolean, code: String? = null) {
         check(consentAllowsConnection(legalVersion, consentChecked, code != null, code.orEmpty()))
@@ -39,7 +45,26 @@ internal class InstallationAccount(
         val result = if (code == null) client.post("/app/v1/enroll", buildJsonObject {})
         else client.post("/app/v1/recover", buildJsonObject { put("recovery_code", code) })
         check(result["patient_id"]?.jsonPrimitive?.isString == true)
-        check(prefs.edit().putBoolean("active", true).commit())
+        if (code == null) activate()
+        else {
+            check(prefs.edit().putBoolean("recovery_code_pending", true).commit())
+            recoveryReceipt = result
+            awaitingRecoveryCode.value = true
+        }
+    }
+
+    // The recover retry can return just the account ID. Reading the current code never rotates it.
+    suspend fun recoveredRecoveryCode(): String = recoveryCodeFromReceipt(recoveryReceipt, ::recoveryCode)
+
+    fun acknowledgeRecoveryCode() {
+        check(awaitingRecoveryCode.value)
+        activate()
+        recoveryReceipt = null
+    }
+
+    private fun activate() {
+        check(prefs.edit().putBoolean("active", true).remove("recovery_code_pending").commit())
+        awaitingRecoveryCode.value = false
         active.value = true
     }
 
@@ -121,3 +146,7 @@ internal class InstallationAccount(
         error("Deletion is still pending")
     }
 }
+
+
+internal suspend fun recoveryCodeFromReceipt(receipt: JsonObject?, readCurrent: suspend () -> String): String =
+    receipt?.wireString("recovery_code")?.takeIf(String::isNotBlank) ?: readCurrent().also { check(it.isNotBlank()) }

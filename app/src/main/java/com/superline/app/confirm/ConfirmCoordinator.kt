@@ -14,6 +14,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
+// Leave one minute of the server upload decision window for submission.
+private const val LAB_WAIT_MS = 9 * 60_000L
+
 internal enum class TrialRecovery { None, Submitted, Unknown }
 internal enum class ConfirmChoice { Approve, Decline, Dismiss }
 
@@ -76,7 +79,7 @@ internal class ConfirmCoordinator(
     ): LabOutcome =
         queue.withLock {
             present(summary, previousAttempt = false, isActive = active, persistDecline = persistDecline,
-                canDismiss = true) { choice ->
+                canDismiss = true, decisionWaitMs = LAB_WAIT_MS) { choice ->
                 when (choice) {
                     ConfirmChoice.Approve -> LabOutcome.Written(commit())
                     ConfirmChoice.Decline -> LabOutcome.Declined
@@ -219,6 +222,7 @@ internal class ConfirmCoordinator(
         noinline isActive: () -> Boolean = enabled,
         noinline persistDecline: () -> Unit = {},
         canDismiss: Boolean = false,
+        decisionWaitMs: Long = waitMs,
         resolve: (ConfirmChoice?) -> T,
     ): T? {
         val parent = checkNotNull(currentCoroutineContext()[Job])
@@ -231,7 +235,7 @@ internal class ConfirmCoordinator(
             _pending.value = PendingConfirm(request.challenge, summary, previousAttempt, canDismiss = canDismiss)
         }
         return try {
-            val choice = withTimeoutOrNull(waitMs) { response.await() }
+            val choice = withTimeoutOrNull(decisionWaitMs) { response.await() }
             if (!enabled() || !isActive()) null else resolve(choice)
         } finally {
             synchronized(lock) {

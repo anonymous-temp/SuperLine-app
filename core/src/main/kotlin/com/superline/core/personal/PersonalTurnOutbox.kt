@@ -38,7 +38,10 @@ interface PersonalMemory {
     val available: Boolean get() = true
     suspend fun open(): String
     suspend fun remember(text: String, users: List<PersonalMessage>): String
-    suspend fun write(text: String, users: List<PersonalMessage>, requestId: String? = null): MemoryWrite =
+    suspend fun write(
+        text: String, users: List<PersonalMessage>, requestId: String? = null,
+        addressAs: String? = null, category: String? = null,
+    ): MemoryWrite =
         MemoryWrite(MemoryStage.Unknown, remember(text, users))
     suspend fun recall(query: String): String
     /** Forget the line the patient described. Stock memory has no such operation. */

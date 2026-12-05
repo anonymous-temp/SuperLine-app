@@ -35,6 +35,27 @@ class ConfirmCoordinatorTest {
     private val summary = ConfirmSummary("试验", listOf("逐条核对"), "同意核对")
     private val owner = Any()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun labsWaitNineMinutesWhileOtherCardsWaitTwo() = kotlinx.coroutines.test.runTest {
+        val coordinator = ConfirmCoordinator({ summary }, { _, _ -> null }, InMemoryConfirmJournal())
+        coordinator.foreground(owner, true)
+        val lab = async { coordinator.labs(summary) { error("No approval") } }
+        testScheduler.advanceTimeBy(120_001)
+        assertFalse(lab.isCompleted)
+        testScheduler.advanceTimeBy(419_998)
+        assertFalse(lab.isCompleted)
+        testScheduler.advanceTimeBy(2)
+        assertTrue(lab.isCompleted)
+        assertEquals(LabOutcome.TimedOut, lab.await())
+
+        val trial = async { coordinator.await(run, op) }
+        testScheduler.advanceTimeBy(119_999)
+        assertFalse(trial.isCompleted)
+        testScheduler.advanceTimeBy(2)
+        assertTrue(trial.isCompleted)
+        assertNull(coordinator.pending.value)
+    }
+
     @Test fun declineStaleDoubleTapAndBackgroundCannotMint() = runBlocking {
         val decisions = mutableListOf<Boolean>()
         val coordinator = coordinator(decisions)

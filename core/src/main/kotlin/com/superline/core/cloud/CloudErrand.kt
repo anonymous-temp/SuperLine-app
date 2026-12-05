@@ -16,6 +16,13 @@ object StepPlace {
     const val CLOUD = "cloud"
 }
 
+/** A lost or malformed response leaves the request id reserved until the server can answer. */
+sealed interface CloudStart {
+    data class Accepted(val id: String) : CloudStart
+    data object Refused : CloudStart
+    data object Unknown : CloudStart
+}
+
 /**
  * A cloud step as the person's app follows it (`GET /app/v1/errands/{id}`). [events] are the step titles the cloud phone
  * reported, in order; the server never says which executor ran it.

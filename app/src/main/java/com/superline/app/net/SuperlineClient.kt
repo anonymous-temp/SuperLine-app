@@ -292,13 +292,14 @@ class SuperlineClient(
 
     /** A new cloud step, or the one [requestId] already started; null when the server cannot take it on the cloud now. */
     internal suspend fun startErrand(requestId: String, goal: String, title: String): JsonObject? = try {
-        post("/app/v1/errands", buildJsonObject {
+        apiHttp.newCall(jsonPost("/app/v1/errands", buildJsonObject {
             put("request_id", requestId)
             put("goal", goal)
             put("title", title)
-        })
+        })).read(::jsonBody, readUploadError = false, readErrorCode = true)
     } catch (e: SuperlineHttpError) {
-        if (e.status in setOf(403, 404, 429, 503)) null else throw e
+        // A proxy can send the same HTTP status after the server has accepted the step.
+        if (e.errorCode == "cloud_unavailable") null else throw e
     }
 
     internal suspend fun errand(id: String, after: Long, status: String?, wait: Int): JsonObject {
@@ -358,7 +359,13 @@ class SuperlineClient(
     }
 
     internal suspend fun finishStep(id: String, body: JsonObject) {
-        post(stepPath(id, "/finish"), body)
+        try {
+            apiHttp.newCall(jsonPost(stepPath(id, "/finish"), body)).read({})
+        } catch (e: SuperlineHttpError) {
+            if (e.status != 409) throw e
+            // A conflict can be transient. Only an explicit stop settles an unacknowledged result.
+            if (stepControl(id, false, 0)["cancel"] != JsonPrimitive(true)) throw e
+        }
     }
 
     private fun errandPath(id: String, suffix: String): String {
@@ -528,6 +535,7 @@ class SuperlineClient(
         consume: (Response) -> T,
         readUploadError: Boolean,
         readReason: Boolean = false,
+        readErrorCode: Boolean = false,
     ): T = suspendCancellableCoroutine { result ->
         result.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
@@ -536,7 +544,7 @@ class SuperlineClient(
                 val value = runCatching {
                     response.use {
                         if (!it.isSuccessful) {
-                            val error = if (readUploadError || readReason) runCatching { jsonBody(it) }.getOrNull() else null
+                            val error = if (readUploadError || readReason || readErrorCode) runCatching { jsonBody(it) }.getOrNull() else null
                             val message = if (readUploadError) {
                                 (error?.get("message") as? JsonPrimitive)?.stringOrNull()?.takeIf(String::isNotBlank)
                             } else null
@@ -545,7 +553,10 @@ class SuperlineClient(
                                 (error?.get("reason") as? JsonPrimitive)?.stringOrNull()?.takeIf { r -> REASON.matches(r) }
                             } else null
                             val retryAfter = it.header("Retry-After")?.trim()?.toIntOrNull()?.takeIf { s -> s in 1..86_400 }
-                            throw SuperlineHttpError(it.code, message, reason, retryAfter)
+                            val code = if (readErrorCode) {
+                                ((error?.get("error") as? JsonObject)?.get("code") as? JsonPrimitive)?.stringOrNull()
+                            } else null
+                            throw SuperlineHttpError(it.code, message, reason, retryAfter, code)
                         }
                         consume(it)
                     }
@@ -681,6 +692,7 @@ class SuperlineHttpError(
     /** superline: The server's stable refusal reason, read only on account calls (sign-in by mobile number). */
     internal val reason: String? = null,
     internal val retryAfterSeconds: Int? = null,
+    internal val errorCode: String? = null,
 ) : IOException("SuperLine request failed")
 
 /** A pool that closes each connection once its exchange ends, for calls that must not retry on a stale socket. */

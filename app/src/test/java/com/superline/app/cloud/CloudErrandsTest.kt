@@ -9,6 +9,7 @@ import com.superline.app.bootstrap.loopbackUrl
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
 import com.superline.core.cloud.CloudErrandView
+import com.superline.core.cloud.CloudStart
 import com.wangzan101.mika.chat.ui.ExchangeStatus
 import com.wangzan101.mika.chat.ui.StepState
 import com.wangzan101.mika.core.agent.GateReason
@@ -77,7 +78,7 @@ class CloudErrandsTest {
             ),
         )
         val cloud = CloudErrands(api, { true }, backgroundScope, pause = {})
-        assertEquals(id, cloud.start("task-0001", "在美团外卖上找评分高的烤串店", "找烤串店"))
+        assertEquals(CloudStart.Accepted(id), cloud.start("task-0001", "在美团外卖上找评分高的烤串店", "找烤串店"))
         runCurrent()
         val view = checkNotNull(cloud.view(id))
         assertEquals("completed", view.status)
@@ -88,18 +89,18 @@ class CloudErrandsTest {
     }
 
     @Test fun whenTheCloudCannotTakeTheStepItRunsOnThisPhone() = runTest {
-        assertNull(CloudErrands(FakeApi(), { false }, backgroundScope).start("task-0001", "找烤串店", "找烤串店"))
-        assertNull(CloudErrands(FakeApi(starts = mutableListOf({ null })), { true }, backgroundScope).start("task-0001", "x", "x"))
+        assertEquals(CloudStart.Refused, CloudErrands(FakeApi(), { false }, backgroundScope).start("task-0001", "找烤串店", "找烤串店"))
+        assertEquals(CloudStart.Refused, CloudErrands(FakeApi(starts = mutableListOf({ null })), { true }, backgroundScope).start("task-0001", "x", "x"))
         val down = FakeApi(starts = mutableListOf({ throw IOException("down") }, { throw IOException("down") }))
-        assertNull(CloudErrands(down, { true }, backgroundScope).start("task-0001", "x", "x"))
+        assertEquals(CloudStart.Unknown, CloudErrands(down, { true }, backgroundScope).start("task-0001", "x", "x"))
         // A lost reply is asked once more with the same request id; the server answers with the same step.
         val lost = FakeApi(starts = mutableListOf({ throw IOException("lost") }, { reading("queued", extra = ""","queue_position":1""") }),
             reads = mutableListOf({ reading("cancelled") }))
         val cloud = CloudErrands(lost, { true }, backgroundScope, pause = {})
-        assertEquals(id, cloud.start("task-0001", "x", "x"))
+        assertEquals(CloudStart.Accepted(id), cloud.start("task-0001", "x", "x"))
         assertEquals("云手机正忙，前面还有 1 件，轮到就开始", checkNotNull(cloud.view(id)).progressLine())
         val malformed = FakeApi(starts = mutableListOf({ Json.parseToJsonElement("""{"errand":{"id":"bad"}}""").jsonObject }))
-        assertNull(CloudErrands(malformed, { true }, backgroundScope).start("task-0001", "x", "x"))
+        assertEquals(CloudStart.Unknown, CloudErrands(malformed, { true }, backgroundScope).start("task-0001", "x", "x"))
     }
 
     @Test fun aStepThatIsGoneOrStoppedEnds() = runTest {
@@ -201,6 +202,10 @@ class CloudErrandsTest {
             val started = server.takeRequest()
             assertEquals("/app/v1/errands", started.path)
             assertEquals(setOf("request_id", "goal", "title"), Json.parseToJsonElement(started.body.readUtf8()).jsonObject.keys)
+            server.enqueue(MockResponse().setResponseCode(503).setBody("Upstream unavailable"))
+            assertThrows(SuperlineHttpError::class.java) {
+                runBlocking { client.startErrand("task-0001", "goal", "title") }
+            }
             assertThrows(IllegalArgumentException::class.java) { runBlocking { client.errandFrame("../x", 0, 0) } }
         }
     }

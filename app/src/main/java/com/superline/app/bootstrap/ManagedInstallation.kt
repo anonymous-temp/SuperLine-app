@@ -317,6 +317,9 @@ class ManagedInstallation(private val app: MikaApp) {
 
     private val managedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO +
         com.superline.app.diag.CrashReports.handler("managed"))
+    internal val composerIdeas = client?.let { api ->
+        com.superline.app.composer.ComposerIdeas { api.get("/app/v1/ideas") }
+    }
     private var cardCache: com.superline.app.cards.CardRepository? = null
 
     // superline: Cloud errands (docs/design/cloud-local-phones.md): the person's side (offered by the server's bootstrap to
@@ -362,25 +365,37 @@ class ManagedInstallation(private val app: MikaApp) {
         return prefs.edit().putBoolean("inbox_permission_requested", true).commit()
     }
 
+    private val reminderMutationPrefix = "reminder_mutation:"
     private val reminders = com.superline.app.reminders.ManagedReminders(
         recorded = { prefs.getBoolean(it, false) },
         record = { check(prefs.edit().putBoolean(it, true).commit()) },
         enqueue = { com.wangzan101.mika.task.TriggerRuntime.scheduleManagedReminder(app, it) },
         ownsNative = { com.wangzan101.mika.task.TriggerRuntime.ownsManagedReminder(app, it) },
+        saveMutation = { change ->
+            check(prefs.edit().putString(reminderMutationPrefix + change.id, Json.encodeToString(change)).commit())
+        },
+        pendingMutations = { owner ->
+            prefs.all.filterKeys { it.startsWith("${reminderMutationPrefix}sl-reminder-$owner-") }.values
+                .mapNotNull { (it as? String)?.let { encoded ->
+                    runCatching { Json.decodeFromString<com.superline.app.reminders.ReminderMutation>(encoded) }.getOrNull()
+                } }
+        },
+        completeMutation = { check(prefs.edit().remove(reminderMutationPrefix + it).commit()) },
+        applyMutation = { com.wangzan101.mika.task.TriggerRuntime.applyManagedReminderChange(app, it) },
     )
 
     internal suspend fun scheduleReminder(name: String, result: com.wangzan101.mika.core.cap.mcp.McpResult) {
-        // A changed or cancelled reminder: the server's list is the truth, so this phone's alarms are matched to it
-        // now. Waiting for the half-hourly pass would let the old time ring.
-        if (com.superline.app.reminders.changesReminders(name, result)) {
-            recoverScheduledReminders(force = true)
-            return
-        }
-        if (name != "reminder_set") return
         val session = medicalSession() ?: return
         val owner = memoryOwner() ?: return
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (isMedicalSession(session)) reminders.accept(owner, name, result)
+        if (com.superline.app.reminders.changesReminders(name, result)) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                if (isMedicalSession(session) && memoryOwner() == owner) reminders.accept(owner, name, result)
+            }
+            recoverScheduledReminders(force = true)
+        } else if (name == "reminder_set") {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (isMedicalSession(session) && memoryOwner() == owner) reminders.accept(owner, name, result)
+            }
         }
     }
 
@@ -393,6 +408,8 @@ class ManagedInstallation(private val app: MikaApp) {
         fun current() = isMedicalSession(session) && memoryOwner() == owner
         try {
             reminderRefresh.run(owner, session, ::current, force) {
+                reminders.retryMutations(owner)
+                val revision = reminders.revision()
                 val startedAt = System.currentTimeMillis()
                 val payload = try {
                     api.upcomingReminders()
@@ -409,7 +426,9 @@ class ManagedInstallation(private val app: MikaApp) {
                     return@run
                 }
                 val upcoming = com.superline.app.reminders.upcomingReminderPlans(owner, payload)
-                if (current()) com.wangzan101.mika.task.TriggerRuntime.reconcileManagedReminders(app, owner, startedAt, upcoming)
+                reminders.reconcileIfUnchanged(revision) {
+                    if (current()) com.wangzan101.mika.task.TriggerRuntime.reconcileManagedReminders(app, owner, startedAt, upcoming)
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
