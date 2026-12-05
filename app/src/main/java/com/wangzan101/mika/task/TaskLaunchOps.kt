@@ -155,7 +155,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             r.run.miniappFeed = miniappFeed
             r.run.feedTitle = feedTitle(miniappScope, newGoal)
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(r.run.key))?.let {
-                center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
+                center.store.save(it.copy(triggerWindowKey = triggerKey, userText = r.run.triggerCondition))
             }
             r.run.mcpExternalId = mcpExternalId
             r.run.workflowAttemptId = workflowAttemptId
@@ -190,7 +190,7 @@ internal fun TaskService.startNew(rawGoal: String, requestedConversation: String
             run.miniappFeed = miniappFeed
             run.feedTitle = feedTitle(miniappScope, newGoal)
             if (triggerKey != null) center.store.get(com.wangzan101.mika.core.run.RunId(run.key))?.let {
-                center.store.save(it.copy(triggerWindowKey = triggerKey, userText = triggerCondition))
+                center.store.save(it.copy(triggerWindowKey = triggerKey, userText = run.triggerCondition))
             }
             run.mcpExternalId = mcpExternalId
             run.workflowAttemptId = workflowAttemptId

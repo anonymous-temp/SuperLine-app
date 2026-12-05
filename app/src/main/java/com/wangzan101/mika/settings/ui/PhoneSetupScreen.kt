@@ -459,7 +459,8 @@ fun PhoneSetupContent(
                                 }
                             }
                         }
-                        FooterNote(if (view.phase == SetupPhase.Success) PhoneSetupCopy.successNote(view.restart) else PhoneSetupCopy.INTRO_SHORT.takeUnless { medicalSetup }.orEmpty())
+                        if (view.phase == SetupPhase.Success) FooterNote(PhoneSetupCopy.successNote(view.restart))
+                        else if (!medicalSetup) FooterNote(PhoneSetupCopy.INTRO_SHORT)
                     }
                 }
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {

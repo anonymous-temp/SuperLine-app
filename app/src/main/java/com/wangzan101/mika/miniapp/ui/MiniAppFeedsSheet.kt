@@ -131,7 +131,7 @@ fun MiniAppFeedsSheet(appId: String, onDismiss: () -> Unit) {
             ListRow(
                 null, f.title, subtitle = describe(f, apps.map { v.labels[it] ?: it }), first = i == 0,
                 detail = detail, detailColor = detailColor,
-                onClick = if (notification && !busy) ({ picking = f }) else null,
+                onClick = { picking = f }.takeIf { notification && !busy },
                 modifier = Modifier.testTag("miniapp-feed-${f.id}"),
             ) {
                 when (feedControl(notification, enabled, v.authorized)) {

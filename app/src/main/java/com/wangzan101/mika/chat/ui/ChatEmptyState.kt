@@ -98,7 +98,7 @@ internal fun EmptyState(
                 val enter = remember(all) { Animatable(if (reduceMotion) 1f else 0f) }
                 LaunchedEffect(all) { enter.animateTo(1f, tween(520)) }
                 AppNebula(
-                    all.apps, all.promos.takeIf { com.superline.app.Product.UPSTREAM_PROMOS }.orEmpty(), paused = typing, reduceMotion = reduceMotion,
+                    all.apps, all.promos, paused = typing, reduceMotion = reduceMotion,
                     onShow = { idea, promo, tint -> linked = Linked(idea, promo) },
                     onTap = { app -> app.idea?.let { onPick(it.task) } },
                     modifier = Modifier.fillMaxSize().graphicsLayer {

@@ -458,7 +458,7 @@ fun DiscordSettingsScreen(
                     icon = MikaIcons.Message,
                     title = stringResource(if (sendingTest) R.string.discord_sending_test else R.string.discord_send_test),
                     first = true,
-                    onClick = if (!sendingTest && bound.enabled) ({
+                    onClick = {
                         sendingTest = true
                         val testText = context.getString(R.string.discord_test_message)
                         scope.launch {
@@ -475,7 +475,7 @@ fun DiscordSettingsScreen(
                                 sendingTest = false
                             }
                         }
-                    }) else null,
+                    }.takeIf { !sendingTest && bound.enabled },
                 )
                 ListRow(
                     icon = MikaIcons.Refresh,

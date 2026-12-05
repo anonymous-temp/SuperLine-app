@@ -241,9 +241,9 @@ fun ChatScreen(
     // 面板开着时选照片会把首页的草稿提升成对话(id 从 null 变成新值),所以不跟对话 id 绑;换对话时用户本来就会先关掉
     var showPlus by rememberSaveable { mutableStateOf(false) }
     var showMainModel by rememberSaveable(ui.conversationId) { mutableStateOf(false) }
-    // superline: The managed build names no model anywhere and has no model picker: neither the 「＋」 panel's 换模型 row
-    // nor the per-conversation chip beside 「＋」 is drawn (an unavailable MainModelUi hides both).
-    val shownMainModel = if (com.superline.app.bootstrap.ManagedInstallation.enabled) MainModelUi() else ui.mainModel
+    // superline: Managed routing owns the model and reasoning effort.
+    val managed = com.superline.app.bootstrap.ManagedInstallation.enabled
+    val shownMainModel = if (managed) MainModelUi() else ui.mainModel
     var showThinking by rememberSaveable(ui.conversationId) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -657,7 +657,7 @@ fun ChatScreen(
         )
 
         // superline: No model picker in the managed build (the chip that opens it is not drawn either).
-        if (showMainModel && !com.superline.app.bootstrap.ManagedInstallation.enabled) {
+        if (showMainModel && !managed) {
             MainModelSheet(
                 ui = ui.mainModel,
                 onPick = vm::chooseMainModel,
@@ -665,7 +665,7 @@ fun ChatScreen(
                 onDismiss = { showMainModel = false },
             )
         }
-        if (showThinking) {
+        if (showThinking && !managed) {
             ThinkingLevelDialog(ui = ui.mainModel, onPick = vm::chooseReasoningEffort, onDismiss = { showThinking = false })
         }
         if (showPlus) {

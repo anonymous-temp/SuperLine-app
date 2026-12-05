@@ -102,9 +102,9 @@ class PatientCopyScanTest {
         assertTrue("设置手机操作" in medical && "手机已连好" in medical)
     }
 
-    @Test fun exampleTitlesMatchTheirTexts() {
-        val emptyChat = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/chat/ui/ChatEmptyState.kt").readText()
-        assertTrue("featured?.takeIf { com.superline.app.Product.UPSTREAM_PROMOS" in emptyChat)
+    @Test fun emptyChatExcludesUpstreamPromotions() {
+        val emptyChat = projectRoot().resolve("app/src/main/java/com/wangzan101/mika/chat/ui/EmptyIdeas.kt").readText()
+        assertTrue("ChatCopy.promos.takeIf { com.superline.app.Product.UPSTREAM_PROMOS" in emptyChat)
     }
 
     private val isoDate = Regex("""\d{4}-\d{2}-\d{2}""")

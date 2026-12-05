@@ -2,7 +2,6 @@ package com.wangzan101.mika.task.ui
 
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.trPlural
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import android.content.ActivityNotFoundException
 import android.graphics.BitmapFactory

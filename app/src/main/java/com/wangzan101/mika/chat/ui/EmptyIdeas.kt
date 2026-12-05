@@ -97,7 +97,8 @@ internal fun loadEmptyIdeas(context: Context, random: Random): EmptyIdeas {
 
     // 推广:网页那条用 GitHub 标志当星云里的一个点;关注博主看小红书(海外是 X);群聊看微信;分享没有对应的点
     val zh = uiLocale().language == "zh"
-    val promos = ChatCopy.promos.mapIndexedNotNull { i, p ->
+    // superline: Suppress upstream promotions before building their tiles or actions.
+    val promos = ChatCopy.promos.takeIf { com.superline.app.Product.UPSTREAM_PROMOS }.orEmpty().mapIndexedNotNull { i, p ->
         val task = RecommendedTask("promo-$i", p.title, p.prompt)
         val (key, icon) = when (p.kind) {
             ChatCopy.ExampleKind.Web -> "site:github" to siteTile(context, R.drawable.ic_site_github)

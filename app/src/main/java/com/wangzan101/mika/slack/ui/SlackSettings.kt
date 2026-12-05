@@ -506,7 +506,7 @@ fun SlackSettingsScreen(
                     icon = MikaIcons.Message,
                     title = stringResource(if (sendingTest) R.string.slack_sending_test else R.string.slack_send_test),
                     first = true,
-                    onClick = if (!sendingTest && bound.enabled) ({
+                    onClick = {
                         sendingTest = true
                         val testText = context.getString(R.string.slack_test_message)
                         scope.launch {
@@ -523,7 +523,7 @@ fun SlackSettingsScreen(
                                 sendingTest = false
                             }
                         }
-                    }) else null,
+                    }.takeIf { !sendingTest && bound.enabled },
                 )
                 ListRow(
                     icon = MikaIcons.Refresh,

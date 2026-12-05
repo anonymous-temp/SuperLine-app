@@ -1,4 +1,5 @@
 package com.wangzan101.mika.chat.ui
+import com.superline.core.mcp.safeConfirmationText
 import com.wangzan101.mika.core.miniapp.PageValues
 import com.wangzan101.mika.chat.RetryAttachmentStatus
 import com.wangzan101.mika.chat.CurrentChat
@@ -442,12 +443,16 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
         }
     }
 
+    // superline: Keep the shown draft, saved edit and resubmitted task in sync with token redaction.
+    private fun editedGoal(parts: EditableMessageParts, ui: ChatUi): String =
+        safeConfirmationText(parts.compose(ui.input, ui.quote))
+
     fun hasPendingEditChanges(): Boolean {
         val ui = _ui.value
         val editing = ui.editing ?: return false
         val parts = EditableMessageParts.parse(editing.originalGoal)
         if (!parts.canSave(ui.input)) return false
-        return parts.compose(ui.input, ui.quote) != editing.originalGoal
+        return editedGoal(parts, ui) != editing.originalGoal
     }
 
     fun saveEditOnly(): Boolean {
@@ -458,7 +463,7 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
         if (editing.turnIndex !in ui.exchanges.indices) return false
         val parts = EditableMessageParts.parse(editing.originalGoal)
         if (!parts.canSave(ui.input)) return false
-        val newGoal = parts.compose(ui.input, ui.quote)
+        val newGoal = editedGoal(parts, ui)
         val changed = newGoal != editing.originalGoal
         if (changed && !store.editTurnUserText(id, editing.turnIndex, newGoal)) {
             return false
@@ -496,7 +501,7 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
         val current = ui.exchanges.getOrNull(editing.turnIndex) ?: return false
         val parts = EditableMessageParts.parse(editing.originalGoal)
         if (!parts.canSave(ui.input)) return false
-        val newGoal = parts.compose(ui.input, ui.quote)
+        val newGoal = editedGoal(parts, ui)
         val history = if (newGoal != editing.originalGoal) (current.editHistory + editing.originalGoal).takeLast(ConversationStore.MAX_EDIT_HISTORY)
             else current.editHistory
         return resend(editing.turnIndex, newGoal, history, check) { editing.stashedDraft.applyTo(it) }
