@@ -384,14 +384,9 @@ class TaskGateTest {
         assertEquals(10, TaskGate.UNATTENDED_RESUME_TIMEOUT_MS / 60_000)
     }
 
-    @Test
-    fun movedAwayMeansOnMainAndNotOnAgentDisplay() {
-        assertTrue(DeviceStateWatcher.isMovedAway(agentTop = 5, mainTop = 7, taskId = 7))
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = 7, mainTop = 3, taskId = 7))
-        // Agent 自己关掉了 App:不在任何屏最上面,不算被拿走
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = -1, mainTop = 3, taskId = 7))
-        assertFalse(DeviceStateWatcher.isMovedAway(agentTop = -1, mainTop = -1, taskId = -1))
-    }
+    // superline: DeviceStateWatcher.taskMovedAway takes the caller's own "in use on the main display" check
+    // (PhoneRuntime asks the shell where the task is and whether the app is visible there), so upstream's
+    // top-task helper and its test are not carried.
 
     @Test
     fun continueTappedRightAsPauseIsShownIsNotLost() = runTest {
