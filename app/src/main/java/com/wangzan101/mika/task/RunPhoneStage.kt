@@ -83,6 +83,10 @@ internal suspend fun TaskRun.assemblePhone(a: RunAssembly): RunPhone {
         canShareAudio = true,
         canShareImage = true,
         canShareVideo = true,
+        // superline: Use the app's existing audio settings permission without acquiring the phone screen.
+        volumeControl = { action ->
+            withContext(Dispatchers.IO) { com.wangzan101.mika.cap.phone.shell.SystemVolume.apply(service, action) }
+        },
         calendarBulkWriter = { events ->
             withContext(Dispatchers.IO) { CalendarBulkWriter.insert(service, events) }
         },

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.os.RemoteException
 import android.util.Log
 import android.widget.Toast
+import com.superline.app.cloud.isCloudErrandConversation
 import com.superline.core.mcp.safeConfirmationText
 import com.wangzan101.mika.R
 import com.wangzan101.mika.chat.ConversationStore
@@ -59,6 +60,14 @@ internal fun TaskService.finishRejectedStart(triggerKey: String?, mcpExternalId:
             it, TaskState.Failed(reason, FailKind.Environment), emptyList(),
         )
     }
+}
+
+// superline: Only the cloud executor requests this, never a normal delegated or unattended task.
+internal fun TaskService.prepareForCloudErrand() {
+    keepForeground()
+    val (active, removed) = center.preemptForCloud(::isCloudErrandConversation)
+    removed.forEach { cancelQueued(it, drain = false) }
+    active.forEach { it.cancel() }
 }
 
 internal fun TaskService.begin(newGoal: String, requestedConversation: String?,
@@ -393,5 +402,20 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
         onRunEnded(run, store)
     }
     // 收尾前被取消(服务退出)、放出来还没跑就被停掉时,替它拿着的屏幕锁没交出去也没放开:这里放开
-    run.job?.invokeOnCompletion { waitingLockWatcher.cancel(); cpu.close(); run.wakeHandoff?.release(); run.wakeHandoff = null }
+    run.job?.invokeOnCompletion { cause ->
+        waitingLockWatcher.cancel()
+        cpu.close()
+        run.wakeHandoff?.release()
+        run.wakeHandoff = null
+        // superline: A stop during executor setup can cancel the job before its normal teardown runs.
+        if (cause is CancellationException && run.stopPressed && inExecutorMode()) scope.launch {
+            if (center.byKey(run.key) !== run) return@launch
+            try {
+                if (run.state.value !is TaskState.Terminal) cancelQueued(run, drain = false)
+                center.markDelivered(run)
+            } finally {
+                onRunEnded(run, store)
+            }
+        }
+    }
 }

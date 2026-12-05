@@ -19,6 +19,7 @@ import com.superline.core.personal.PersonalToolRegistry
 import com.superline.core.personal.RealtimeCallRecord
 import com.superline.core.personal.RealtimeCallTurns
 import com.superline.core.personal.ToolReplay
+import com.superline.core.personal.PHONE_TASK_RULES
 import com.wangzan101.mika.core.model.TokenEstimate
 import com.wangzan101.mika.core.model.*
 import kotlinx.coroutines.*
@@ -61,8 +62,8 @@ data class PersonalMessage(
     // superline: Keep ordered tool attachments separate from text and replay.
     val cardIds: List<String> = emptyList(),
     // superline: The tool calls that followed this message in its turn, in order and cut short: the calls of the turn
-    // on the patient message that opened it, the calls of an act-check on the reply it acted on. They are replayed to the
-    // model in later turns and kept out of the chat bubble, the turn outbox and memory.
+    // on the patient message that opened it, including act-check calls. Older turns may have them on an assistant reply.
+    // They are replayed to the model in later turns and kept out of chat bubbles, the turn outbox and memory.
     val toolCalls: List<PersonalToolRecord> = emptyList(),
     // superline: Deliver a call reply only to the utterance batch that produced it.
     val replyTo: Set<String> = emptySet(),
@@ -647,7 +648,7 @@ class PersonalAgent(
                 }
                 // The model's text is published as written. Only machine formats are removed.
                 fun visible(raw: String) = stripReplyMetadata(if (promptContext != null || toolRegistry != null) CardMarkers.strip(raw) else raw).trim()
-                fun finish(raw: String): PersonalMessage {
+                fun finish(raw: String) {
                     val text = visible(raw)
                     if (text.isBlank() && cards.isEmpty()) throw PersonalSystemException("empty_reply", "模型没有返回可显示的回复，请再试一次。")
                     if (firstTextMs == null && text.isNotEmpty()) firstTextMs = elapsed()
@@ -660,11 +661,9 @@ class PersonalAgent(
                         else completePersonalTurn(it, batch, answer, owner, requireServerTime = promptContext != null, memoryEdit = memoryEdit)
                     }
                     completed = true
-                    return answer
                 }
-                // superline: A turn's calls are recorded on the message they followed: the patient's, or the reply
-                // an act-check acted on.
-                var holder = followup?.let { task ->
+                // superline: Record act-check calls on the patient message, just like calls made on the first pass.
+                val holder = followup?.let { task ->
                     snapshot.messages.lastOrNull { it.taskId == task.id && it.role == "assistant" }?.id
                 } ?: latestPatient.id
                 suspend fun dispatch(reply: ModelReply, calls: List<Part.ToolCall>) {
@@ -701,9 +700,8 @@ class PersonalAgent(
                         history += Message(Role.Tool, listOf(result), Author.Mika)
                     }
                 }
-                // superline: The reply is out and no tool was called. One more step, never shown, puts the choice to
-                // the model under a required tool call: make the call its own words announced, or no_action. Code
-                // reads no words here, and whatever happens in this step the reply stays as it was said.
+                // superline: The first reply is still private. The model decides whether to make the call its
+                // own words announced or return no_action.
                 suspend fun checkAction(prompt: String): ModelReply? {
                     actChecked = true
                     val asked = history + Message(Role.User, listOf(Part.Text(ACT_CHECK)), Author.Mika)
@@ -746,6 +744,10 @@ class PersonalAgent(
                         serverTime = promptContext.serverTime()
                         system(snapshot, memory, latestPatient, timePrompt()) + continuation
                     }) + if (lastRound) LAST_ROUND else ""
+                    // superline: On a round eligible for an act-check the words still stream as the preview, so a plain
+                    // answer is not slower to appear; the message is stored only after the check, and the preview is
+                    // withdrawn if the check acts instead.
+                    val checkBeforePublishing = followup == null && actCheck && toolCount.get() == 0
                     suspend fun generate() = if (promptContext != null && client is StreamingChatModel) {
                         client.completeStreaming(prompt, history, offered) { cumulative ->
                             val shown = stripReplyMetadata(CardMarkers.strip(safeConfirmationText(cumulative), streaming = true))
@@ -779,35 +781,30 @@ class PersonalAgent(
                     val raw = reply.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
                     if (raw.isNotBlank()) said = raw
                     history += Message(Role.Assistant, reply.parts, Author.Mika)
-                    when {
-                        calls.isNotEmpty() -> dispatch(reply, calls)
-                        completed -> {
-                            // superline: After an act-check acted, the closing words are a second message. The first is never edited.
-                            val text = visible(raw)
-                            if (text.isNotBlank() || cards.isNotEmpty()) store.update { s ->
-                                s.copy(messages = s.messages + entry("assistant", text, serverTime = serverTime).copy(cardIds = cards.toList()))
-                            }
+                    if (calls.isNotEmpty()) {
+                        dispatch(reply, calls)
+                    } else {
+                        val candidate = raw.ifBlank { said }.ifBlank { if (lastRound || acted) UNFINISHED else "" }
+                        val action = if (checkBeforePublishing && (visible(candidate).isNotBlank() || cards.isNotEmpty())) {
+                            checkAction(prompt)
+                        } else null
+                        if (action == null) {
+                            finish(candidate)
+                            _preview.value = ""
                             ended = true
-                        }
-                        else -> {
-                            val answer = finish(raw.ifBlank { said }.ifBlank { if (lastRound) UNFINISHED else "" })
-                            val action = if (followup == null && actCheck && toolCount.get() == 0) {
-                                _preview.value = ""
-                                checkAction(prompt)
-                            } else null
-                            if (action == null) ended = true else {
-                                acted = true
-                                holder = answer.id
-                                history += Message(Role.Assistant, action.parts, Author.Mika)
-                                dispatch(action, action.parts.filterIsInstance<Part.ToolCall>())
-                            }
+                        } else {
+                            acted = true
+                            // superline: The tentative reply is only in model history for this turn; its preview goes.
+                            _preview.value = ""
+                            said = ""
+                            history += Message(Role.Assistant, action.parts, Author.Mika)
+                            dispatch(action, action.parts.filterIsInstance<Part.ToolCall>())
                         }
                     }
                 }
                 if (!ended) throw PersonalSystemException("too_many_actions", "这次要办的事太多，我先停一下。已经开始的事还在办。")
             }
         } catch (e: TimeoutCancellationException) {
-            // superline: The reply is already out and nothing was started after it: a slow act-check adds nothing.
             if (completed && !acted) return
             if (followup == null && promptContext != null && !actionAttempted && !completed) restoreDraft(waiting, attemptedIds)
             store.update { it.copy(messages = it.messages + entry("assistant", "这次回得太慢，断了。接着说就行，刚才的事不会重做。",
@@ -1123,6 +1120,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             // read every travel mode and each one's alternatives (44-50 model calls, about 8 minutes). The page that
             // answers the question ends the task; more is for the person to ask for.
             append("这件事是用户在聊天里交给我的，我在手机上把它办完。只办用户要的这件事：页面上已经能回答，就回答并结束，不逐个翻看别的选项，也不顺带收集没问的信息，除非用户要比较或要全部。要在服务端办的事（记录、预约、提醒等）我回到聊天里再办，这里不做，也不算进完成条件。")
+            append("\n").append(PHONE_TASK_RULES)
             if (original.trim() != goal.trim()) append("\n用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n").append(original)
         }
 

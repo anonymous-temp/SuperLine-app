@@ -1,0 +1,1 @@
+Read or adjust the phone volume directly. Choose media, ring, alarm or call. Use get for the current, minimum and maximum levels, raise or lower for one step, or set with an exact level. Report the actual level returned. If Do Not Disturb prevents adjusting ring volume, tell the user.

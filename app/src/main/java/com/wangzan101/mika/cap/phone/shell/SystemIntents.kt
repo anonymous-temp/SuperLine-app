@@ -36,6 +36,8 @@ object SystemIntents {
     data class Spec(val action: String, val data: String? = null, val type: String? = null, val extras: Map<String, Any> = emptyMap())
 
     fun spec(a: SystemAction): Spec = when (a) {
+        // superline: Volume is handled by AudioManager, not by a shell intent.
+        is SystemAction.Volume -> error("volume does not use an intent")
         is SystemAction.SetAlarm -> Spec(AlarmClock.ACTION_SET_ALARM, extras = buildMap {
             put(AlarmClock.EXTRA_HOUR, a.hour)
             put(AlarmClock.EXTRA_MINUTES, a.minute)

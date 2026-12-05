@@ -10,6 +10,9 @@ import com.wangzan101.mika.core.screen.uistate.ActionResult
 import com.wangzan101.mika.core.screen.uistate.ScreenPort
 import com.wangzan101.mika.core.screen.uistate.SystemAction
 import com.wangzan101.mika.core.screen.uistate.SystemActionResult
+import com.wangzan101.mika.core.screen.uistate.VolumeOperation
+import com.wangzan101.mika.core.screen.uistate.VolumeReading
+import com.wangzan101.mika.core.screen.uistate.VolumeStream
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -30,6 +33,7 @@ class SystemActionToolsTest {
         LocalDateTime.now(zone).withHour(h).withMinute(m).withSecond(0).withNano(0).plusDays(plusDays).atZone(zone).toInstant().toEpochMilli()
 
     private class SystemScreen(var answer: (SystemAction) -> SystemActionResult) : ScreenPort by FakeScreen() {
+        override val hasVolumeControl = true
         val asked = mutableListOf<SystemAction>()
         val bulkAsked = mutableListOf<List<SystemAction.AddCalendarEvent>>()
         var bulkAnswer: (List<SystemAction.AddCalendarEvent>) -> SystemActionResult = {
@@ -44,6 +48,46 @@ class SystemActionToolsTest {
 
     private fun call(name: String, args: String) = Part.ToolCall("c", name, args)
     private fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
+
+    @Test fun volumeRejectsInvalidArgumentsBeforeApplyingAnAction() = runTest {
+        val screen = SystemScreen { SystemActionResult(ActionResult.Ok()) }
+        val dispatcher = toolDispatcher(screen)
+        for (args in listOf(
+            """{"stream":"system","operation":"get"}""",
+            """{"stream":"alarm","operation":"mute"}""",
+            """{"stream":"ring","operation":"set"}""",
+            """{"stream":"media","operation":"set","level":-1}""",
+            """{"stream":"media","operation":"set","level":2.5}""",
+            """{"stream":"call","operation":"raise","level":3}""",
+        )) {
+            assertEquals("invalid_arguments", dispatcher.execute(call("phone_volume", args)).content.s("error"))
+        }
+        assertTrue(screen.asked.isEmpty())
+    }
+
+    @Test fun volumeReportsActualLevelsAndExplainsAnUnchangedSetting() = runTest {
+        val screen = SystemScreen { SystemActionResult(ActionResult.Ok(), volume = VolumeReading(4, 7, 0, 15)) }
+        val dispatcher = toolDispatcher(screen)
+        val raised = dispatcher.execute(call("phone_volume", """{"stream":"media","operation":"raise"}""")).content
+        assertEquals(SystemAction.Volume(VolumeStream.Media, VolumeOperation.Raise), screen.asked.last())
+        assertEquals("7", raised.s("level"))
+        assertEquals("15", raised.s("max"))
+        assertEquals("媒体音量调到了 7 档，最高 15 档。", raised.s("message"))
+
+        screen.answer = { SystemActionResult(ActionResult.Ok(), volume = VolumeReading(4, 4, 1, 5)) }
+        val read = dispatcher.execute(call("phone_volume", """{"stream":"call","operation":"get"}""")).content
+        assertEquals(SystemAction.Volume(VolumeStream.Call, VolumeOperation.Get), screen.asked.last())
+        assertEquals("通话音量现在是 4 档，最高 5 档。", read.s("message"))
+        val unchanged = dispatcher.execute(call("phone_volume", """{"stream":"alarm","operation":"set","level":4}""")).content
+        assertEquals(SystemAction.Volume(VolumeStream.Alarm, VolumeOperation.Set, 4), screen.asked.last())
+        assertEquals("闹钟音量还是 4 档，最高 5 档。", unchanged.s("message"))
+
+        screen.answer = { SystemActionResult(ActionResult.Failed("volume_dnd", "手机开着勿扰模式，这会儿调不了铃声。")) }
+        val blocked = dispatcher.execute(call("phone_volume", """{"stream":"ring","operation":"lower"}""")).content
+        assertEquals("false", blocked.s("ok"))
+        assertEquals("volume_dnd", blocked.s("error"))
+        assertEquals("手机开着勿扰模式，这会儿调不了铃声。", blocked.s("message"))
+    }
 
     @Test fun r5DatedAlarmsNeverTurnIntoNextOccurrenceOrWeeklyRepeats() = runTest {
         val screen = SystemScreen { SystemActionResult(ActionResult.Ok()) }

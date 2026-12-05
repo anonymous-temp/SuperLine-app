@@ -16,6 +16,7 @@ import com.wangzan101.mika.cap.phone.a11y.AndroidScreen.Companion.SYSTEM_ACTION_
 import com.wangzan101.mika.cap.phone.a11y.AndroidScreen.TargetApp
 import com.wangzan101.mika.cap.phone.shell.ShellService
 import com.wangzan101.mika.cap.phone.shell.SystemIntents
+import com.wangzan101.mika.cap.phone.shell.SystemVolume
 import com.wangzan101.mika.core.device.access.AppAccessState
 import com.wangzan101.mika.core.screen.uistate.ActionResult
 import com.wangzan101.mika.core.screen.uistate.SystemAction
@@ -90,6 +91,8 @@ internal class LinkAndSystemActions(private val screen: AndroidScreen) {
      */
     suspend fun systemAction(action: SystemAction): SystemActionResult = withContext(Dispatchers.IO) {
         with(screen) {
+            // superline: Direct volume changes never start a virtual-display activity.
+            if (action is SystemAction.Volume) return@withContext SystemVolume.apply(a11y, action)
             val intent = SystemIntents.toIntent(SystemIntents.spec(action))
             val pm = a11y.packageManager
             val handlers = runCatching {

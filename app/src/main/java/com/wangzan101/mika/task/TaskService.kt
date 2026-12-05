@@ -1,6 +1,7 @@
 package com.wangzan101.mika.task
 
 import com.superline.core.mcp.safeConfirmationText
+import com.superline.app.cloud.isCloudErrandConversation
 import com.wangzan101.mika.core.miniapp.PageValues
 import com.wangzan101.mika.i18n.tr
 import android.app.ActivityManager
@@ -165,6 +166,9 @@ class TaskService : Service() {
         }
     }
 
+    // superline: The server enrols the installation before cloud errands can preempt tasks.
+    internal fun inExecutorMode() = (application as com.wangzan101.mika.MikaApp).managedInstallation.config?.executor != null
+
     internal fun waitKeyOf(intent: Intent) = intent.getIntExtra(EXTRA_WAIT_KEY, -1).takeIf { it >= 0 }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -185,6 +189,22 @@ class TaskService : Service() {
                 messageId = intent.getStringExtra(EXTRA_MESSAGE_ID), brief = intent.getStringExtra(EXTRA_BRIEF),
                 // superline: A phone task the managed chat started with delegate_task.
                 delegated = intent.getStringExtra(EXTRA_DELEGATED) == "1")
+            // superline: The executor waits for normal cancellation and teardown before asking the service to start.
+            ACTION_PREPARE_CLOUD_ERRAND -> {
+                if (inExecutorMode()) prepareForCloudErrand() else keepForeground()
+            }
+            ACTION_START_CLOUD_ERRAND -> {
+                keepForeground()
+                val conversation = intent.getStringExtra(EXTRA_CONVERSATION)
+                val startBy = intent.getLongExtra(EXTRA_CLOUD_START_BY, 0)
+                if (inExecutorMode() && conversation != null && isCloudErrandConversation(conversation) &&
+                    android.os.SystemClock.elapsedRealtime() < startBy &&
+                    center.runs().isEmpty()) {
+                    begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), conversation,
+                        provenance = RunProvenance(RunOrigin.Ui, Attendance.Unattended),
+                        brief = intent.getStringExtra(EXTRA_BRIEF), delegated = true)
+                }
+            }
             ACTION_ENQUEUE_FOLLOWUP -> {
                 val thread = intent.getStringExtra(EXTRA_CONVERSATION)
                 val text = intent.getStringExtra(EXTRA_GOAL).orEmpty()
@@ -375,6 +395,10 @@ class TaskService : Service() {
         const val INPUT_TIMEOUT_MS = AgentLoop.DEFAULT_INPUT_TIMEOUT_MS
         const val INPUT_TIMEOUT_MINUTES = INPUT_TIMEOUT_MS / 60_000
         const val ACTION_START = "com.wangzan101.mika.task.START"
+        // superline: Private executor-mode service commands.
+        private const val ACTION_PREPARE_CLOUD_ERRAND = "com.superline.app.task.PREPARE_CLOUD_ERRAND"
+        private const val ACTION_START_CLOUD_ERRAND = "com.superline.app.task.START_CLOUD_ERRAND"
+        private const val EXTRA_CLOUD_START_BY = "cloud_start_by"
         const val ACTION_ENQUEUE_FOLLOWUP = "com.wangzan101.mika.task.ENQUEUE_FOLLOWUP"
         const val ACTION_DRAIN_FOLLOWUPS = "com.wangzan101.mika.task.DRAIN_FOLLOWUPS"
         const val ACTION_START_TRIGGER = "com.wangzan101.mika.task.START_TRIGGER"
@@ -489,15 +513,26 @@ class TaskService : Service() {
             unattended: Boolean = false) =
             send(context, startExtras(goal, conversationId, messageId, brief, delegated, unattended))
 
+        // superline: Keep cloud admission separate from the normal local and unattended entry points.
+        internal fun prepareCloudErrand(context: Context) = send(context, emptyList(), ACTION_PREPARE_CLOUD_ERRAND)
+
+        internal fun startCloudErrand(context: Context, goal: String, conversation: String, brief: String, startBy: Long) =
+            send(context, startExtras(goal, conversation, null, brief), ACTION_START_CLOUD_ERRAND, startBy)
+
         /** 小应用页面派的活(ask_mika):目标里页面填进来的值带着 [PageValues.mark] 的标记,原样交给任务,交给模型时包成数据。 */
         fun startFromPage(context: Context, goal: String, conversationId: String) =
             send(context, startExtras(goal, conversationId, null, null, fromPage = true))
 
-        private fun send(context: Context, extras: List<Pair<String, String>>) {
+        private fun send(context: Context, extras: List<Pair<String, String>>,
+            // superline: A cloud start request can expire before Android delivers it to the service.
+            action: String = ACTION_START, startBy: Long? = null) {
             if (FeatureFlags.get(context).quitRequested()) return
             context.startForegroundService(
-                Intent(context, TaskService::class.java).setAction(ACTION_START)
-                    .apply { extras.forEach { (k, v) -> putExtra(k, v) } },
+                Intent(context, TaskService::class.java).setAction(action).apply {
+                    extras.forEach { (k, v) -> putExtra(k, v) }
+                    // superline: Don't start an errand Android delivers after the executor reported failure.
+                    startBy?.let { putExtra(EXTRA_CLOUD_START_BY, it) }
+                },
             )
         }
 

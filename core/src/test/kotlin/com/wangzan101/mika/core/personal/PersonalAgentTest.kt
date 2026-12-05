@@ -372,6 +372,11 @@ class PersonalAgentTest {
     // superline: When the chat passes on the person's words as they are, the brief does not repeat them.
     @Test fun aBriefRepeatsTheOriginalWordsOnlyWhenTheGoalDiffers() {
         val same = PersonalAgent.delegatedBrief("在美团外卖买烤串", " 在美团外卖买烤串 ")
+        for (rule in listOf(
+            "不安装或卸载 App", "不去应用商店下载", "说清缺哪个 App",
+            "用得到就允许", "用不到就按返回键", "不点「不允许」",
+            "用一两句大白话", "办成了什么", "下一步能做什么", "不写错误码",
+        )) assertTrue(rule, rule in same)
         assertFalse(same, "原话" in same)
         assertTrue(same, same.startsWith("这件事是用户在聊天里交给我的"))
         val other = PersonalAgent.delegatedBrief("买烤串，美团外卖", "在美团外卖买烤串")

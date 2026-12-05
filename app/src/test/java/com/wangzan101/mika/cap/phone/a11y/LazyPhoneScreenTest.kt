@@ -4,6 +4,9 @@ import com.wangzan101.mika.core.screen.uistate.ActionResult
 import com.wangzan101.mika.core.screen.uistate.ScreenPort
 import com.wangzan101.mika.core.screen.uistate.SystemAction
 import com.wangzan101.mika.core.screen.uistate.SystemActionResult
+import com.wangzan101.mika.core.screen.uistate.VolumeOperation
+import com.wangzan101.mika.core.screen.uistate.VolumeReading
+import com.wangzan101.mika.core.screen.uistate.VolumeStream
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,18 @@ class LazyPhoneScreenTest {
         attempts++
         if (!available) throw PhoneUnavailable("手机操作助手没在运行")
         real
+    }
+
+    @Test fun aVolumeActionDoesNotAcquireThePhoneScreen() = runTest {
+        val action = SystemAction.Volume(VolumeStream.Alarm, VolumeOperation.Raise)
+        val result = SystemActionResult(ActionResult.Ok(), volume = VolumeReading(1, 2, 0, 5))
+        val lazy = LazyPhoneScreen(1080, 2400, listApps = { emptyList() }, volumeControl = {
+            assertEquals(action, it)
+            result
+        }) { error("Volume must not connect to the shell") }
+        assertTrue(lazy.hasVolumeControl)
+        assertEquals(result, lazy.systemAction(action))
+        assertFalse(lazy.acquired)
     }
 
     @Test fun blockedAppDoesNotConnectHelper() = runTest {
