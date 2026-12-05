@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import com.wangzan101.mika.cap.sandbox.WorkspaceKey
@@ -71,6 +72,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import com.wangzan101.mika.ui.theme.MikaMotion
 import com.wangzan101.mika.ui.theme.MikaTheme
@@ -432,7 +435,14 @@ fun ChatWithDrawer(
                     selecting = false
                     selected = emptySet()
                 }
-                val patientRows = xiaoyin?.drawerRows("", now)
+                // superline: Relative dates depend on the local day and language as well as the rows.
+                val patientRows = xiaoyin?.let { drawer ->
+                    val zone = ZoneId.systemDefault()
+                    val day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+                    remember(drawer.rows, drawer.current, LocalConfiguration.current, zone, day) {
+                        drawer.drawerRows("", now)
+                    }
+                }
                 val patientSearch = xiaoyin?.takeIf { query.isNotBlank() }?.let {
                     DrawerSearch(it.drawerRows(query.trim(), now), searching = false, truncated = false)
                 }
