@@ -24,6 +24,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ServerPersonalMemoryTest {
+    @Test fun rememberForwardsOptionalProfileFieldsWithoutChangingThem() = runBlocking {
+        val calls = mutableListOf<JsonObject>()
+        val memory = ServerPersonalMemory({ true }, { "subject" }) { _, args ->
+            calls += args
+            McpResult("""{"ok":true,"data":{"status":"remembered","line_id":"mem:1"}}""")
+        }
+        val users = listOf(PersonalMessage("message", "user", "Please call me by my nickname.", 1))
+        memory.write("Preferred nickname", users, addressAs = "Nickname", category = "about")
+        memory.write("Another note", users)
+        assertEquals("Nickname", calls.first()["address_as"]?.jsonPrimitive?.content)
+        assertEquals("about", calls.first()["category"]?.jsonPrimitive?.content)
+        assertFalse("address_as" in calls.last())
+        assertFalse("category" in calls.last())
+    }
+
     @Test fun usesServerOpeningRememberAndRecallWithTheActualExplicitMessage() = runBlocking {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         val memory = ServerPersonalMemory({ true }, { "subject" }) { name, args ->
@@ -148,6 +163,10 @@ class ServerPersonalMemoryTest {
             override val capabilities = Capabilities(true, false, 1_000_000, false)
             override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
                 offered += tools.map { it.name }
+                val remember = tools.single { it.name == "remember" }
+                val schema = Json.parseToJsonElement(remember.parametersJsonSchema).jsonObject
+                assertEquals(setOf("text", "address_as", "category"), schema.getValue("properties").jsonObject.keys)
+                assertEquals(listOf("text"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
                 return when (invocation++) {
                     0 -> ModelReply(listOf(Part.ToolCall("c", "remember", """{"text":"抽血一律约早上第一个号"}""")), StopReason.ToolUse, null)
                     1 -> {

@@ -74,6 +74,23 @@ object TriggerRuntime {
         schedule(context, definition)
     }
 
+    // superline: A confirmed change is keyed by server id, even beyond the snapshot's seven-day window.
+    @Synchronized internal fun applyManagedReminderChange(
+        context: Context,
+        change: com.superline.app.reminders.ReminderMutation,
+    ) {
+        val native = store(context)
+        if (change.cancelled) native.remove(change.id)
+        else {
+            val existing = native.get(change.id)
+            val at = change.at ?: existing?.nextAtMs ?: return
+            val text = change.text ?: existing?.reminderText ?: return
+            native.upsert(TriggerDefinition(id = change.id, threadId = change.id, goal = text, nextAtMs = at, reminderText = text))
+            guideExactAlarm(context)
+        }
+        rearm(context)
+    }
+
     // superline: The authoritative snapshot replaces future plans within its seven-day window.
     @Synchronized internal fun reconcileManagedReminders(
         context: Context,

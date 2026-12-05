@@ -41,7 +41,9 @@ internal class ServerPersonalMemory(
 
     override suspend fun remember(text: String, users: List<PersonalMessage>): String = write(text, users).message
 
-    override suspend fun write(text: String, users: List<PersonalMessage>, requestId: String?): MemoryWrite {
+    override suspend fun write(
+        text: String, users: List<PersonalMessage>, requestId: String?, addressAs: String?, category: String?,
+    ): MemoryWrite {
         if (!enabled()) return MemoryWrite(MemoryStage.Disabled, disabled)
         val identity = owner() ?: return MemoryWrite(MemoryStage.Unavailable, unavailable)
         val content = bounded(text.trim(), 200)
@@ -58,6 +60,8 @@ internal class ServerPersonalMemory(
         val arguments = buildJsonObject {
             put("text", content)
             put("source_text", quote)
+            addressAs?.let { put("address_as", it) }
+            category?.let { put("category", it) }
             put("request_id", requestId ?: "memory-$legacyId")
         }
         val result = try {

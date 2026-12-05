@@ -11,6 +11,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ManagedRemindersTest {
+    @Test fun farFutureChangeAndCancellationRetryAfterRestartById() {
+        val pending = mutableMapOf<String, ReminderMutation>()
+        val local = mutableMapOf<String, ReminderMutation>()
+        var unavailable = true
+        fun bridge() = ManagedReminders({ false }, {}, {},
+            saveMutation = { pending[it.id] = it },
+            pendingMutations = { pending.values.toList() },
+            completeMutation = { pending.remove(it) },
+            applyMutation = { change ->
+                check(!unavailable)
+                if (change.cancelled) local.remove(change.id) else local[change.id] = change
+            },
+        )
+        val id = reminderKey("owner", 41)
+        bridge().accept("owner", "reminder_change", receipt(41, "2027-01-01T10:00:00+08:00"))
+        assertTrue(local.isEmpty())
+        assertEquals(setOf(id), pending.keys)
+        unavailable = false
+        bridge().retryMutations("owner")
+        assertEquals(Instant.parse("2027-01-01T02:00:00Z").toEpochMilli(), local.getValue(id).at)
+        assertTrue(pending.isEmpty())
+
+        val refused = McpResult("""{"ok":false,"data":{"id":41}}""")
+        bridge().accept("owner", "reminder_cancel", refused)
+        assertTrue(id in local)
+        bridge().accept("owner", "reminder_cancel", McpResult("""{"ok":true,"data":{"id":41}}"""))
+        assertTrue(local.isEmpty())
+        assertTrue(pending.isEmpty())
+    }
+
     @Test fun replayedServerIdsStayDeduplicatedAfterNativePlanRetiresAndProcessRestarts() {
         val recorded = mutableSetOf<String>()
         val enqueued = mutableListOf<TriggerDefinition>()

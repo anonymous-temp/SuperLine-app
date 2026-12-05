@@ -15,10 +15,8 @@ import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.run.RunPhase
 import com.wangzan101.mika.task.TaskService
 import java.io.ByteArrayOutputStream
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -28,6 +26,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -58,13 +58,14 @@ internal class CloudExecutor(
         var failures = 0
         while (currentCoroutineContext().isActive) {
             try {
+                deliverPending()
                 for (row in ExecutorInbox.decode(api.executorInbox(cursor()))) {
                     if (row.id <= cursor()) continue
-                    // The cursor moves before the step runs: a step is never run twice. One cut short by a crash ends at
-                    // its time limit on the server.
-                    check(prefs.edit().putLong(CURSOR, row.id).commit())
+                    val edit = prefs.edit().putLong(CURSOR, row.id)
+                    row.errand?.let { edit.putString(PENDING, Json.encodeToString(ExecutorDelivery(it))) }
+                    check(edit.commit())
                     try { api.ackInbox(row.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-                    row.errand?.let { runStep(it) }
+                    deliverPending()
                 }
                 failures = 0
             } catch (e: CancellationException) {
@@ -76,35 +77,34 @@ internal class CloudExecutor(
         }
     }
 
-    private suspend fun runStep(errand: String) {
-        val step = try {
-            CloudStep.decode(api.claimStep(errand))
-        } catch (e: SuperlineHttpError) {
-            if (e.status == 404 || e.status == 409) return else throw e
-        }
-        val conversation = "cloud-" + UUID.randomUUID()
-        try {
-            report(errand, execute(step, conversation))
-        } finally {
-            withContext(NonCancellable) { reset(conversation) }
-        }
+    private suspend fun deliverPending() {
+        val pending = prefs.getString(PENDING, null)?.let { Json.decodeFromString<ExecutorDelivery>(it) } ?: return
+        deliverExecutorStep(pending,
+            persist = { next ->
+                val edit = prefs.edit()
+                if (next == null) edit.remove(PENDING)
+                else edit.putString(PENDING, Json.encodeToString(next))
+                check(edit.commit())
+            },
+            claim = { CloudStep.decode(api.claimStep(it)) },
+            execute = { step, conversation -> execute(step, conversation).toJson() },
+            recover = ::recoverExecution,
+            reset = ::reset,
+            finish = api::finishStep,
+        )
     }
 
-    private suspend fun report(errand: String, outcome: StepOutcome) {
-        repeat(3) { attempt ->
-            try {
-                api.finishStep(errand, outcome.toJson())
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SuperlineHttpError) {
-                if (e.status == 404) return
-                delay(CloudErrands.backoff(attempt))
-            } catch (_: Exception) {
-                delay(CloudErrands.backoff(attempt))
-            }
+    /** Recover a saved result after interruption without starting the delegated task again. */
+    private fun recoverExecution(conversation: String): JsonObject {
+        app.conversations.turns(conversation).lastOrNull()?.let { turn ->
+            return stepOutcome(turn.status, turn.result, turn.outcome, null).toJson()
         }
-        Log.w(TAG, "step result not reported")
+        val saved = app.runStore.all().lastOrNull { it.threadId == conversation }
+        if (saved?.phase == RunPhase.Ended && saved.reply != null) {
+            return stepOutcome(if (saved.runSucceeded == true) "done" else "failed", null, checkNotNull(saved.reply), null).toJson()
+        }
+        app.taskState.run(conversation)?.let { TaskService.cancel(app, it.key) }
+        return StepOutcome("failed", "云手机上这一步中断了。", null).toJson()
     }
 
     /** Run the step on this phone and wait for its end; the server's stop, a person-only page or the limit cut it short. */
@@ -235,6 +235,7 @@ internal class CloudExecutor(
     companion object {
         private const val TAG = "SuperLineCloud"
         private const val CURSOR = "executor_inbox_cursor"
+        private const val PENDING = "executor_pending_step"
         private const val CONTROL_WAIT_S = 20
         private const val POLL_MS = 1_000L
         private const val START_GRACE_MS = 45_000L

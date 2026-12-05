@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import com.superline.app.net.SuperlineClient
 import com.superline.app.net.SuperlineHttpError
 import com.superline.core.cloud.CloudErrandView
-import java.io.IOException
+import com.superline.core.cloud.CloudStart
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,29 +45,23 @@ internal class CloudErrands(
 
     fun view(errand: String): CloudErrandView? = _views.value[errand]
 
-    /**
-     * The server's errand id, or null when the step should run on this phone instead: cloud not offered, no executor
-     * online, the queue full, or the server not reachable. A lost reply is asked once more with the same request id,
-     * which the server answers with the same step.
-     */
-    suspend fun start(requestId: String, goal: String, title: String): String? {
-        if (!offered()) return null
-        repeat(2) { attempt ->
+    /** A lost reply is asked again with the same request id, which the server answers with the same step. */
+    suspend fun start(requestId: String, goal: String, title: String, replay: Boolean = false): CloudStart {
+        if (!replay && !offered()) return CloudStart.Refused
+        repeat(2) {
             try {
-                val reply = api.start(requestId, goal, title) ?: return null
+                val reply = api.start(requestId, goal, title) ?: return CloudStart.Refused
                 val view = CloudErrandView.decode(reply)
                 _views.update { it + (view.id to view) }
                 follow(view.id)
-                return view.id
+                return CloudStart.Accepted(view.id)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: IOException) {
-                if (attempt == 1) return null
-            } catch (_: IllegalArgumentException) {
-                return null
+            } catch (_: Exception) {
+                // Delivery is uncertain; a second response may settle this request.
             }
         }
-        return null
+        return CloudStart.Unknown
     }
 
     /** Keep reading [errand] from the server until it is over (one follower per step). */

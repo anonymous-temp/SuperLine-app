@@ -474,7 +474,7 @@ fun PersonalAgentScreen(
             }
             PersonalTaskSheet(task, onDismiss = { selectedTask = null },
                 // superline: A cloud step ran on the cloud phone: there is no run on this phone to open.
-                onOpen = { selectedTask = null; onOpenTask(task.conversationId) }.takeIf { task.cloudErrand == null },
+                onOpen = { selectedTask = null; onOpenTask(task.conversationId) }.takeIf { task.cloudErrand == null && !task.cloudStartPending },
                 onStop = { runtime.stop(task.id) },
                 onReplay = { selectedTask = null; replayTask = task.conversationId }.takeIf { hasReplay })
         }

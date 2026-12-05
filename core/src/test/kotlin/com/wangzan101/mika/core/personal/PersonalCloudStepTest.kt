@@ -1,7 +1,12 @@
 package com.wangzan101.mika.core.personal
 
+import com.superline.core.cloud.CloudStart
 import com.wangzan101.mika.core.model.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -18,9 +23,10 @@ class PersonalCloudStepTest {
     private class CloudActions(private val errand: String?, val base: LoopActions = LoopActions()) : PersonalActions by base {
         val cloud = mutableListOf<Triple<String, String, String>>()
         val stopped = mutableListOf<String>()
-        override suspend fun startCloud(requestId: String, goal: String, title: String): String? {
+        var startResult: CloudStart = errand?.let { CloudStart.Accepted(it) } ?: CloudStart.Refused
+        override suspend fun startCloud(requestId: String, goal: String, title: String): CloudStart {
             cloud += Triple(requestId, goal, title)
-            return errand
+            return startResult
         }
         override fun cancelCloud(errand: String): String {
             stopped += errand
@@ -28,8 +34,10 @@ class PersonalCloudStepTest {
         }
     }
 
-    private fun TestScope.agent(store: LoopStore, model: ChatModel, actions: PersonalActions, offered: Boolean) =
-        PersonalAgent(store, backgroundScope, { model }, actions, promptContext = LoopFixtures.context, serverMemory = LoopMemory(),
+    private fun TestScope.agent(
+        store: LoopStore, model: ChatModel, actions: PersonalActions, offered: Boolean, scope: CoroutineScope = backgroundScope,
+    ) =
+        PersonalAgent(store, scope, { model }, actions, promptContext = LoopFixtures.context, serverMemory = LoopMemory(),
             toolRegistry = LoopFixtures.offeredOnly, managedTasks = true, cloudErrands = { offered })
 
     private fun delegate(where: String?) = buildJsonObject {
@@ -87,6 +95,29 @@ class PersonalCloudStepTest {
         assertNull(task.cloudErrand)
         assertEquals(task.conversationId, actions.base.started.single().first)
         assertEquals(jsonObjectOf("task_id" to task.id, "where" to "local", "note" to PersonalAgent.CLOUD_UNAVAILABLE), toolResult(model))
+    }
+
+    @Test fun lostCloudReplySurvivesRestartAndReplaysTheSameRequestWithoutLocalExecution() = runTest {
+        val model = Script { request -> if (request.toolResult == null) call("delegate_task", delegate("cloud")) else text("还在确认。") }
+        val offline = CloudActions(null).apply { startResult = CloudStart.Unknown }
+        val store = LoopStore()
+        val firstProcess = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
+        agent(store, model, offline, offered = true, scope = firstProcess).send("Find something for me")
+        runCurrent()
+        val pending = store.state.value.tasks.single()
+        assertTrue(pending.cloudStartPending)
+        assertTrue(offline.base.started.isEmpty())
+
+        firstProcess.cancel()
+        val resumed = LoopStore(store.state.value)
+        val online = CloudActions("err_0123456789abcdef")
+        agent(resumed, Script { text("Done") }, online, offered = true)
+        testScheduler.advanceTimeBy(2_001)
+        runCurrent()
+        assertEquals(offline.cloud.single(), online.cloud.single())
+        assertEquals("err_0123456789abcdef", resumed.state.value.tasks.single().cloudErrand)
+        assertFalse(resumed.state.value.tasks.single().cloudStartPending)
+        assertTrue(online.base.started.isEmpty())
     }
 
     @Test fun aLocalStepStaysOnThisPhone() = runTest {

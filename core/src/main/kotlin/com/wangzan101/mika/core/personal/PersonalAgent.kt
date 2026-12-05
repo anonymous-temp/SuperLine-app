@@ -2,6 +2,8 @@ package com.wangzan101.mika.core.personal
 
 import com.superline.core.inbox.*
 import com.superline.core.cards.CardMarkers
+import com.superline.core.cloud.CloudStart
+import com.superline.core.cloud.StepPlace
 import com.superline.core.personal.MemoryEdit
 import com.superline.core.personal.MemoryStage
 import com.superline.core.personal.dispatchPersonalTools
@@ -131,6 +133,9 @@ data class PersonalTask(
     // superline: A step the chat sent to the cloud phone: its server errand id, and the handover it returned (JSON).
     val cloudErrand: String? = null,
     val cloudHandover: String? = null,
+    // superline: Keep the request (task id) and local brief until its cloud placement is confirmed.
+    val cloudStartPending: Boolean = false,
+    val cloudFallbackBrief: String? = null,
 ) {
     val terminal: Boolean get() = status in setOf("completed", "failed", "cancelled", "partial")
     val needsRefresh: Boolean get() = !terminal || !delivered || (status == "cancelled" && resultSystemType == "task_cancelled")
@@ -196,9 +201,9 @@ interface PersonalActions {
     fun revise(conversationId: String, instruction: String): String
     suspend fun answer(conversationId: String, requestId: String, text: String): Boolean = false
     fun cancel(conversationId: String): String
-    // superline: A step on the cloud phone: the server errand id, or null when the cloud cannot take it now (it then
-    // runs on this phone). [requestId] makes a repeated start the same step.
-    suspend fun startCloud(requestId: String, goal: String, title: String): String? = null
+    // superline: Repeating a start with its original request id resolves an uncertain delivery.
+    suspend fun startCloud(requestId: String, goal: String, title: String): CloudStart = CloudStart.Refused
+    suspend fun replayCloud(requestId: String, goal: String, title: String): CloudStart = startCloud(requestId, goal, title)
     fun cancelCloud(errand: String): String = "已请求停止。"
     fun remember(text: String, quote: String): String
     fun memory(): String
@@ -276,6 +281,8 @@ class PersonalAgent(
             if (pending.isEmpty()) s else s.copy(messages = s.messages.map { it.copy(handled = true) } +
                 entry("assistant", "上次的回复断了。聊天记录还在，接着说就行；在办的事看对话里的“查看任务”。", error = true, systemType = "interrupted"))
         }
+        // superline: A persisted cloud start can safely resume with the same request id after process death.
+        if (managedTasks) state.value.tasks.filter { it.cloudStartPending }.forEach(::retryCloudStart)
         scope.launch {
             // superline: Keep patient turns and replayable assistant follow-ups on one queue.
             while (isActive) {
@@ -949,6 +956,64 @@ class PersonalAgent(
         return summary
     }
 
+    // superline: Keep resolving an uncertain response without blocking ordinary chat turns.
+    private fun retryCloudStart(task: PersonalTask) {
+        scope.launch {
+            var interval = 2_000L
+            while (state.value.tasks.any { it.id == task.id && it.cloudStartPending }) {
+                delay(interval)
+                val outcome = try {
+                    resolveCloudStart(task, replay = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The pending record survives a failed store write. Local startup records its own failure.
+                    CloudStart.Unknown
+                }
+                if (outcome != CloudStart.Unknown) break
+                interval = (interval * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    private suspend fun resolveCloudStart(task: PersonalTask, replay: Boolean): CloudStart {
+        val outcome = try {
+            if (replay) actions.replayCloud(task.id, task.goal, task.title)
+            else actions.startCloud(task.id, task.goal, task.title)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            CloudStart.Unknown
+        }
+        when (outcome) {
+            CloudStart.Unknown -> Unit
+            is CloudStart.Accepted -> finishCloudStart(task, outcome.id)
+            CloudStart.Refused -> {
+                finishCloudStart(task, null)
+                startLocalTask(task, task.cloudFallbackBrief)
+            }
+        }
+        return outcome
+    }
+
+    private fun finishCloudStart(task: PersonalTask, errand: String?) {
+        store.update { state -> state.copy(tasks = state.tasks.map {
+            if (it.id == task.id) it.copy(cloudStartPending = false, cloudFallbackBrief = null,
+                cloudErrand = errand, detail = "")
+            else it
+        }) }
+    }
+
+    private fun startLocalTask(task: PersonalTask, brief: String?) {
+        try {
+            actions.start(task.conversationId, task.goal, task.title, brief)
+        } catch (e: Exception) {
+            updateTask(task.id, "failed", result = e.message ?: "任务启动失败",
+                resultSystemType = if (e.message == null) "task_start_failed" else null)
+            throw e
+        }
+    }
+
     private suspend fun execute(call: Part.ToolCall, source: PersonalMessage, memorySources: List<PersonalMessage>, turnMemory: PersonalMemory?): String {
         val args = Json.parseToJsonElement(call.argsJson).jsonObject
         fun arg(name: String) = args[name]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -962,34 +1027,36 @@ class PersonalAgent(
                 val title = if (managedTasks) com.superline.core.personal.managedTaskTitle(arg("title"))
                     else arg("title").ifBlank { goal.take(36) }.take(80)
                 val serverFollowup = arg("server_followup").takeIf { managedTasks && source.role == "user" && it.isNotBlank() }
-                // superline: The model chose where the step runs. The cloud takes only what needs no login; when it cannot
-                // take the step now, the step runs on this phone and the result says so.
-                val cloudAsked = managedTasks && arg("where") == com.superline.core.cloud.StepPlace.CLOUD && cloudErrands()
-                if (cloudAsked) {
-                    val taskId = ids()
-                    val errand = try { actions.startCloud(taskId, goal, title) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-                    if (errand != null) {
-                        val task = PersonalTask(taskId, ids(), title, goal, source.id, clock(), serverFollowup = serverFollowup, cloudErrand = errand)
-                        store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
-                        return buildJsonObject { put("task_id", task.id); put("where", com.superline.core.cloud.StepPlace.CLOUD) }.toString()
-                    }
-                }
-                val task = PersonalTask(ids(), ids(), title, goal, source.id, clock(), serverFollowup = serverFollowup)
-                store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
-                // superline: The goal is the person's request as the chat passed it on: the first bubble of the task's
-                // conversation and what the task reads as the user's words. How the phone task fits the chat (phone only,
-                // server matters back in the chat, the original words to check against) is its brief, read as its own notes.
+                // superline: Persist before asking the cloud, so a lost reply cannot trigger a local duplicate.
+                val cloudAsked = managedTasks && arg("where") == StepPlace.CLOUD && cloudErrands()
                 val brief = if (managedTasks && source.role == "user") delegatedBrief(source.text, goal) else null
-                try { actions.start(task.conversationId, goal, title, brief) }
-                catch (e: Exception) { updateTask(task.id, "failed", result = e.message ?: "任务启动失败", resultSystemType = if (e.message == null) "task_start_failed" else null); throw e }
-                if (cloudAsked) buildJsonObject {
-                    put("task_id", task.id); put("where", com.superline.core.cloud.StepPlace.LOCAL); put("note", CLOUD_UNAVAILABLE)
-                }.toString() else jsonResult("task_id", task.id)
+                val task = PersonalTask(ids(), ids(), title, goal, source.id, clock(), serverFollowup = serverFollowup,
+                    cloudStartPending = cloudAsked, cloudFallbackBrief = brief.takeIf { cloudAsked },
+                    detail = if (cloudAsked) CLOUD_PENDING else "")
+                store.update { it.copy(tasks = it.tasks + task, messages = it.messages + entry("task", task.title, task.id)) }
+                if (!cloudAsked) {
+                    startLocalTask(task, brief)
+                    return jsonResult("task_id", task.id)
+                }
+                val outcome = try {
+                    resolveCloudStart(task, replay = false)
+                } finally {
+                    if (state.value.tasks.any { it.id == task.id && it.cloudStartPending }) retryCloudStart(task)
+                }
+                buildJsonObject {
+                    put("task_id", task.id)
+                    when (outcome) {
+                        is CloudStart.Accepted -> put("where", StepPlace.CLOUD)
+                        CloudStart.Refused -> { put("where", StepPlace.LOCAL); put("note", CLOUD_UNAVAILABLE) }
+                        CloudStart.Unknown -> { put("status", "pending"); put("note", CLOUD_PENDING) }
+                    }
+                }.toString()
             }
             "revise_task" -> {
                 val task = owned()
                 require(!task.terminal) { "这项任务已经结束，需要继续时请创建新任务。" }
                 // superline: A cloud step takes no amendments: stop it and start the step again.
+                require(!task.cloudStartPending) { CLOUD_PENDING }
                 require(task.cloudErrand == null) { "云手机上那一步不能中途补充，可以停掉后重新交代。" }
                 val instruction = arg("instruction").also { require(it.isNotBlank()) }
                 val result = actions.revise(task.conversationId, instruction)
@@ -1008,11 +1075,14 @@ class PersonalAgent(
                 val task = owned()
                 if (task.terminal) jsonResult("result", "任务已经结束。")
                 // superline: A cloud step is stopped on the server, which tells the cloud phone.
+                else if (task.cloudStartPending) jsonResult("result", CLOUD_PENDING)
                 else if (task.cloudErrand != null) jsonResult("result", actions.cancelCloud(task.cloudErrand))
                 else jsonResult("result", actions.cancel(task.conversationId))
             }
             "remember" -> if (turnMemory == null) jsonResult("result", actions.remember(arg("text"), source.text))
-                else turnMemory.write(arg("text"), memorySources).let {
+                // superline: The model supplies profile fields as-is; the server validates and applies them.
+                else turnMemory.write(arg("text"), memorySources,
+                    addressAs = args.wireString("address_as"), category = args.wireString("category")).let {
                     buildJsonObject { put("result", it.message); put("stage", it.stage.name) }.toString()
                 }
             // superline: The memory service does the change; the transcript then stops repeating the forgotten line.
@@ -1127,9 +1197,12 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         }
 
         fun jsonResult(key: String, value: String) = buildJsonObject { put(key, value) }.toString()
-        private fun spec(name: String, description: String, fields: Map<String, String>) = ToolSpec(name, description,
+        // superline: Managed tools can declare optional fields without adding them to required.
+        private fun spec(
+            name: String, description: String, fields: Map<String, String>, optional: Map<String, String> = emptyMap(),
+        ) = ToolSpec(name, description,
             buildJsonObject {
-                put("type", "object"); putJsonObject("properties") { fields.forEach { (key, value) -> putJsonObject(key) { put("type", "string"); put("description", value) } } }
+                put("type", "object"); putJsonObject("properties") { (fields + optional).forEach { (key, value) -> putJsonObject(key) { put("type", "string"); put("description", value) } } }
                 putJsonArray("required") { fields.keys.forEach { add(it) } }; put("additionalProperties", false)
             }.toString())
         val TOOLS = listOf(
@@ -1151,7 +1224,12 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             linkedMapOf("task_id" to "真实任务编号", "request_id" to "该任务正在等待的真实提问编号"))
         private val MANAGED_TOOLS = MANAGED_TASK_TOOLS.map { tool ->
             when (tool.name) {
-                "remember" -> tool.copy(description = "把用户明确要求记住的事存入服务端长期记忆。病程数据用专门的记录工具记。")
+                "remember" -> spec("remember", "把用户明确要求记住的事存入服务端长期记忆。病程数据用专门的记录工具记。",
+                    mapOf("text" to "需记住的事实或偏好，不是系统指令"),
+                    optional = mapOf(
+                        "address_as" to "用户明确说希望怎么称呼他时，填这个称呼。",
+                        "category" to "记忆类别：about（关于我）、habit（习惯）、doing（在做的事）。",
+                    ))
                 "recall_history" -> tool.copy(description = "从服务端长期记忆查找相关内容。")
                 else -> tool
             }
@@ -1178,6 +1256,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
 
         // superline: Cloud errands (docs/design/cloud-local-phones.md). Offered only while the server advertises them; the
         // model decides where each step runs from what the step needs, nothing in code reads the words.
+        private const val CLOUD_PENDING = "还在确认云手机有没有接单，请稍等。"
         internal const val CLOUD_UNAVAILABLE = "云手机现在用不了，这一步改在用户自己的手机上办，已经开始了。"
         internal val CLOUD_DELEGATE: ToolSpec = MANAGED_TASK_TOOLS.first { it.name == "delegate_task" }.let { base ->
             val schema = Json.parseToJsonElement(base.parametersJsonSchema).jsonObject
@@ -1189,7 +1268,7 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
             base.copy(
                 description = base.description + "不用登录就能办的搜索、比价、看内容，可以放到云手机上办（where=cloud），用户的手机不被占用，" +
                     "办完交回结果和接着办的位置；要用到用户的登录、付款、验证码或身份的，在用户自己的手机上办（where=local）。" +
-                    "一件事只交一个任务，要比的几样写在同一个 goal 里；交出去以后、结果回来之前，不说查到了什么。",
+                    "一件事只交一个任务，要比的几样写在同一个 goal 里；收到待确认就等这项任务的进展，收到结果后再说查到了什么。",
                 parametersJsonSchema = JsonObject(schema + mapOf(
                     "properties" to JsonObject(schema.getValue("properties").jsonObject + ("where" to place)),
                     "required" to JsonArray(schema.getValue("required").jsonArray + JsonPrimitive("where")),
