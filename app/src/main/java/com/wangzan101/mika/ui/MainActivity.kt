@@ -710,13 +710,15 @@ private fun MikaRoot(
     val voiceCallResumed = remember { MutableStateFlow(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { voiceCallResumed.value = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { voiceCallResumed.value = false }
-    val personalCall by androidx.compose.runtime.rememberUpdatedState(
+    // superline: Keep the call target stable across recompositions of the same conversation.
+    val personalCall = remember(medical, personalRuntime, xiaoyinCurrent) {
         if (medical && personalRuntime != null && xiaoyinCurrent != null) {
             com.wangzan101.mika.voicecall.ui.PersonalCallBrain(xiaoyinCurrent) { text ->
                 personalRuntime.callReply(xiaoyinCurrent, text)
             }
-        } else null,
-    )
+        } else null
+    }
+    val latestPersonalCall by androidx.compose.runtime.rememberUpdatedState(personalCall)
     // superline: the call speaks with the server's voice, so the phone's speech engine is no longer a condition. The value
     // still changes on screen (the conversation and the voice block arrive later): callbacks that depend on it use takeIf.
     val managedVoiceAvailable = com.superline.app.voice.managedCallAvailable(managed, personalCall != null, installation.companyVoice() != null)
@@ -729,7 +731,7 @@ private fun MikaRoot(
             credentials = { app.calls.voiceProfiles.credentials(it) },
             foregroundResumed = voiceCallResumed,
             desks = app.desks,
-            personalCall = { personalCall },
+            personalCall = { latestPersonalCall },
             companyListener = { app.voice.companyCallListener(useProvisioned = managed) },
             managed = managed,
             managedSpeaker = { com.superline.app.voice.ManagedCallSpeech.forCall(context, managed, installation::speechModel) },
