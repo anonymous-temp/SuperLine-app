@@ -28,6 +28,8 @@ class PersonalCloudStepTest {
             cloud += Triple(requestId, goal, title)
             return startResult
         }
+        // A replay is recorded like a start: the delegate would otherwise answer it with its own default.
+        override suspend fun replayCloud(requestId: String, goal: String, title: String): CloudStart = startCloud(requestId, goal, title)
         override fun cancelCloud(errand: String): String {
             stopped += errand
             return "已请求停止云手机上那一步。"

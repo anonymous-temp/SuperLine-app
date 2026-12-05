@@ -137,6 +137,8 @@ class ToolLabels(
             "看屏幕" to R.string.tool_observe,
             "读取界面元素" to R.string.tool_list_elements,
             "截图" to R.string.tool_screenshot,
+            // superline: the phone volume tool
+            "调音量" to R.string.tool_phone_volume,
             "滚动" to R.string.tool_scroll,
             "滑动" to R.string.tool_swipe,
             "点击" to R.string.tool_tap,
