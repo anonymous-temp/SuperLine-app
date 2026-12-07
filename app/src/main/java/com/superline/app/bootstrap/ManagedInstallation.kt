@@ -128,6 +128,7 @@ class ManagedInstallation(private val app: MikaApp) {
             account?.ready?.first { it }
             sendCrashReports()
         }
+        com.superline.app.diag.DisplayDiagnostics.sink = { focus -> managedScope.launch { sendDisplayDiagnostic(focus) } }
         managedScope.launch {
             account?.ready?.first { it }
             bootstrap.ensureReady()
@@ -186,6 +187,45 @@ class ManagedInstallation(private val app: MikaApp) {
                 .isSuccess
             if (!sent) return
             runCatching { report.markSent() }
+        }
+    }
+
+    private val diagnosticSending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * superline: the virtual-display focus note, once per app version and installation. A server that answered (even
+     * with a refusal, as one without the "diagnostic" kind does) counts as sent, so it is not retried until the next
+     * version; only an unreachable server leaves it for the next display.
+     */
+    private suspend fun sendDisplayDiagnostic(focus: com.superline.app.diag.DisplayDiagnostics.Focus) {
+        val api = client ?: return
+        val version = BuildConfig.VERSION_CODE
+        // Its own file: the installation's preferences decide whether this is an existing installation.
+        val sent = app.getSharedPreferences("superline_diagnostics", Context.MODE_PRIVATE)
+        if (sent.getInt(DIAGNOSTIC_SENT_VERSION, -1) == version) return
+        if (!diagnosticSending.compareAndSet(false, true)) return
+        try {
+            if (account?.ready?.value != true) return
+            val body = buildJsonObject {
+                put("kind", "diagnostic")
+                put("text", com.superline.app.diag.DisplayDiagnostics.text(
+                    com.superline.app.diag.DisplayDiagnostics.device(), focus, BuildConfig.VERSION_NAME))
+                put("app_version", BuildConfig.VERSION_NAME)
+                put("android_version", "Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+            }
+            val answered = try {
+                api.sendFeedback(body)
+                true
+            } catch (e: com.superline.app.net.SuperlineHttpError) {
+                android.util.Log.w("SuperlineDiagnostic", "diagnostic refused (${e.status}); next version sends again")
+                true
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("SuperlineDiagnostic", "diagnostic not sent", e)
+                false
+            }
+            if (answered) sent.edit().putInt(DIAGNOSTIC_SENT_VERSION, version).apply()
+        } finally {
+            diagnosticSending.set(false)
         }
     }
 
@@ -459,6 +499,7 @@ class ManagedInstallation(private val app: MikaApp) {
 
     companion object {
         val enabled = BuildConfig.SUPERLINE_BASE_URL.isNotEmpty()
+        private const val DIAGNOSTIC_SENT_VERSION = "diagnostic_sent_version"
     }
 }
 

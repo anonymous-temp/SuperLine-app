@@ -188,6 +188,8 @@ class AgentDisplay(
     fun release() {
         if (released) return
         released = true
+        // superline: the managed build reports once per version how the top focus behaved on this phone (DisplayDiagnostics).
+        com.superline.app.diag.DisplayDiagnostics.displayEnded { shell.displayFocusStats() }
         runCatching { shell.releaseDisplay(displayId) }
         closeLocal()
         _frames.value = null
