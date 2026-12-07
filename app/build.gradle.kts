@@ -135,6 +135,8 @@ val managedResources = tasks.register<Sync>("syncSuperlineResources") {
                 val copy = if (!usePlainChinese) translated else when (key) {
                     "chat_empty_prompt" -> "想让 $BRAND 帮你做什么？"
                     "drawer_personal" -> "和 $BRAND 聊天"
+                    // A patient does not know 风控; the model also picks this reason for an app stuck on its start screen.
+                    "takeover_reason_access_blocked" -> "App 不让继续"
                     else -> chineseTypography(translated.replace("您", "你").replace("演示", "示例"))
                 }
                 start + copy + end

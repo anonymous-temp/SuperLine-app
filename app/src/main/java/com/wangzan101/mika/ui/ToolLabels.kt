@@ -26,7 +26,9 @@ class ToolLabels(
         val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
         if (managed && declared != null) ManagedStepWords.toolLabel(declared)?.let { return it }
         if (declared != null) return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
-        return TOOL_LABELS[tool]?.let { tr(it) } ?: serverTitles.label(tool) ?: tool
+        return TOOL_LABELS[tool]?.let { tr(it) } ?: serverTitles.label(tool)
+            // superline: the patient build never shows a tool's internal name (2026-12-07: 「phone_find_visually」 on 运行过程).
+            ?: ManagedStepWords.unlabelledTool(tool).takeIf { managed } ?: tool
     }
 
     companion object {

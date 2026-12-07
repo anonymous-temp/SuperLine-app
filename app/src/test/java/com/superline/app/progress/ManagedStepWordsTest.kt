@@ -56,6 +56,13 @@ class ManagedStepWordsTest {
             RunTimelineViewModel.failureLabel("""{"ok":false,"error":"action_failed","message":"boom"}""", managed = true))
     }
 
+    @Test fun aToolWithoutALabelIsNeverShownByItsName() {
+        val managed = ToolLabels(knownTools(), serverTitles = PatientToolTitles(), managed = true)
+        assertEquals("在屏幕上找", managed.label("phone_find_visually"))
+        assertEquals(ManagedStepWords.SOME_STEP, managed.label("a_tool_added_later"))
+        assertEquals("a_tool_added_later", ToolLabels(knownTools(), serverTitles = PatientToolTitles(), managed = false).label("a_tool_added_later"))
+    }
+
     @Test fun targetsThatAreOnlyMachineValuesAreNotShown() {
         assertEquals("微信", ManagedStepWords.target("微信"))
         assertEquals("example.com", ManagedStepWords.target("https://www.example.com/a?b=1"))

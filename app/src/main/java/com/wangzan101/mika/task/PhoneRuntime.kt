@@ -229,12 +229,28 @@ internal class PhoneRuntime(
                             p.shell.visibleOnMainScreen(t.packageName, copyUser(t.userId) ?: AppCopyReader.myUser)
                     }.collect {
                         if (handoverRef()?.handedOver == true) return@collect
+                        // superline: a move Android made by itself goes back at once (see [systemMoved]).
+                        if (systemMoved(displayId) && gate()?.returnWithoutPause() == true) return@collect
                         gate()?.onTaskMovedAway()
                         publish(state._state.value)
                     }
                 }
             }
         }
+    }
+
+    /**
+     * superline: on a virtual display Android does not trust (every display before Android 13, or a ROM that refuses a
+     * trusted one), a page the app opens by itself may not start there (ActivityTaskSupervisor
+     * .isCallerAllowedToLaunchOnDisplay), so Android moves the whole task to the main screen. That follows SuperLine's own
+     * action and is not the person opening the app (2026-12-07, lab: every report the hospital app opened paused the task
+     * with 「你打开了这个 App」). A trusted display never does this, so a move from it stays the person's.
+     */
+    private fun systemMoved(displayId: Int): Boolean {
+        if (!com.superline.app.bootstrap.ManagedInstallation.enabled) return false
+        val flags = runCatching { service.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.flags }.getOrNull()
+            ?: return false
+        return flags and DISPLAY_FLAG_TRUSTED == 0 && gate()?.actedWithin(SYSTEM_MOVE_WINDOW_MS) == true
     }
 
     /**
@@ -289,5 +305,9 @@ internal class PhoneRuntime(
         const val FOREGROUND_GAP_MS = 300L
         /** 窗口变化后查一次主屏上有没有已静的 App,两次之间至少隔这么久。 */
         const val MAIN_CHECK_GAP_MS = 500L
+        /** superline: Display.FLAG_TRUSTED (hidden). */
+        const val DISPLAY_FLAG_TRUSTED = 1 shl 7
+        /** superline: a move this soon after a screen action passed the gate followed that action (tap, then the app's new page). */
+        const val SYSTEM_MOVE_WINDOW_MS = 5_000L
     }
 }

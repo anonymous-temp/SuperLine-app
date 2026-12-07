@@ -71,6 +71,9 @@ fun DuringWorkScreen(
     showTaskCost: Boolean = false, onShowTaskCost: (Boolean) -> Unit = {},
     deviceAccess: DeviceAccessSettings? = null,
     scrollState: ScrollState = rememberScrollState(),
+    // superline: the patient build keeps the rows a person uses; limits, budgets, costs and developer permissions are
+    // the upstream build's (2026-12-07: a patient saw sandbox minutes, workspace gigabytes and a Token budget here).
+    patientBuild: Boolean = com.superline.app.bootstrap.ManagedInstallation.enabled,
 ) {
     val context = LocalContext.current
     var editingLimit by remember { mutableStateOf(false) }
@@ -129,48 +132,50 @@ fun DuringWorkScreen(
             ) {
                 MikaSwitch(animationsOff, onAnimationsOff, Modifier.testTag("work-animations-off"))
             }
-            ListRow(
-                MikaIcons.Clock, stringResource(R.string.settings_step_limit),
-                onClick = { customLimit = stepLimit?.takeIf { it !in STEP_LIMIT_PRESETS }?.toString().orEmpty(); editingLimit = true },
-                modifier = Modifier.focusHighlightTarget(SettingsFocusKey.STEP_LIMIT),
-            ) {
-                RowValue(stepLimit?.let { trPlural(R.plurals.chat_steps_n, it) } ?: stringResource(R.string.settings_step_limit_off))
-                RowChevron()
-            }
-            ListRow(
-                MikaIcons.Clock, stringResource(R.string.settings_trigger_run_limit),
-                onClick = { editingTriggerLimit = true },
-                modifier = Modifier.focusHighlightTarget(SettingsFocusKey.TRIGGER_RUN_LIMIT),
-            ) {
-                RowValue(triggerRunMinutes?.let { trPlural(R.plurals.settings_trigger_run_minutes_n, it) } ?: stringResource(R.string.settings_step_limit_off))
-                RowChevron()
-            }
-            TierSettingRow(R.string.settings_sandbox_budget, R.string.settings_sandbox_budget_sub, FeatureFlags.SANDBOX_BUDGET_MINUTES,
-                R.plurals.settings_sandbox_budget_minutes_n, sandboxBudgetMinutes, onSandboxBudgetMinutes,
-                Modifier.focusHighlightTarget(SettingsFocusKey.SANDBOX_BUDGET))
-            TierSettingRow(R.string.settings_attachment_file_limit, R.string.settings_attachment_file_limit_sub, FeatureFlags.ATTACHMENT_FILE_LIMIT_MB,
-                R.plurals.settings_attachment_file_limit_mb_n, attachmentMaxMb, onAttachmentMaxMb,
-                Modifier.focusHighlightTarget(SettingsFocusKey.ATTACHMENT_LIMIT))
-            TierSettingRow(R.string.settings_workspace_size_limit, R.string.settings_workspace_size_limit_sub, FeatureFlags.WORKSPACE_LIMIT_GB,
-                R.plurals.settings_workspace_size_limit_gb_n, workspaceMaxGb, onWorkspaceMaxGb,
-                Modifier.focusHighlightTarget(SettingsFocusKey.WORKSPACE_LIMIT))
-            ListRow(
-                MikaIcons.Clock, stringResource(R.string.settings_task_token_budget),
-                onClick = {
-                    customTokenBudget = tokenBudget?.takeIf { it !in TokenBudgetLimits.PRESETS }?.toString().orEmpty()
-                    editingTokenBudget = true
-                },
-                modifier = Modifier.focusHighlightTarget(SettingsFocusKey.TOKEN_BUDGET),
-            ) {
-                RowValue(tokenBudget?.let(::tokenBudgetNumber) ?: stringResource(R.string.settings_token_budget_unlimited))
-                RowChevron()
-            }
-            ListRow(
-                null, stringResource(R.string.settings_show_task_cost),
-                onClick = { onShowTaskCost(!showTaskCost) },
-                modifier = Modifier.focusHighlightTarget(SettingsFocusKey.SHOW_TASK_COST),
-            ) {
-                MikaSwitch(showTaskCost, onShowTaskCost, Modifier.testTag("work-show-task-cost"))
+            if (!patientBuild) {
+                ListRow(
+                    MikaIcons.Clock, stringResource(R.string.settings_step_limit),
+                    onClick = { customLimit = stepLimit?.takeIf { it !in STEP_LIMIT_PRESETS }?.toString().orEmpty(); editingLimit = true },
+                    modifier = Modifier.focusHighlightTarget(SettingsFocusKey.STEP_LIMIT),
+                ) {
+                    RowValue(stepLimit?.let { trPlural(R.plurals.chat_steps_n, it) } ?: stringResource(R.string.settings_step_limit_off))
+                    RowChevron()
+                }
+                ListRow(
+                    MikaIcons.Clock, stringResource(R.string.settings_trigger_run_limit),
+                    onClick = { editingTriggerLimit = true },
+                    modifier = Modifier.focusHighlightTarget(SettingsFocusKey.TRIGGER_RUN_LIMIT),
+                ) {
+                    RowValue(triggerRunMinutes?.let { trPlural(R.plurals.settings_trigger_run_minutes_n, it) } ?: stringResource(R.string.settings_step_limit_off))
+                    RowChevron()
+                }
+                TierSettingRow(R.string.settings_sandbox_budget, R.string.settings_sandbox_budget_sub, FeatureFlags.SANDBOX_BUDGET_MINUTES,
+                    R.plurals.settings_sandbox_budget_minutes_n, sandboxBudgetMinutes, onSandboxBudgetMinutes,
+                    Modifier.focusHighlightTarget(SettingsFocusKey.SANDBOX_BUDGET))
+                TierSettingRow(R.string.settings_attachment_file_limit, R.string.settings_attachment_file_limit_sub, FeatureFlags.ATTACHMENT_FILE_LIMIT_MB,
+                    R.plurals.settings_attachment_file_limit_mb_n, attachmentMaxMb, onAttachmentMaxMb,
+                    Modifier.focusHighlightTarget(SettingsFocusKey.ATTACHMENT_LIMIT))
+                TierSettingRow(R.string.settings_workspace_size_limit, R.string.settings_workspace_size_limit_sub, FeatureFlags.WORKSPACE_LIMIT_GB,
+                    R.plurals.settings_workspace_size_limit_gb_n, workspaceMaxGb, onWorkspaceMaxGb,
+                    Modifier.focusHighlightTarget(SettingsFocusKey.WORKSPACE_LIMIT))
+                ListRow(
+                    MikaIcons.Clock, stringResource(R.string.settings_task_token_budget),
+                    onClick = {
+                        customTokenBudget = tokenBudget?.takeIf { it !in TokenBudgetLimits.PRESETS }?.toString().orEmpty()
+                        editingTokenBudget = true
+                    },
+                    modifier = Modifier.focusHighlightTarget(SettingsFocusKey.TOKEN_BUDGET),
+                ) {
+                    RowValue(tokenBudget?.let(::tokenBudgetNumber) ?: stringResource(R.string.settings_token_budget_unlimited))
+                    RowChevron()
+                }
+                ListRow(
+                    null, stringResource(R.string.settings_show_task_cost),
+                    onClick = { onShowTaskCost(!showTaskCost) },
+                    modifier = Modifier.focusHighlightTarget(SettingsFocusKey.SHOW_TASK_COST),
+                ) {
+                    MikaSwitch(showTaskCost, onShowTaskCost, Modifier.testTag("work-show-task-cost"))
+                }
             }
             ParallelRow(parallel, onParallelMax, Modifier.focusHighlightTarget(SettingsFocusKey.PARALLEL_TASKS))
         }
@@ -198,7 +203,7 @@ fun DuringWorkScreen(
             onDismiss = { editingTokenBudget = false },
         )
         // 允许 Mika 改自己的设置:默认关,打开后任务里才有 settings_list、settings_set
-        GroupCard(note = stringResource(R.string.settings_self_config_sub)) {
+        if (!patientBuild) GroupCard(note = stringResource(R.string.settings_self_config_sub)) {
             ListRow(
                 MikaIcons.Spark, stringResource(R.string.settings_self_config),
                 first = true,
@@ -209,7 +214,7 @@ fun DuringWorkScreen(
             }
         }
         // 允许 Mika 操作自己的界面:默认关;打开后任务里才有 mika_open_screen/open_file/notify/copy
-        GroupCard(note = stringResource(R.string.settings_self_operate_sub)) {
+        if (!patientBuild) GroupCard(note = stringResource(R.string.settings_self_operate_sub)) {
             ListRow(
                 MikaIcons.Screens, stringResource(R.string.settings_self_operate),
                 first = true,
@@ -231,7 +236,7 @@ fun DuringWorkScreen(
             }
         }
         // 允许外部脚本经广播建定时任务;默认关,开着时仍受每分钟限流并标记来源
-        GroupCard(note = stringResource(R.string.settings_external_schedule_sub)) {
+        if (!patientBuild) GroupCard(note = stringResource(R.string.settings_external_schedule_sub)) {
             ListRow(
                 MikaIcons.Code, stringResource(R.string.settings_external_schedule),
                 first = true,

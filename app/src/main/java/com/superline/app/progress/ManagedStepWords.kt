@@ -16,6 +16,18 @@ internal object ManagedStepWords {
     /** The patient wording of a tool's declared label, or null to keep the label. */
     fun toolLabel(declared: String): String? = TOOL_WORDS[declared]
 
+    /** A tool that declares no label, by its exact name: its plain words, or [SOME_STEP]; never the name itself. */
+    fun unlabelledTool(tool: String): String = UNLABELLED_TOOLS[tool] ?: SOME_STEP
+
+    const val SOME_STEP = "处理一下"
+
+    private val UNLABELLED_TOOLS = mapOf(
+        "phone_find_visually" to "在屏幕上找",
+        "phone_describe" to "看屏幕",
+        "web_find_visually" to "在网页上找",
+        "web_describe" to "看网页",
+    )
+
     /**
      * The one argument worth showing beside a step. Element numbers, key codes and internal names are dropped:
      * null means the step shows its tool label alone.
