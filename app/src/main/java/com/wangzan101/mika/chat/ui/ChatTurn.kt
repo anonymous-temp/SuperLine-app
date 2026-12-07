@@ -421,7 +421,7 @@ internal fun WorkBlock(
             if (elapsed != null) Text(ChatCopy.clock(elapsed), style = ClockText, color = c.ink3)
         }
         ex.goals?.let { GoalChecklistRow(it, ex.runId) }
-        if (ex.steps.isNotEmpty() || steers.isNotEmpty()) StepLine(ex.steps, ex.stepActions, steers, live = true, paused = paused)
+        if (ex.steps.isNotEmpty() || steers.isNotEmpty()) StepLine(ex.runId, ex.steps, ex.stepActions, steers, live = true, paused = paused)
         // 跑的时候就能进运行过程(页面按秒接着长);结束后收进「做了 N 步 · 查看过程」那一行
         ex.recordedRun?.let { id ->
             Row(
@@ -483,11 +483,15 @@ private enum class Dot { Done, Current, Paused, Dim }
  * 前面的收成一行,点开看全部。
  */
 @Composable
-private fun StepLine(steps: List<StepRow>, actions: Map<Int, List<StepAction>>, steers: List<String>, live: Boolean, paused: Boolean) {
+private fun StepLine(
+    runId: String?, steps: List<StepRow>, actions: Map<Int, List<StepAction>>, steers: List<String>, live: Boolean, paused: Boolean,
+) {
     val c = MikaTheme.colors
-    var all by rememberSaveable { mutableStateOf(!live) }
-    // 哪几步点开了:按这一屏里的序号记,列表变长也不乱
-    val expanded = remember { mutableStateMapOf<Int, Boolean>() }
+    // superline: what is open belongs to this run and to the row itself (see stepKeys); the same place on screen may
+    // show another run or another row after the list changes.
+    var all by rememberSaveable(runId) { mutableStateOf(!live) }
+    val expanded = remember(runId) { mutableStateMapOf<String, Boolean>() }
+    val keys = stepKeys(steps)
     // 步数多到值得收起来(超过这一屏列出的最近几步)时,才给「展开/收起」的开关
     val collapsible = steps.size > ChatCopy.VISIBLE_STEPS
     val hidden = if (all) 0 else (steps.size - ChatCopy.VISIBLE_STEPS).coerceAtLeast(0)
@@ -504,8 +508,8 @@ private fun StepLine(steps: List<StepRow>, actions: Map<Int, List<StepAction>>, 
         }
         val visible = steps.drop(hidden)
         visible.forEachIndexed { i, row ->
-            val key = hidden + i
-            val isLast = key == steps.lastIndex
+            val key = keys[hidden + i]
+            val isLast = hidden + i == steps.lastIndex
             // 用户插话:右侧一步,插在完成的步骤和当前步之间
             if (isLast) steers.forEach { SteerStepPill(it) }
             val dot = when {
@@ -529,6 +533,16 @@ private fun StepLine(steps: List<StepRow>, actions: Map<Int, List<StepAction>>, 
         if (all && collapsible) {
             StepItem(stringResource(R.string.collapse), "", Dot.Dim, current = false, link = true, onClick = { all = false })
         }
+    }
+}
+
+/** One stable key per row: its step number and its place among the rows of that step. */
+internal fun stepKeys(steps: List<StepRow>): List<String> {
+    val seen = mutableMapOf<Int, Int>()
+    return steps.map { row ->
+        val n = seen.getOrDefault(row.step, 0)
+        seen[row.step] = n + 1
+        "${row.step}:$n"
     }
 }
 
