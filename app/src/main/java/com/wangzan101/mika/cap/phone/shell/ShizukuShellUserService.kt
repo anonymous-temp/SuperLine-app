@@ -78,6 +78,8 @@ class ShizukuShellUserService : IMikaShell.Stub {
     override fun readClipText(): String? = delegate.readClipText()
     override fun recordSystemAudio(seconds: Int, info: android.os.Bundle): android.os.ParcelFileDescriptor? = delegate.recordSystemAudio(seconds, info)
 
+    override fun displayFocusStats(): android.os.Bundle? = delegate.displayFocusStats() // superline
+
     override fun findTaskForPackage(packageName: String, userId: Int, displayId: Int): IntArray? =
         delegate.findTaskForPackage(packageName, userId, displayId)
 

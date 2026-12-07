@@ -87,24 +87,43 @@ class ShellService(
         taskManager.javaClass.methods.first { it.name == "startActivityAsUser" && it.parameterTypes.size == 12 }
     }
 
-    override fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int): Int = try {
-        createVirtualDisplay(surface, width, height, dpi, trusted = true)
-    } catch (t: Throwable) {
-        if (!retryWithoutTrust(t)) {
-            Log.e(TAG, "createDisplay failed", t)
-            -1
-        } else {
-            // shell 没有 ADD_TRUSTED_DISPLAY 时(有的系统不给):去掉只对可信屏可用的几项再建一次。
-            // 退回后这块屏没有自己的焦点,自检页读它的标志会报「own focus no」并给出主屏焦点可能受影响的提示(Advice.FocusShared)。
-            Log.w(TAG, "createDisplay without trusted display flags, retrying", t)
-            try {
-                createVirtualDisplay(surface, width, height, dpi, trusted = false)
-            } catch (t: Throwable) {
+    override fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int): Int {
+        // superline: a debug build can be told to skip the trusted display (debug.superline.untrusted_display=1), so the
+        // lab reproduces phones that refuse it; the focus return then has to keep the main screen's Back working.
+        var trusted = !forceUntrustedDisplay()
+        val id = try {
+            createVirtualDisplay(surface, width, height, dpi, trusted)
+        } catch (t: Throwable) {
+            if (!trusted || !retryWithoutTrust(t)) {
                 Log.e(TAG, "createDisplay failed", t)
                 -1
+            } else {
+                // shell 没有 ADD_TRUSTED_DISPLAY 时(有的系统不给):去掉只对可信屏可用的几项再建一次。
+                // 退回后这块屏没有自己的焦点,自检页读它的标志会报「own focus no」并给出主屏焦点可能受影响的提示(Advice.FocusShared)。
+                Log.w(TAG, "createDisplay without trusted display flags, retrying", t)
+                trusted = false
+                try {
+                    createVirtualDisplay(surface, width, height, dpi, trusted = false)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "createDisplay failed", t)
+                    -1
+                }
             }
         }
+        // superline: remember what kind of display it is, so the focus goes back to the main screen after input (FocusReturn).
+        if (id >= 0) focusReturn.track(id, trusted, hasOwnFocus(displayFlags(Build.VERSION.SDK_INT, trusted)))
+        return id
     }
+
+    /** superline: the top-focus bookkeeping for this helper's displays; see [FocusReturn]. */
+    internal val focusSignal by lazy { FocusSignal({ taskManager }) { focusReturn.hint() } }
+    internal val focusReturn: FocusReturn by lazy {
+        val thread = FocusReturnThread()
+        FocusReturn(FocusCalls({ taskManager }, ::tasksOn), thread::post, watching = { focusSignal.listen(it) })
+    }
+
+    /** superline: how the top focus behaved here, for the once-per-version diagnostic (keys in [focusStatsBundle]). */
+    override fun displayFocusStats(): Bundle = focusStatsBundle(focusReturn.stats())
 
     override fun resizeDisplay(displayId: Int, surface: Surface, width: Int, height: Int, dpi: Int): Boolean = synchronized(displays) {
         val vd = displays[displayId] ?: return@synchronized false
@@ -144,6 +163,7 @@ class ShellService(
     }
 
     override fun releaseDisplay(displayId: Int) {
+        focusReturn.untrack(displayId) // superline
         awake.stop(displayId)
         // 锁里只摘下来,关监听(binder)和放屏在锁外做
         val (vd, watch) = synchronized(displays) {
@@ -161,7 +181,7 @@ class ShellService(
      * 以 shell 包名调用 IActivityTaskManager.startActivityAsUser,带 ActivityOptions.setLaunchDisplayId。
      * 占用只看本来那份(Mika 所在用户里的):用户在主屏用着装在别的用户里的那份时,不挡这一份。
      */
-    override fun startApp(displayId: Int, packageName: String): Int = start(displayId, packageName, myUser)
+    override fun startApp(displayId: Int, packageName: String): Int = start(displayId, packageName, myUser).also { focusReturn.touched(displayId) }
 
     /** ILauncherApps(LauncherApps 背后的系统服务);拿不到为 null。 */
     internal val launcherApps: Any? by lazy {
@@ -176,7 +196,7 @@ class ShellService(
      * 它在别的屏上还有任务(用户的状态)就绝不结束,改为普通启动并返回 [START_OK_COLD_IGNORED];
      * 用户正在主屏用它时不启动。
      */
-    override fun restartApp(displayId: Int, packageName: String): Int = restart(displayId, packageName, myUser)
+    override fun restartApp(displayId: Int, packageName: String): Int = restart(displayId, packageName, myUser).also { focusReturn.touched(displayId) }
 
     /** 在另一份用户里打开:只认 [appCopyUsers] 判为能用的那几份(私密空间、别人的用户一律不碰),规则见 [AppCopies]。 */
     override fun startAppInUser(displayId: Int, packageName: String, userId: Int, cold: Boolean): Int {
@@ -192,7 +212,7 @@ class ShellService(
             Log.w(TAG, "refused to start $packageName in user $userId")
             return START_USER_NOT_ALLOWED
         }
-        return if (cold) restart(displayId, packageName, userId) else start(displayId, packageName, userId)
+        return (if (cold) restart(displayId, packageName, userId) else start(displayId, packageName, userId)).also { focusReturn.touched(displayId) }
     }
 
     override fun appCopyUsers(): Bundle? = try {
@@ -213,20 +233,20 @@ class ShellService(
      * 只有一个 App 能打开时直接指定到那个页面,免得系统另选。
      */
     override fun startView(displayId: Int, action: String?, uri: String?, packageName: String?): Int =
-        launchView(displayId, action, uri, packageName)
+        launchView(displayId, action, uri, packageName).also { focusReturn.touched(displayId) }
 
     /**
      * 把文字分享给 [packageName]:ACTION_SEND text/plain 带 EXTRA_TEXT,只交给这个包。它没有收文字分享的页面返回 [START_UNRESOLVED];
      * 和 [startApp] 一样,用户在主屏用着它时不启动。只有一个收分享的页面时直接指定,有几个时由系统问用哪一个。
      */
-    override fun startShare(displayId: Int, packageName: String, text: String): Int = launchShare(displayId, packageName, text)
+    override fun startShare(displayId: Int, packageName: String, text: String): Int = launchShare(displayId, packageName, text).also { focusReturn.touched(displayId) }
 
     /**
      * 把一个工作区文件分享给 [packageName]:ACTION_SEND + EXTRA_STREAM,content URI 允许对方读,只交给这个包。
      * 它没有收这类分享的页面返回 [START_UNRESOLVED];用户在主屏用着它时不启动。只打开分享页,发不发由模型在那一页上点。
      */
     override fun startShareFile(displayId: Int, packageName: String, uri: String, mime: String, text: String): Int =
-        launchShareFile(displayId, packageName, uri, mime, text)
+        launchShareFile(displayId, packageName, uri, mime, text).also { focusReturn.touched(displayId) }
 
     /**
      * 系统动作(见 [SystemIntents]):只放行那几种 intent。没有页面接返回 [START_UNRESOLVED];和 [startView] 一样,
@@ -234,7 +254,7 @@ class ShellService(
      * [asMika]:以 Mika 的身份启动(权限按 Mika 查),屏和后台启动按发出的这一方(shell)查,仍落在这块屏上。
      */
     override fun startSystemAction(displayId: Int, intent: Intent, asMika: android.app.PendingIntent?): Int =
-        launchSystemAction(displayId, intent, asMika)
+        launchSystemAction(displayId, intent, asMika).also { focusReturn.touched(displayId) }
 
     override fun displayOfTask(taskId: Int): Int = try {
         task(taskId)?.let { TASK_INFO.getField("displayId").getInt(it) } ?: -1
@@ -317,7 +337,7 @@ class ShellService(
     } catch (t: Throwable) {
         Log.w(TAG, "moveRootTaskToDisplay unavailable, falling back to am", t)
         exec("am", "display", "move-stack", "$taskId", "$displayId") == 0
-    }
+    }.also { focusReturn.touched(displayId) } // superline: a task moved onto SuperLine's display takes the top focus
 
     /**
      * 任务结束时留在主屏后面的任务:任务编号 → 键([AppsAfterTask.keyOf])和记下的时刻。下次 Mika 打开同一份 App 时把它挪回来([resumeKept])。
@@ -387,21 +407,24 @@ class ShellService(
     }
 
     // 按键、文字、触摸的注入见 ShellInputOps.kt
-    override fun injectKey(displayId: Int, keyCode: Int): Boolean = sendKey(displayId, keyCode)
+    // superline: keys need the top focus on a display without its own, touches take it; both hand it back afterwards (FocusReturn).
+    override fun injectKey(displayId: Int, keyCode: Int): Boolean = focusReturn.forKey(displayId) { sendKey(displayId, keyCode) }
 
     /** 自有虚拟屏上的 Ctrl+A / Ctrl+V,同时发送修饰键按下和抬起;松开修饰键失败不会把已经发出的正文判成未发送。 */
-    override fun injectCtrlKey(displayId: Int, keyCode: Int): Int = sendCtrlKey(displayId, keyCode)
+    override fun injectCtrlKey(displayId: Int, keyCode: Int): Int = focusReturn.forKey(displayId) { sendCtrlKey(displayId, keyCode) }
 
-    override fun injectAsciiText(displayId: Int, taskId: Int, packageName: String, text: String): Int = sendAsciiText(displayId, taskId, packageName, text)
+    override fun injectAsciiText(displayId: Int, taskId: Int, packageName: String, text: String): Int =
+        focusReturn.forKey(displayId) { sendAsciiText(displayId, taskId, packageName, text) }
 
-    override fun injectTap(displayId: Int, x: Int, y: Int): Boolean = sendTap(displayId, x, y)
+    override fun injectTap(displayId: Int, x: Int, y: Int): Boolean = sendTap(displayId, x, y).also { focusReturn.touched(displayId) }
 
     /**
      * 一根手指的一笔:按下、按 [times] 逐点移动、在最后一点抬起;每个事件到了它的时刻才注入(事件时间就是那一刻),
      * App 看到的速度就是 Mika 排好的快慢。只发到 Mika 自己的屏。按下没注入成功返回 false(调用方改走别的路);
      * 按下之后中途哪个点没注入成功也照样往下走,最后一定补发抬起,不让手指一直按着。
      */
-    override fun injectStroke(displayId: Int, xs: IntArray, ys: IntArray, times: LongArray): Boolean = sendStroke(displayId, xs, ys, times)
+    override fun injectStroke(displayId: Int, xs: IntArray, ys: IntArray, times: LongArray): Boolean =
+        sendStroke(displayId, xs, ys, times).also { focusReturn.touched(displayId) }
 
     override fun listUsers(): String? = sh("pm", "list", "users").takeIf { it.first == 0 }?.second
 
@@ -606,6 +629,7 @@ class ShellService(
             AppAudioKey.parse(key)?.let { (pkg, user) -> audioMuted(pkg, user, false) } ?: synchronized(muted) { muted.remove(key) }
         }
         awake.stopAll()
+        focusReturn.untrackAll() // superline
         val (all, watch) = synchronized(displays) {
             displays.values.toList().also { displays.clear() } to orientationWatch.also { orientationWatch = null }
         }
@@ -731,6 +755,41 @@ class ShellService(
          */
         internal fun resolveTargetUid(sdkInt: Int, packageName: String?, userId: Int, uidLookup: (String, Int) -> Int): Int? =
             if (sdkInt < 33 || packageName == null) null else uidLookup(packageName, userId).takeIf { it >= 0 }
+
+        /** superline: whether flags from [displayFlags] give the display a focus of its own (Android 14+, trusted). */
+        internal fun hasOwnFocus(flags: Int): Boolean = flags and FLAG_OWN_FOCUS != 0
+
+        /** superline: debug builds only; `adb shell setprop debug.superline.untrusted_display 1` before a task starts. */
+        internal const val UNTRUSTED_DISPLAY_PROP = "debug.superline.untrusted_display"
+
+        internal fun forceUntrustedDisplay(debug: Boolean = com.wangzan101.mika.BuildConfig.DEBUG, prop: () -> String? = { systemProperty(UNTRUSTED_DISPLAY_PROP) }): Boolean =
+            debug && prop() == "1"
+
+        @SuppressLint("PrivateApi")
+        private fun systemProperty(name: String): String? = runCatching {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String?
+        }.getOrNull()
+
+        // superline: displayFocusStats() keys
+        const val FOCUS_TRUSTED = "trusted"
+        const val FOCUS_OWN = "own_focus"
+        const val FOCUS_INPUTS = "inputs"
+        const val FOCUS_TAKEN = "taken"
+        const val FOCUS_RETURNED = "returned"
+        const val FOCUS_RETURN_FAILED = "return_failed"
+        const val FOCUS_LENT = "lent"
+        const val FOCUS_LEND_FAILED = "lend_failed"
+
+        internal fun focusStatsBundle(s: FocusReturn.Stats): Bundle = Bundle().apply {
+            s.trusted?.let { putBoolean(FOCUS_TRUSTED, it) }
+            s.ownFocus?.let { putBoolean(FOCUS_OWN, it) }
+            putInt(FOCUS_INPUTS, s.inputs)
+            putInt(FOCUS_TAKEN, s.taken)
+            putInt(FOCUS_RETURNED, s.returned)
+            putInt(FOCUS_RETURN_FAILED, s.returnFailed)
+            putInt(FOCUS_LENT, s.lent)
+            putInt(FOCUS_LEND_FAILED, s.lendFailed)
+        }
 
         /** 只有缺权限(SecurityException,如 shell 没有 ADD_TRUSTED_DISPLAY)才值得去掉可信标志再试;别的失败照旧报错。 */
         internal fun retryWithoutTrust(t: Throwable): Boolean = t is SecurityException

@@ -159,6 +159,10 @@ interface IMikaShell {
     // 录系统正在放的声音 seconds 秒,WAV 写进返回的管道;info 里放 source(playback_capture / submix)。开不起来为 null。
     @nullable ParcelFileDescriptor recordSystemAudio(int seconds, out Bundle info) = 65;
 
+    // superline: how the top input focus behaved since the helper started: the latest display's trusted and own_focus,
+    // and the counts inputs, taken, returned, return_failed, lent, lend_failed (see FocusReturn). An older helper answers null.
+    @nullable Bundle displayFocusStats() = 66;
+
     // 沿用早先定下的销毁事务号;AIDL 要求要么全部方法编号要么都不编号
     void destroy() = 16777114;
 }
