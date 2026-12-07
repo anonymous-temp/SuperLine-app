@@ -84,13 +84,14 @@ internal object ManagedStepWords {
         // Finding things on the screen
         addAll(say("页面变了，要重新看一下", "ref_expired", "no_snapshot", "tab_changed"))
         addAll(say("页面上没找到要点的地方", "element_not_found", "target_unresolved", "target_required", "dialog_not_found",
-            "capture_not_found"))
-        addAll(say("页面上有好几处很像，分不清是哪个", "element_ambiguous", "ambiguous_target", "match_not_unique"))
+            "capture_not_found", "button_not_found", "target_not_found"))
+        addAll(say("页面上有好几处很像，分不清是哪个", "element_ambiguous", "ambiguous_target", "match_not_unique", "ambiguous_button"))
         addAll(say("等的页面一直没出现", "condition_unmet"))
         addAll(say("没能从页面上找到内容", "query_failed", "read_failed", "script_error"))
         // Apps and pages
         addAll(say("还没打开要用的 App", "no_app_open", "no_app"))
-        addAll(say("这个 App 已经退出了，要重新打开", "app_left_display"))
+        addAll(say("这个 App 已经退出了，要重新打开", "app_left_display", "app_closed"))
+        addAll(say("这个 App 跑到你的屏幕上了", "app_on_user_screen"))
         addAll(say("手机上没找到这个 App", "app_not_found"))
         addAll(say("你正在用这个 App，先不打扰你", "app_in_use_by_user"))
         addAll(say("要用的 App 没在前面", "app_not_in_front"))
@@ -105,6 +106,10 @@ internal object ManagedStepWords {
         // Acting
         addAll(say("手机没能完成这个动作", "action_failed", "operation_failed"))
         addAll(say("刚才的操作没有生效", "action_not_applied"))
+        addAll(say("这一下没有点上", "input_not_delivered"))
+        addAll(say("返回没有成功", "back_failed"))
+        addAll(say("滑不动了，可能已经到底", "scroll_not_possible"))
+        addAll(say("字没有输进去", "input_not_sent", "paste_unavailable"))
         addAll(say("没法确认字有没有输进去", "key_input_unconfirmed", "input_uncertain"))
         addAll(say("等太久了，没有反应", "action_timeout", "timeout", "timed_out", "ai_timeout", "video_timeout"))
         addAll(say("这台手机不支持这样操作", "actions_unavailable", "unsupported", "not_supported", "double_click_unsupported",
@@ -162,7 +167,7 @@ internal object ManagedStepWords {
         addAll(say("音量没调成", "volume_restricted", "volume_unavailable"))
         addAll(say("读不到通知", "notices_unavailable"))
         addAll(say("没能分享过去", "cannot_share", "share_failed", "share_unavailable", "share_limit"))
-        addAll(say("没有可以放回屏幕的 App", "nothing_to_present"))
+        addAll(say("没能把 App 放回你的屏幕", "nothing_to_present", "present_failed", "no_user_app"))
         addAll(say("微信发不过去", "wechat_owner_unavailable"))
         addAll(say("电话操作没成功", "invalid_digits", "execution_uncertain", "stale_response"))
         addAll(say("暂时用不了", "unavailable"))

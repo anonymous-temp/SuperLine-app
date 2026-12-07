@@ -172,8 +172,10 @@ internal fun StatusCard(
         }
         is ExchangeStatus.Failed -> Column(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(8.dp).background(MikaTheme.colors.bad, CircleShape))
-                Text(stringResource(R.string.chat_not_done), style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
+                // superline: A run that stopped short but did part of the work is partly done, in plain colours.
+                Box(Modifier.size(8.dp).background(if (status.partly) MikaTheme.colors.ink3 else MikaTheme.colors.bad, CircleShape))
+                Text(stringResource(if (status.partly) R.string.personal_status_partial else R.string.chat_not_done),
+                    style = MikaType.BodyStrong, color = MikaTheme.colors.ink)
             }
             MarkdownText(status.reason, AnswerText.copy(color = MikaTheme.colors.ink), Modifier.padding(top = 6.dp).answerSurface())
             RecoveryActions(runId, recover)

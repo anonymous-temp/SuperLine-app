@@ -84,7 +84,8 @@ sealed interface ExchangeStatus {
             else -> note?.let { tr(R.string.chat_unverified_because, it) } ?: tr(R.string.chat_unverified)
         }
     }
-    data class Failed(val reason: String) : ExchangeStatus
+    // superline: [partly] marks a managed run that stopped short but handed over what it did (shown as partly done, not red).
+    data class Failed(val reason: String, val partly: Boolean = false) : ExchangeStatus
     /**
      * 用户停止了。[summary] 是停止后补上的交代(做过什么、哪些没做完),当作这一轮的回答;还没写好、没什么可交代时为 null。
      * [summarizing] 时交代还在写(「正在整理已做的事…」)。

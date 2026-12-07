@@ -179,7 +179,8 @@ internal object ChatReduce {
                 }
                 ExchangeStatus.Cancelled(summary)
             }
-            else -> ExchangeStatus.Failed(t.outcome)
+            else -> ExchangeStatus.Failed(t.outcome, partly = com.superline.app.bootstrap.ManagedInstallation.enabled &&
+                t.result == com.wangzan101.mika.core.agent.RunOutcome.Partial.wire)
         }
         return Exchange(t.userText, emptyList(), status, live = false, runId = t.runId,
             memoryNotes = t.memoryNotes, usedMemory = t.usedMemory, skillNotes = t.skillNotes,
