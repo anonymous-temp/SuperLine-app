@@ -84,6 +84,10 @@ import com.wangzan101.mika.ui.theme.MikaRadius
 import com.wangzan101.mika.ui.theme.MikaShapes
 import com.wangzan101.mika.ui.components.floatShadow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import com.superline.app.pip.pipFootprint
 
 /** 小窗宽度:收起 / 展开。高度按画面(没有画面时按主屏)的长宽比算,整屏完整显示、不裁底部。 */
 private val CollapsedWidth = 96.dp
@@ -132,8 +136,27 @@ fun AgentPip(
     onToggleSound: () -> Unit = {},
     /** 画面左下角写的事情名字(前台同时办着几件时说明这是哪件);为 null 不写。 */
     label: String? = null,
+    // superline: how much room, in pixels, the list under the window should leave after its last message.
+    onReserve: (Int) -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        // superline: the open window or the small button left after closing it, whichever rests over the list now.
+        var windowRoom by remember { mutableIntStateOf(0) }
+        var buttonHeight by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        val areaHeight = constraints.maxHeight.toFloat()
+        fun room(height: Float) = with(density) {
+            pipFootprint(height, 12.dp.toPx(), areaHeight, topInset, bottomInset, 72.dp.toPx())
+        }
+        val reserve = when {
+            !pip.visible || pip.mode == PipMode.Done -> 0
+            pip.closed -> room(buttonHeight.toFloat())
+            else -> windowRoom
+        }
+        val report by rememberUpdatedState(onReserve)
+        LaunchedEffect(reserve) { report(reserve) }
+        DisposableEffect(Unit) { onDispose { report(0) } }
+
         val fade = if (reduceMotion) tween<Float>(150) else tween(300)
         // 关掉了:只留右下角的小按钮(任务做完那几秒不留)
         AnimatedVisibility(
@@ -141,7 +164,8 @@ fun AgentPip(
             enter = fadeIn(fade), exit = fadeOut(fade),
         ) {
             val bottom = with(LocalDensity.current) { bottomInset.toDp() }
-            ClosedPip(pip.mode == PipMode.NeedsYou, reduceMotion, Modifier.padding(end = 12.dp, bottom = bottom + 12.dp), onReopen, onAttention)
+            ClosedPip(pip.mode == PipMode.NeedsYou, reduceMotion,
+                Modifier.padding(end = 12.dp, bottom = bottom + 12.dp).onSizeChanged { buttonHeight = it.height }, onReopen, onAttention)
         }
         AnimatedVisibility(pip.visible && !pip.closed && pip.expanded, enter = fadeIn(fade), exit = fadeOut(fade)) {
             Box(Modifier.fillMaxSize().background(MikaTheme.colors.floatShadow.copy(alpha = 0.12f)).pointerInput(Unit) { detectTapGestures { onCollapse() } })
@@ -154,6 +178,7 @@ fun AgentPip(
                 onClose = onClose,
                 onToggleSound = onToggleSound,
                 label = label,
+                onRestingHeight = { windowRoom = room(it) },
             )
         }
     }
@@ -208,6 +233,7 @@ private fun PipWindow(
     onClose: () -> Unit,
     onToggleSound: () -> Unit,
     label: String?,
+    onRestingHeight: (Float) -> Unit,
 ) {
     val density = LocalDensity.current
     var expandedScale by rememberSaveable { mutableStateOf(1f) }
@@ -259,6 +285,13 @@ private fun PipWindow(
     val attend by rememberUpdatedState(onAttention)
 
     var corner by rememberSaveable { mutableStateOf(Corner.BottomEnd) }
+    // superline: only a small window at a bottom corner covers the end of the list; an enlarged one keeps what it had.
+    val atBottom = corner == Corner.BottomEnd || corner == Corner.BottomStart
+    val restingHeight = if (atBottom) with(density) { target.second.toPx() } else 0f
+    val reportHeight by rememberUpdatedState(onRestingHeight)
+    LaunchedEffect(restingHeight, pip.expanded, areaHeight, topInset, bottomInset) {
+        if (!pip.expanded) reportHeight(restingHeight)
+    }
     // 拖动或弹簧途中的位置;为空表示贴在 corner 上(展开收起时跟着大小一起贴角)
     var free by remember { mutableStateOf<Offset?>(null) }
     val scope = rememberCoroutineScope()

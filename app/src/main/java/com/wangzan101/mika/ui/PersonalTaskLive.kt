@@ -111,6 +111,8 @@ internal fun DelegatedTaskPip(
     operateEnabled: Boolean,
     reduceMotion: Boolean,
     onAttention: (PersonalTask) -> Unit,
+    // superline: shared with the chat under the window (room after its last message, header and composer heights).
+    clearance: com.superline.app.pip.PipClearance? = null,
 ) {
     val ui by chat.ui.collectAsState()
     val live by frames.collectAsState()
@@ -131,9 +133,10 @@ internal fun DelegatedTaskPip(
     val frame = live ?: lastFrame.takeIf { ui.pip.visible && ui.pip.mode == PipMode.Done }
     val density = LocalDensity.current
     // superline's header (portrait and status line) and the composer stay uncovered.
-    val top = WindowInsets.statusBars.getTop(density) + with(density) { DELEGATED_PIP_HEADER_HEIGHT.toPx() }
-    val bottom = WindowInsets.navigationBars.getBottom(density) + with(density) { DELEGATED_PIP_COMPOSER_HEIGHT.toPx() }
+    val top = delegatedPipTop(clearance)
+    val bottom = delegatedPipBottom(clearance)
     AgentPip(
+        onReserve = { height -> clearance?.reserve = height },
         pip = ui.pip,
         frame = frame,
         webContent = if (ui.pip.mode == PipMode.Done) lastFrameWasWeb else webLive,
@@ -155,6 +158,22 @@ internal fun DelegatedTaskPip(
     )
 }
 
-// superline: Shared with the cloud step's small window (com.superline.app.cloud.CloudErrandPip).
-internal val DELEGATED_PIP_HEADER_HEIGHT = 128.dp
-internal val DELEGATED_PIP_COMPOSER_HEIGHT = 92.dp
+// superline: Shared with the cloud step's small window (com.superline.app.cloud.CloudErrandPip). The measured sizes of
+// the chat under the window are used; the two constants only stand in before the first measurement.
+private val DELEGATED_PIP_HEADER_HEIGHT = 128.dp
+private val DELEGATED_PIP_COMPOSER_HEIGHT = 92.dp
+
+@Composable
+internal fun delegatedPipTop(clearance: com.superline.app.pip.PipClearance?): Float {
+    val density = LocalDensity.current
+    val header = clearance?.header?.takeIf { it > 0 }?.toFloat() ?: with(density) { DELEGATED_PIP_HEADER_HEIGHT.toPx() }
+    return WindowInsets.statusBars.getTop(density) + header
+}
+
+@Composable
+internal fun delegatedPipBottom(clearance: com.superline.app.pip.PipClearance?): Float {
+    val density = LocalDensity.current
+    // The measured composer already includes the navigation bar and the keyboard.
+    return clearance?.composer?.takeIf { it > 0 }?.toFloat()
+        ?: (WindowInsets.navigationBars.getBottom(density) + with(density) { DELEGATED_PIP_COMPOSER_HEIGHT.toPx() })
+}

@@ -264,6 +264,8 @@ fun ChatScreen(
     var editRequest by remember { mutableIntStateOf(0) }
     var composerHeight by rememberSaveable { mutableIntStateOf(0) }
     var topHeight by rememberSaveable { mutableIntStateOf(0) }
+    // superline: room after the last message for the small window that floats over the list.
+    var pipReserve by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -381,10 +383,11 @@ fun ChatScreen(
 
     // 输入栏变高(多半是输入法弹起,也可能是附件、多行输入):原本跟着最新消息时,对话流一起往上顶同样的距离,
     // 最后一条仍贴着输入栏;用户正往上翻看时不动。变矮时列表到底自己会收回来。
-    var lastComposerHeight by remember { mutableIntStateOf(composerHeight) }
-    LaunchedEffect(composerHeight) {
-        val grown = composerHeight - lastComposerHeight
-        lastComposerHeight = composerHeight
+    // superline: the room kept for the small window moves the list the same way a taller composer does.
+    var lastComposerHeight by remember { mutableIntStateOf(composerHeight + pipReserve) }
+    LaunchedEffect(composerHeight + pipReserve) {
+        val grown = composerHeight + pipReserve - lastComposerHeight
+        lastComposerHeight = composerHeight + pipReserve
         if (grown > 0 && followingTail && !listState.isScrollInProgress) listState.scrollBy(grown.toFloat())
     }
 
@@ -446,7 +449,7 @@ fun ChatScreen(
                 contentPadding = with(density) {
                     PaddingValues(
                         start = if (emptyConversation) 0.dp else 16.dp, end = if (emptyConversation) 0.dp else 16.dp,
-                                        top = topHeight.toDp() + 4.dp, bottom = composerHeight.toDp() + if (emptyConversation) 0.dp else 12.dp,
+                                        top = topHeight.toDp() + 4.dp, bottom = (composerHeight + pipReserve).toDp() + if (emptyConversation) 0.dp else 12.dp,
                     )
                 },
             ) {
@@ -739,6 +742,7 @@ fun ChatScreen(
             reduceMotion = reduceMotion,
             topInset = topHeight.toFloat(),
             bottomInset = composerHeight.toFloat(),
+            onReserve = { height -> if (managed) pipReserve = height },
             onExpand = { if (deskPip != null) deskPipExpanded = deskPip.taskId else vm.expandPip() },
             onCollapse = { if (deskPip != null) deskPipExpanded = null else vm.collapsePip() },
             // 关掉小画面:这个任务结束前只剩右下角的小按钮;提示一句还能去哪看

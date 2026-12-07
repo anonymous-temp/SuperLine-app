@@ -1,9 +1,6 @@
 package com.superline.app.cloud
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -11,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.superline.core.cloud.CloudErrandView
 import com.superline.core.personal.PersonalServerTime
@@ -24,8 +20,8 @@ import com.wangzan101.mika.chat.ui.StepState
 import com.wangzan101.mika.chat.ui.WorkBlock
 import com.wangzan101.mika.core.personal.PersonalAgent
 import com.wangzan101.mika.core.personal.PersonalTask
-import com.wangzan101.mika.ui.DELEGATED_PIP_COMPOSER_HEIGHT
-import com.wangzan101.mika.ui.DELEGATED_PIP_HEADER_HEIGHT
+import com.wangzan101.mika.ui.delegatedPipBottom
+import com.wangzan101.mika.ui.delegatedPipTop
 
 /*
  * superline: A step running on the cloud phone shows in the chat as the same live task row (Mika's step block, every line
@@ -59,7 +55,9 @@ internal fun cloudFramesWanted(started: Boolean, closed: Boolean): Boolean = sta
  * close to keep only the button, as for a step on this phone. It appears with the first frame.
  */
 @Composable
-internal fun CloudErrandPip(cloud: CloudErrands, task: PersonalTask, reduceMotion: Boolean) {
+internal fun CloudErrandPip(
+    cloud: CloudErrands, task: PersonalTask, reduceMotion: Boolean, clearance: com.superline.app.pip.PipClearance? = null,
+) {
     val errand = task.cloudErrand ?: return
     var pip by remember(errand) { mutableStateOf(PipUi(visible = true)) }
     var frame by remember(errand) { mutableStateOf<Bitmap?>(null) }
@@ -72,10 +70,10 @@ internal fun CloudErrandPip(cloud: CloudErrands, task: PersonalTask, reduceMotio
     LaunchedEffect(errand, wanted) {
         if (wanted) cloud.frames(errand).collect { frame = it }
     }
-    val density = LocalDensity.current
-    val top = WindowInsets.statusBars.getTop(density) + with(density) { DELEGATED_PIP_HEADER_HEIGHT.toPx() }
-    val bottom = WindowInsets.navigationBars.getBottom(density) + with(density) { DELEGATED_PIP_COMPOSER_HEIGHT.toPx() }
+    val top = delegatedPipTop(clearance)
+    val bottom = delegatedPipBottom(clearance)
     AgentPip(
+        onReserve = { height -> clearance?.reserve = height },
         pip = pip.copy(visible = frame != null),
         frame = frame,
         webContent = false,
