@@ -50,7 +50,7 @@
     <string name="selfcheck_advice_setup">Yerleşik yardımcı çalışmıyor. Ayarlar › Telefon kontrolü\'nde kurulumu tamamlayın, sonra bunu tekrar çalıştırın.</string>
     <string name="selfcheck_advice_display">Mika\'nın sanal ekranı oluşturulamadı. Yardımcıyı yeniden bağlayıp tekrar deneyin; yine olmazsa lütfen bildirin.</string>
     <string name="selfcheck_advice_root_helper">Mika\'nın yardımcısı root olarak çalışıyor ve Android root\'un sanal ekran oluşturmasına izin vermiyor. Shizuku\'yu root yerine kablosuz hata ayıklama ile başlatın ya da Mika\'da Shell taşıma ayarını Kablosuz hata ayıklama yapın.</string>
-    <string name="selfcheck_advice_focus">Mika\'nın sanal ekranının kendi odağı yok, bu yüzden Mika çalışırken ekranınız odağı kısa süre kaybedebilir. Her şey yine de çalışır.</string>
+    <string name="selfcheck_advice_focus">Bu telefonda Mika\'nın sanal ekranı tuş girişini kendi başına alamıyor: Mika sanal ekrana dokunduktan sonraki yaklaşık iki saniye boyunca Geri hareketiniz veya yazdıklarınız Mika\'nın kullandığı uygulamaya gidebilir; ardından otomatik olarak ekranınıza döner. Geri işe yaramazsa biraz bekleyip yeniden deneyin.</string>
     <string name="selfcheck_advice_launch">Mika\'nın sanal ekranında bir sayfa açılmadı. Lütfen bildirin.</string>
     <string name="selfcheck_advice_on_main">Sistem Ayarları, Mika\'nın sanal ekranı yerine sizin ekranınızda açıldı. Lütfen bildirin.</string>
     <string name="selfcheck_advice_settings_in_use">Sistem Ayarları sizin ekranınızda açık, bu yüzden bu adım onu açmadı. Kapatıp bunu tekrar çalıştırın.</string>

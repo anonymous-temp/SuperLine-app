@@ -396,14 +396,23 @@ class AndroidSelfCheck(context: Context, private val status: () -> SystemStatus)
         }
         val flags = runCatching { app.getSystemService(DisplayManager::class.java).getDisplay(d.displayId)?.flags }.getOrNull()
         val own = flags?.let { it and ownFocusFlag() != 0 }
-        val detail = "created ${d.width}x${d.height}, own focus " + when (own) { true -> "yes"; false -> "no"; null -> "unknown" }
+        // superline: say whether the display is trusted too; an untrusted one (refused by the ROM, or forced in a debug build) never has its own focus.
+        val trusted = flags?.let { it and trustedFlag() != 0 }
+        fun yesNo(value: Boolean?) = when (value) { true -> "yes"; false -> "no"; null -> "unknown" }
+        val detail = "created ${d.width}x${d.height}, trusted ${yesNo(trusted)}, own focus ${yesNo(own)}"
         focusShared = Build.VERSION.SDK_INT < DeviceFacts.OWN_FOCUS_SDK || own == false
+        // superline: without its own focus the display takes the phone's Back for a moment after each action; the helper
+        // hands it back to the main screen after about two seconds of quiet (FocusReturn), which the advice says plainly.
+        val shared = " (focus goes back to the main screen about 2 s after each action)"
         return when {
-            Build.VERSION.SDK_INT < DeviceFacts.OWN_FOCUS_SDK -> CheckOutcome.partial("$detail (own focus needs Android 14)", Advice.FocusShared)
-            own == false -> CheckOutcome.partial(detail, Advice.FocusShared)
+            Build.VERSION.SDK_INT < DeviceFacts.OWN_FOCUS_SDK -> CheckOutcome.partial("$detail (own focus needs Android 14)$shared", Advice.FocusShared)
+            own == false -> CheckOutcome.partial("$detail$shared", Advice.FocusShared)
             else -> CheckOutcome.pass(detail)
         }
     }
+
+    /** superline: Display.FLAG_TRUSTED is hidden; read it by name, else the AOSP value. */
+    private fun trustedFlag(): Int = runCatching { Display::class.java.getField("FLAG_TRUSTED").getInt(null) }.getOrDefault(1 shl 7)
 
     /** 安卓 14 起显示的「自己的焦点」标志;常量没公开,先按名字取,取不到用原版的值。 */
     private fun ownFocusFlag(): Int = runCatching { Display::class.java.getField("FLAG_OWN_FOCUS").getInt(null) }.getOrDefault(1 shl 11)

@@ -50,7 +50,7 @@
     <string name="selfcheck_advice_setup">內建助手沒在運作:先在設定 › 手機操作裡完成設定,再查一次。</string>
     <string name="selfcheck_advice_display">無法建立 Mika 的虛擬螢幕。重新連線內建助手後再試;還不行請回報給我們。</string>
     <string name="selfcheck_advice_root_helper">內建助手正以 root 身分執行，Android 不允許 root 建立虛擬螢幕。請在 Shizuku 裡改用無線偵錯啟動（不要用 root 啟動）；或在 Mika 裡把「Shell 傳輸」改成「無線偵錯」。</string>
-    <string name="selfcheck_advice_focus">Mika 的虛擬螢幕沒有自己的焦點,Mika 在背景操作時你螢幕上的輸入焦點可能短暫消失,不影響使用。</string>
+    <string name="selfcheck_advice_focus">這支手機不讓 Mika 的虛擬螢幕單獨接收按鍵：Mika 在虛擬螢幕上點一下之後的兩秒左右，你按返回或打字可能會落到它正在用的 App 上，之後會自動交還給你的螢幕。按返回沒反應時，稍等一下再按。</string>
     <string name="selfcheck_advice_launch">頁面沒能開到 Mika 的虛擬螢幕上,請回報給我們。</string>
     <string name="selfcheck_advice_on_main">系統設定開到了你的螢幕上,而不是 Mika 的虛擬螢幕,請回報給我們。</string>
     <string name="selfcheck_advice_settings_in_use">系統設定正開在你的螢幕上,這一步沒去開啟它。關掉系統設定後再查一次。</string>

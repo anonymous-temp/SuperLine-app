@@ -50,7 +50,7 @@
     <string name="selfcheck_advice_setup">내장 도우미가 실행 중이 아니에요. 설정 › 휴대전화 제어에서 설정을 마친 뒤 다시 실행하세요.</string>
     <string name="selfcheck_advice_display">Mika의 가상 디스플레이를 만들지 못했어요. 도우미를 다시 연결하고 시도하세요. 그래도 안 되면 알려 주세요.</string>
     <string name="selfcheck_advice_root_helper">도우미가 root로 실행 중인데, Android는 root가 가상 디스플레이를 만드는 것을 허용하지 않아요. Shizuku를 root 대신 무선 디버깅으로 시작하거나, Mika에서 「셸 전송」을 「무선 디버깅」으로 바꾸세요.</string>
-    <string name="selfcheck_advice_focus">Mika의 가상 디스플레이에는 자체 포커스가 없어서, Mika가 작업하는 동안 내 화면의 입력 포커스가 잠깐 사라질 수 있어요. 모든 기능은 그대로 동작해요.</string>
+    <string name="selfcheck_advice_focus">이 휴대폰에서는 Mika의 가상 디스플레이가 키 입력을 따로 받지 못해요. Mika가 가상 디스플레이를 탭한 뒤 2초 정도는 뒤로 가기나 입력이 Mika가 쓰고 있는 앱으로 갈 수 있고, 그 뒤에는 자동으로 내 화면으로 돌아와요. 뒤로 가기가 안 되면 잠시 기다렸다가 다시 눌러 주세요.</string>
     <string name="selfcheck_advice_launch">Mika의 가상 디스플레이에서 페이지가 열리지 않았어요. 이 문제를 알려 주세요.</string>
     <string name="selfcheck_advice_on_main">시스템 설정이 Mika의 가상 디스플레이가 아니라 내 화면에서 열렸어요. 이 문제를 알려 주세요.</string>
     <string name="selfcheck_advice_settings_in_use">시스템 설정이 내 화면에 열려 있어서 이 단계에서 열지 못했어요. 닫고 다시 실행하세요.</string>
