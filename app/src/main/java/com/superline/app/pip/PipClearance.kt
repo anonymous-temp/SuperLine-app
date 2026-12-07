@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
  * says how much room the list must leave at its end; the chat says how tall its header and composer really are.
  */
 @Stable
-internal class PipClearance {
+class PipClearance {
     /** The room the list leaves after its last message; 0 while no window rests over it. */
     var reserve by mutableIntStateOf(0)
 
