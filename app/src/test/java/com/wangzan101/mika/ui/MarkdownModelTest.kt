@@ -24,6 +24,21 @@ class MarkdownModelTest {
         assertEquals(FontFamily.Monospace, styleOf("code").fontFamily)
     }
 
+    /** superline: a bold heading that ends in full-width punctuation and runs straight into the text closes. */
+    @Test
+    fun boldEndingInChinesePunctuationCloses() {
+        val t = para("**还没读的 2 份：**全身 PET-CT（4月10日）")
+        assertTrue("**" !in t.text)
+        val bold = t.spanStyles.single { it.item.fontWeight == FontWeight.SemiBold }
+        assertEquals("还没读的 2 份：", t.text.substring(bold.start, bold.end))
+        // An opener after punctuation stays an opener, and text that already worked is unchanged.
+        assertEquals("说明：**重点**内容", MarkdownModel.closeStrongAfterPunctuation("说明：**重点**内容"))
+        assertEquals("a **粗** b", MarkdownModel.closeStrongAfterPunctuation("a **粗** b"))
+        assertEquals("`**x：**y`", MarkdownModel.closeStrongAfterPunctuation("`**x：**y`"))
+        val two = para("**结论：**稳定；**建议：**复查")
+        assertEquals(2, two.spanStyles.count { it.item.fontWeight == FontWeight.SemiBold })
+    }
+
     @Test
     fun linksOnlyForOpenableSchemes() {
         val t = para("[官网](https://example.com) 和 [脚本](javascript:alert(1))")

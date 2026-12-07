@@ -48,7 +48,7 @@ class TaskGate(
     private var hasPassed = false
     /** 发现被挪走那一刻的点击计数:之后点的「继续」都算数,哪怕 Agent 还没走到 gate。 */
     @Volatile private var resumesAtMove = 0
-    /** superline: when a screen action last went through [pass] (uptime ms). */
+    /** superline: when a screen action last went through [pass] (monotonic ms). */
     @Volatile private var lastPassAt = Long.MIN_VALUE / 2
 
     fun onTaskMovedAway() {
@@ -124,7 +124,7 @@ class TaskGate(
                 }
                 else -> {
                     hasPassed = true
-                    lastPassAt = android.os.SystemClock.uptimeMillis()
+                    lastPassAt = monotonicMs()
                     setWaiting(null)
                     return recoveredMidRun
                 }
@@ -133,7 +133,10 @@ class TaskGate(
     }
 
     /** superline: a screen action went through the gate within the last [ms]. */
-    fun actedWithin(ms: Long, now: Long = android.os.SystemClock.uptimeMillis()): Boolean = now - lastPassAt in 0..ms
+    fun actedWithin(ms: Long, now: Long = monotonicMs()): Boolean = now - lastPassAt in 0..ms
+
+    /** superline: a monotonic clock that also runs in plain JVM tests. */
+    private fun monotonicMs() = System.nanoTime() / 1_000_000L
 
     /**
      * superline: puts the target app back on SuperLine's screen without a pause, for a move Android made by itself

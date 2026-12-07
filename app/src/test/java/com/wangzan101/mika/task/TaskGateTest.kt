@@ -37,6 +37,20 @@ class TaskGateTest {
         assertEquals(listOf<TaskState?>(null), reported)
     }
 
+    /** superline: a move Android makes right after an action goes back without a pause; nothing acted yet means no such move. */
+    @Test
+    fun aMoveRightAfterAnActionGoesBackWithoutAPause() = runTest {
+        assertFalse(gate.actedWithin(5_000))
+        gate.pass { reported += it }
+        assertTrue(gate.actedWithin(5_000))
+        assertFalse(gate.actedWithin(5_000, now = System.nanoTime() / 1_000_000L + 60_000))
+        assertTrue(gate.returnWithoutPause())
+        assertEquals(1, moveBackCalls)
+        shellUp.value = false
+        assertFalse(gate.returnWithoutPause())
+        assertEquals(1, moveBackCalls)
+    }
+
     @Test
     fun nonInteractiveWaitsForUnlockThenResumesByItself() = runTest {
         locked.value = LockState.Reading(interactive = false, keyguardLocked = false, deviceLocked = false).locked

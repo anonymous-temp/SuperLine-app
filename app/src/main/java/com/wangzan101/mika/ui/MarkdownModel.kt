@@ -90,12 +90,54 @@ object MarkdownModel {
 
     /** 解析失败(包括写到一半的流式文字导致的任何意外)时,整段按纯文字一段显示。 */
     fun parse(markdown: String, styles: Styles = Styles.Light): List<MdBlock> = try {
-        blocks(parser.parse(markdown), 0, styles)
+        blocks(parser.parse(closeStrongAfterPunctuation(markdown)), 0, styles)
     } catch (e: Exception) {
         plain(markdown)
     } catch (e: StackOverflowError) {
         plain(markdown)
     }
+
+    /**
+     * superline: CommonMark does not let `**` close right after punctuation when a letter follows, so a model's usual
+     * Chinese bold 「**还没读的 2 份：**全身 PET-CT」 showed its asterisks. Such a closer (the second, fourth … `**` of a
+     * line) gets a hair space after it (U+200A, a Unicode space), which lets it close. Openers, lines with code and all
+     * other text are left as they are.
+     */
+    internal fun closeStrongAfterPunctuation(markdown: String): String {
+        if ("**" !in markdown) return markdown
+        return markdown.lineSequence().joinToString("\n") { line -> if ('`' in line || "**" !in line) line else closeInLine(line) }
+    }
+
+    private fun closeInLine(line: String): String {
+        val out = StringBuilder(line.length + 4)
+        var runs = 0
+        var i = 0
+        while (i < line.length) {
+            val run = line.startsWith("**", i) && line.getOrNull(i - 1) != '*' && line.getOrNull(i + 2) != '*'
+            if (!run) {
+                out.append(line[i])
+                i++
+                continue
+            }
+            runs++
+            out.append("**")
+            val before = line.getOrNull(i - 1)
+            val after = line.getOrNull(i + 2)
+            if (runs % 2 == 0 && before != null && punctuation(before) && after != null && !after.isWhitespace() && !punctuation(after)) {
+                out.append(HAIR_SPACE)
+            }
+            i += 2
+        }
+        return out.toString()
+    }
+
+    private fun punctuation(c: Char): Boolean = when (Character.getType(c).toByte()) {
+        Character.CONNECTOR_PUNCTUATION, Character.DASH_PUNCTUATION, Character.START_PUNCTUATION, Character.END_PUNCTUATION,
+        Character.INITIAL_QUOTE_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION, Character.OTHER_PUNCTUATION -> true
+        else -> false
+    }
+
+    private const val HAIR_SPACE = '\u200A'
 
     /** 流式片段可停在语法中间；只在显示时补全尾部，不修改实际回答。 */
     fun parseStreaming(markdown: String, styles: Styles = Styles.Light): List<MdBlock> = parse(StreamingMarkdown.preview(markdown), styles)
