@@ -42,6 +42,24 @@ internal class SteerCoordinator(
         }
     }
 
+    /**
+     * superline: Words the managed chat passes on to its one running task as they are sent. They belong to this run only:
+     * the chat answers them too, so a run that ends before taking them drops them instead of starting a new task with
+     * them (the inbox's current-task-only steer). False when the run no longer takes words.
+     */
+    fun steerCurrent(text: String, messageId: String): Boolean = synchronized(state.publishLock) delivery@{
+        if (state.ended || stopPressed()) return@delivery false
+        synchronized(service.taskState.shownLock) {
+            state._steers.value = state._steers.value + SteerNote(messageId, text, SteerState.Pending)
+            if (inbox.steerCurrent(messageId, text) != InputReceipt.Accepted) {
+                state._steers.value = state._steers.value.filterNot { it.id == messageId }
+                return@delivery false
+            }
+            markSteers(setOf(messageId), SteerState.Received, from = SteerState.Pending)
+        }
+        true
+    }
+
     /** 远程追加只归当前任务;与状态发布互斥,收件箱再原子核对是否已经结束/取消。 */
     fun steerRemote(text: String): String? = synchronized(state.publishLock) delivery@{
         if (state.ended || stopPressed() || mcpExternalId() == null || state._state.value !is TaskState.Running) return@delivery null

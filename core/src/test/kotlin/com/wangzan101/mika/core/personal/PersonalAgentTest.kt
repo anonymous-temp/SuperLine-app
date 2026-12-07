@@ -39,6 +39,12 @@ class PersonalAgentTest {
             start(conversationId, goal, title)
         }
         override fun revise(conversationId: String, instruction: String): String { revised += conversationId to instruction; return "已补充" }
+        val passed = mutableListOf<Triple<String, String, String>>()
+        var takes = true
+        override fun passOn(conversationId: String, messageId: String, text: String): Boolean {
+            passed += Triple(conversationId, messageId, text)
+            return takes
+        }
         override suspend fun answer(conversationId: String, requestId: String, text: String): Boolean {
             answers += Triple(conversationId, requestId, text)
             return true
@@ -339,7 +345,14 @@ class PersonalAgentTest {
                     2 -> {
                         assertTrue(system.contains(result))
                         assertTrue(system.contains(serverAction))
-                        assertEquals(original, flatten(listOf(messages.last())))
+                        // The conversation reads as it happened: the request, the call that sent it to the phone, its result,
+                        // then the app's note. The request is not moved to the end as if it had not been sent.
+                        assertEquals(PersonalAgent.LOCAL_DONE_TURN, flatten(listOf(messages.last())))
+                        val asked = messages.indexOfFirst { m -> m.role == Role.User && flatten(listOf(m)) == original }
+                        val sent = messages.indexOfFirst { m -> m.parts.any { it is Part.ToolCall && it.name == "delegate_task" } }
+                        val shown = messages.indexOfFirst { m -> m.role == Role.Assistant && flatten(listOf(m)) == result }
+                        assertTrue("$asked $sent $shown", asked in 0 until sent && sent < shown && shown < messages.lastIndex)
+                        assertTrue(system, "不说事情没办或没派出去" in system)
                         assertFalse(tools.any { it.name == "delegate_task" })
                         call("record", "report_import", "{}")
                     }
@@ -410,6 +423,66 @@ class PersonalAgentTest {
         assertEquals(1, store.state.value.tasks.size)
         assertEquals("task_amendment", store.state.value.tasks.single().detailSystemType)
         assertEquals("补充：只看开源项目", store.state.value.tasks.single().detail)
+    }
+
+    // superline: 2026-12-07, words said in the chat while a task ran were answered as a new topic and never reached it.
+    @Test fun withOneLocalTaskRunningTheChatsWordsGoToItAsTheyAreSent() = runTest {
+        val task = PersonalTask("owned", "thread", "查号源", "查号源", "user", 1L, status = "running")
+        val store = Store(PersonalState(tasks = listOf(task)))
+        val actions = Actions()
+        val systems = mutableListOf<String>()
+        var invocation = 0
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(true, false, 128_000, false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                systems += system
+                return if (invocation++ == 0) call("c1", "revise_task", """{"task_id":"owned","instruction":"只看下午的"}""") else text("好，下午的。")
+            }
+        }
+        val agent = PersonalAgent(store, backgroundScope, { model }, actions, managedTasks = true)
+        val id = agent.enqueueTurn("只看下午的", passOn = true)
+        runCurrent()
+
+        assertEquals(listOf(Triple("thread", id, "只看下午的")), actions.passed)
+        assertEquals("owned", store.state.value.messages.first { it.role == "user" }.steeredTask)
+        assertTrue(systems.first(), "已经原样转给了正在手机上办的「查号源」" in systems.first())
+        // The model's own revise_task for the same words does not pass them twice.
+        assertTrue(actions.revised.isEmpty())
+        assertEquals("好，下午的。", store.state.value.messages.last().text)
+    }
+
+    @Test fun theChatsWordsAreNotPassedOnWithoutExactlyOneTaskThatTakesThem() = runTest {
+        fun running(id: String, status: String = "running", cloud: String? = null) =
+            PersonalTask(id, "thread-$id", id, id, "user", 1L, status = status, cloudErrand = cloud)
+        for ((tasks, managed) in listOf(
+            listOf(running("a"), running("b")) to true,
+            listOf(running("a", status = "needs_you")) to true,
+            listOf(running("a", cloud = "errand")) to true,
+            listOf(running("a")) to false,
+            listOf(running("a", status = "completed")) to true,
+        )) {
+            val store = Store(PersonalState(tasks = tasks))
+            val actions = Actions()
+            val agent = PersonalAgent(store, backgroundScope, { Model { text("好的") } }, actions, managedTasks = managed)
+            agent.enqueueTurn("顺便看看明天的", passOn = true)
+            runCurrent()
+            assertTrue("$tasks $managed", actions.passed.isEmpty())
+            assertNull(store.state.value.messages.first { it.role == "user" }.steeredTask)
+        }
+        // A call's words, and a run that no longer takes words, leave the message unmarked.
+        val store = Store(PersonalState(tasks = listOf(running("a"))))
+        val actions = Actions().also { it.takes = false }
+        val agent = PersonalAgent(store, backgroundScope, { Model { text("好的") } }, actions, managedTasks = true)
+        agent.enqueueTurn("在通话里说的")
+        agent.enqueueTurn("任务刚好结束", passOn = true)
+        runCurrent()
+        assertEquals(listOf("任务刚好结束"), actions.passed.map { it.third })
+        assertTrue(store.state.value.messages.filter { it.role == "user" }.all { it.steeredTask == null })
+    }
+
+    @Test fun theDelegatedBriefLetsTheTaskJudgeAnInterjection() {
+        val brief = PersonalAgent.delegatedBrief("挂个号", "挂个号")
+        assertTrue(brief, PersonalAgent.INTERJECTION_RULE in brief)
     }
 
     @Test fun duplicateDelegationInOneTurnCannotLaunchWorkTwice() = runTest {

@@ -466,7 +466,15 @@ fun ChatScreen(
                         joinedBelow = replyJoinsAbove(ui.exchanges, i + 1, calls),
                         recover = { resume ->
                             val label = if (resume) R.string.chat_resume_request else R.string.chat_restart_request
-                            vm.send(context.getString(label, ex.goal), check)
+                            // superline: The task's own request, without the line this button wrote last time.
+                            val original = if (!com.superline.app.bootstrap.ManagedInstallation.enabled) ex.goal
+                                else listOf(R.string.chat_resume_request, R.string.chat_restart_request)
+                                    .fold(ex.goal) { goal, line -> goal.removePrefix(context.getString(line, "")) }
+                            val request = context.getString(label, original)
+                            // superline: 「从断点继续」 carries the task on where it stopped, in this conversation.
+                            val run = ex.recordedRun
+                            if (resume && run != null && com.superline.app.bootstrap.ManagedInstallation.enabled) vm.resume(request, original, run, check)
+                            else vm.send(request, check)
                         },
                     )
                     // 「去设置」挂在发现手机没就绪的那一轮后面;配不上具体轮次时(下面)照旧挂在最后

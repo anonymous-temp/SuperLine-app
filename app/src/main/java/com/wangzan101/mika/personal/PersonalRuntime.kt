@@ -98,6 +98,12 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             run.steer(instruction)
             return "补充已交给原任务。"
         }
+        // superline: The chat's words go to its one running task for this run only (see PersonalAgent.enqueueTurn).
+        override fun passOn(conversationId: String, messageId: String, text: String): Boolean {
+            val run = app.taskState.run(conversationId) ?: return false
+            if (run.state.value is TaskState.Terminal) return false
+            return run.steerCurrent(text, messageId)
+        }
         override suspend fun answer(conversationId: String, requestId: String, text: String): Boolean {
             val run = app.taskState.run(conversationId) ?: return false
             return run.answerFromChannel(text, requestId)
@@ -245,6 +251,14 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
     fun consumeFailedDraft(text: String) = agent.consumeFailedDraft(text)
 
+    /** superline: Where words the chat passed on to a running task are in that run; null once the run is gone. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun passedOn(conversationId: String, messageId: String): kotlinx.coroutines.flow.Flow<com.wangzan101.mika.task.SteerState?> =
+        app.taskState.runs.flatMapLatest { runs ->
+            runs.firstOrNull { it.conversationId == conversationId }?.steers
+                ?.map { notes -> notes.firstOrNull { it.id == messageId }?.state } ?: flowOf(null)
+        }.distinctUntilChanged()
+
     /** The tasks of every conversation: the small window and the live steps follow a task whichever chat started it. */
     val tasks: StateFlow<List<PersonalTask>> = conversations.tasks.stateIn(scope, SharingStarted.Eagerly,
         conversations.records.value.flatMap { conversations.store(it.id).state.value.tasks })
@@ -354,7 +368,7 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
     // superline: The process selects this runtime after revalidating the configuration.
     internal suspend fun enqueue(text: String): String? = submit.withLock {
         scope.coroutineContext.ensureActive()
-        agent.enqueueTurn(text)
+        agent.enqueueTurn(text, passOn = true)
     }
     // superline: Calls stay bound to their initiating conversation and current medical session.
     internal suspend fun callReply(conversationId: String, text: String): String? {
@@ -467,7 +481,9 @@ class PersonalRuntime(private val app: MikaApp, internal val medical: Boolean = 
             if (turn != null) {
                 val status = when (turn.status) {
                     "cancelled" -> "cancelled"
-                    "failed" -> "failed"
+                    // superline: A run that stopped short but handed over what it did is partly done, not failed (see
+                    // TaskLaunchOps): shown in plain colours with what was done, where it stopped and what can come next.
+                    "failed" -> if (turn.result == com.wangzan101.mika.core.agent.RunOutcome.Partial.wire) "partial" else "failed"
                     else -> if (turn.result == "partial") "partial" else if (turn.result == "not_possible") "failed" else "completed"
                 }
                 agent.updateTask(task.id, status, result = turn.outcome, resultSystemType = turn.outcomeSystemType,
