@@ -118,7 +118,7 @@ internal object ChatReduce {
      * 最后一行的状态跟着这一问一答:在跑、等你、结束。
      */
     /** 没办成的一步下面那行小字:按规矩没收的说原因,其余说「没成功」。 */
-    internal fun failedLabel(a: RunEvent.Activity) = ChatCopy.declinedLabel(a.effect) ?: tr(R.string.step_failed)
+    internal fun failedLabel(a: RunEvent.Activity) = ChatCopy.declinedLabel(a.effect) ?: ChatCopy.failedStep(a.effect)
 
     internal fun rows(ex: Exchange, toolLabel: (String) -> String, appLabel: (String) -> String): List<StepRow> {
         val out = mutableListOf<StepRow>()

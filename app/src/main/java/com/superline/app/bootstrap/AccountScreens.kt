@@ -686,7 +686,9 @@ private fun copyRecoveryCode(context: android.content.Context, code: String) {
 private fun FinishAccountDeletion(account: InstallationAccount) {
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    Text("清除本机资料后，重新打开 ${com.superline.app.Product.NAME} 即可开始使用。", color = MikaTheme.colors.ink2)
+    // A log-out comes back to the first-run page by itself; a deletion closes the app.
+    Text(if (account.deletionComplete) "清除本机资料后，重新打开 ${com.superline.app.Product.NAME} 即可开始使用。"
+        else "正在清除本机资料，马上回到登录页。", color = MikaTheme.colors.ink2)
     LaunchedEffect(account, attempt) {
         if (attempt == 0) delay(2_500)
         failed = runCatching { account.clearLocalData() }.isFailure

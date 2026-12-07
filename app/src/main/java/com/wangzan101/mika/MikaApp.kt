@@ -839,6 +839,8 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
         if (!com.superline.app.Product.UPSTREAM_UPDATES) {
             com.wangzan101.mika.core.prompt.Prompts.installBundledCopy(com.superline.app.Product::managedCopy)
         }
+        // superline: finish a log-out first: it removes the private files before any store opens one.
+        com.superline.app.bootstrap.LocalResetStart.run(base)
         com.superline.app.epoch.ContentEpochStart.run(base)
     }
 

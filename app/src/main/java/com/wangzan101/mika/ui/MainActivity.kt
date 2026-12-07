@@ -971,9 +971,12 @@ private fun MikaRoot(
                     FollowDelegatedTask(app.chat, liveTask?.takeIf { it.cloudErrand == null }?.conversationId)
                     val cloudTask = liveTask?.takeIf { it.cloudErrand != null }
                     val cloudErrands = app.managedInstallation.cloudErrands
+                    // superline: the small window and the chat under it share their sizes.
+                    val pipClearance = remember { com.superline.app.pip.PipClearance() }
                     Box(Modifier.fillMaxSize().glassSource(updateBackdrop)) {
                         if (route == Route.Personal) androidx.compose.runtime.key(medical) { PersonalAgentScreen(
                             runtime = app.personal,
+                            pipClearance = pipClearance,
                             phoneReady = com.superline.app.personal.drawerPhoneStatus(check) == com.superline.app.personal.DrawerPhoneStatus.Available,
                             onSetupPhone = { onFix(if (status.accessibility != com.wangzan101.mika.settings.AccessibilityState.On) Fix.OpenAccessibility else Fix.OpenPhoneSetup) },
                             voice = app.voice,
@@ -1018,8 +1021,9 @@ private fun MikaRoot(
                         )
                             // superline: The small window shows whichever screen works on the step: the cloud phone's here.
                             if (medical && cloudTask != null && cloudErrands != null)
-                                com.superline.app.cloud.CloudErrandPip(cloudErrands, cloudTask, MikaTheme.reduceMotion)
+                                com.superline.app.cloud.CloudErrandPip(cloudErrands, cloudTask, MikaTheme.reduceMotion, pipClearance)
                             else if (medical) DelegatedTaskPip(
+                                clearance = pipClearance,
                                 chat = app.chat,
                                 tasks = medicalTasks,
                                 frames = app.taskState.frames,

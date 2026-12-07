@@ -299,11 +299,14 @@ fun SettingsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val searchAvailable = buildSet {
         if (status.sdkInt >= Prerequisites.MIN_SDK) add(SettingsRequirement.Recovery)
-        if (sandboxStatus !is SandboxStatus.Unsupported) add(SettingsRequirement.Sandbox)
-        if (mcpServers != null) add(SettingsRequirement.McpServers)
-        if (rootState.suPresent) add(SettingsRequirement.Root)
+        // superline: the patient build hides the developer and connector rows, so search does not offer them either.
+        val patient = com.superline.app.bootstrap.ManagedInstallation.enabled
+        if (!patient) add(SettingsRequirement.UpstreamRows)
+        if (!patient && sandboxStatus !is SandboxStatus.Unsupported) add(SettingsRequirement.Sandbox)
+        if (!patient && mcpServers != null) add(SettingsRequirement.McpServers)
+        if (!patient && rootState.suPresent) add(SettingsRequirement.Root)
         if (showDeveloper) add(SettingsRequirement.Developer)
-        if (personalStart) add(SettingsRequirement.PersonalStart)
+        if (personalStart && !(patient && medicalEnabled == true)) add(SettingsRequirement.PersonalStart)
         if (account != null) add(SettingsRequirement.ManagedAccount)
         if (onOpenPersonas != null) add(SettingsRequirement.Personas)
         if (onOpenMemory != null) add(SettingsRequirement.Memory)
@@ -359,6 +362,7 @@ fun SettingsScreen(
             onBack = onBack, onProblem = onProblem, onOpenModels = onOpenModels,
             // superline: no model row in the managed build (its model page lists model names).
             showModels = !com.superline.app.bootstrap.ManagedInstallation.enabled,
+            patientBuild = com.superline.app.bootstrap.ManagedInstallation.enabled,
             onOpenPhoneOps = { page = SettingsPage.PhoneOps },
             onOpenPhoneSetup = { onFix(Fix.OpenPhoneSetup) }.takeIf { medicalEnabled != null },
             medicalEnabled = medicalEnabled,
@@ -405,6 +409,7 @@ fun SettingsScreen(
         )
         SettingsPage.SuperlineAccount -> account?.let { AccountSettings(it, onBack = back) }
         SettingsPage.Advanced -> AdvancedSettingsContent(
+            patientBuild = com.superline.app.bootstrap.ManagedInstallation.enabled,
             // superline: the managed build has search built in and its own traffic does not go through the proxy, so
             // neither row is shown; with both gone the 网络 group is not drawn.
             proxy = proxy.takeUnless { com.superline.app.bootstrap.ManagedInstallation.enabled },
@@ -631,6 +636,8 @@ internal fun SettingsContent(
     onOpenModels: () -> Unit,
     // superline: false hides the model group (managed builds).
     showModels: Boolean = true,
+    // superline: true hides the rows a patient has no use for (chat connectors, proactive work, mini apps).
+    patientBuild: Boolean = false,
     onOpenPhoneOps: () -> Unit = {},
     onOpenPhoneSetup: (() -> Unit)? = null,
     medicalEnabled: Boolean? = null,
@@ -723,40 +730,44 @@ internal fun SettingsContent(
             }
             ListRow(MikaIcons.Clock, stringResource(R.string.drawer_plans), onClick = onOpenPlans) { RowChevron() }
             ListRow(MikaIcons.Paperclip, stringResource(R.string.file_library_title), onClick = onOpenFiles) { RowChevron() }
-            ListRow(MikaIcons.Chats, stringResource(R.string.wechat_title), onClick = onOpenWechat) {
-                WechatEntryStatus(wechatState, wechatBound)
-                RowChevron()
-            }
-            ListRow(MikaIcons.Message, stringResource(R.string.telegram_title), onClick = onOpenTelegram) {
-                TelegramEntryStatus(telegramState, telegramBound)
-                RowChevron()
-            }
-            if (discord != null) {
-                ListRow(MikaIcons.Message, stringResource(R.string.discord_title), onClick = onOpenDiscord) {
-                    Text(
-                        com.wangzan101.mika.discord.ui.DiscordEntryStatus(discord),
-                        style = com.wangzan101.mika.ui.theme.MikaType.Caption,
-                        color = MikaTheme.colors.ink3,
-                    )
+            // superline: chat connectors, proactive work and mini apps are not part of the patient build.
+            if (!patientBuild) {
+                ListRow(MikaIcons.Chats, stringResource(R.string.wechat_title), onClick = onOpenWechat) {
+                    WechatEntryStatus(wechatState, wechatBound)
                     RowChevron()
                 }
-            }
-            if (slack != null) {
-                ListRow(MikaIcons.Message, stringResource(R.string.slack_title), onClick = onOpenSlack) {
-                    Text(
-                        com.wangzan101.mika.slack.ui.SlackEntryStatus(slack),
-                        style = com.wangzan101.mika.ui.theme.MikaType.Caption,
-                        color = MikaTheme.colors.ink3,
-                    )
+                ListRow(MikaIcons.Message, stringResource(R.string.telegram_title), onClick = onOpenTelegram) {
+                    TelegramEntryStatus(telegramState, telegramBound)
                     RowChevron()
                 }
+                if (discord != null) {
+                    ListRow(MikaIcons.Message, stringResource(R.string.discord_title), onClick = onOpenDiscord) {
+                        Text(
+                            com.wangzan101.mika.discord.ui.DiscordEntryStatus(discord),
+                            style = com.wangzan101.mika.ui.theme.MikaType.Caption,
+                            color = MikaTheme.colors.ink3,
+                        )
+                        RowChevron()
+                    }
+                }
+                if (slack != null) {
+                    ListRow(MikaIcons.Message, stringResource(R.string.slack_title), onClick = onOpenSlack) {
+                        Text(
+                            com.wangzan101.mika.slack.ui.SlackEntryStatus(slack),
+                            style = com.wangzan101.mika.ui.theme.MikaType.Caption,
+                            color = MikaTheme.colors.ink3,
+                        )
+                        RowChevron()
+                    }
+                }
+                ListRow(MikaIcons.Ripple, stringResource(R.string.proactive_title), onClick = onOpenProactive) { RowChevron() }
+                // 小应用的入口在这里（列表页能新建、导入、管理）
+                ListRow(MikaIcons.Apps, stringResource(R.string.miniapp_flag_title), onClick = onOpenMiniApps) { RowChevron() }
+                // 小应用目录的仓库（设计稿 §12.3），默认空
+                com.wangzan101.mika.miniapp.ui.MiniAppRepoRow()
             }
-            ListRow(MikaIcons.Ripple, stringResource(R.string.proactive_title), onClick = onOpenProactive) { RowChevron() }
-            // 小应用的入口在这里（列表页能新建、导入、管理）
-            ListRow(MikaIcons.Apps, stringResource(R.string.miniapp_flag_title), onClick = onOpenMiniApps) { RowChevron() }
-            // 小应用目录的仓库（设计稿 §12.3），默认空
-            com.wangzan101.mika.miniapp.ui.MiniAppRepoRow()
-            if (personalStart) {
+            // superline: with the medical layer on the home page is that chat already.
+            if (personalStart && !(patientBuild && medicalEnabled == true)) {
                 ListRow(MikaIcons.Message, stringResource(R.string.drawer_personal), onClick = onOpenPersonal) { RowChevron() }
             }
         }
@@ -903,11 +914,13 @@ fun AdvancedSettingsContent(
     onQuit: () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
     managedOptions: (@Composable () -> Unit)? = null,
+    // superline: true hides computer access, MCP servers, plugins, root, environment variables and the sandbox.
+    patientBuild: Boolean = false,
 ) {
     PageScaffold(stringResource(R.string.settings_advanced), onBack, scrollState = scrollState) {
         managedOptions?.invoke()
-        val sandboxRow = sandbox?.takeIf { it !is SandboxStatus.Unsupported }
-        if (computerAccess != null || mcpServersCount != null || pluginsCount != null || showRoot) {
+        val sandboxRow = sandbox?.takeIf { !patientBuild && it !is SandboxStatus.Unsupported }
+        if (!patientBuild && (computerAccess != null || mcpServersCount != null || pluginsCount != null || showRoot)) {
             GroupLabel(stringResource(R.string.settings_extensions))
             GroupCard {
                 var first = true
@@ -934,7 +947,7 @@ fun AdvancedSettingsContent(
                 }
             }
         }
-        GroupCard {
+        if (!patientBuild) GroupCard {
             ListRow(MikaIcons.Code, stringResource(R.string.env_vars_title), first = true, onClick = onOpenEnvVars) { RowChevron() }
         }
         if (proxy != null || webSearch != null) {

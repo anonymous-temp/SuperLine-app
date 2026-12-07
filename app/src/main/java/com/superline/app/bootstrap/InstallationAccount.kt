@@ -112,10 +112,14 @@ internal class InstallationAccount(
 
     suspend fun rotateRecoveryCode() = client.rotateAccountRecoveryCode()
 
-    /** After a deletion or a log-out: erase this app's data on the phone (the system closes the app). */
+    /**
+     * After a deletion or a log-out: erase this app's data on the phone. A deletion lets the system do it, which also
+     * closes the app. A log-out restarts the app at its first-run page, where the person signs in again ([LocalReset]).
+     */
     fun clearLocalData() {
         check(deletionComplete || signedOut)
-        check(context.getSystemService(ActivityManager::class.java).clearApplicationUserData())
+        if (!deletionComplete) LocalResetStart.restart(context)
+        else check(context.getSystemService(ActivityManager::class.java).clearApplicationUserData())
     }
 
     /**

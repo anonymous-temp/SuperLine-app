@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -160,6 +161,8 @@ fun PersonalAgentScreen(
     onSetupPhone: () -> Unit = {},
     onVoiceCall: (() -> Unit)? = null,
     onOpenVoicePacks: () -> Unit = {},
+    // superline: Room for the small window over this chat, and the sizes it keeps clear of.
+    pipClearance: com.superline.app.pip.PipClearance? = null,
 ) {
     val state by runtime.state.collectAsState()
     val actionError by runtime.error.collectAsState()
@@ -321,19 +324,24 @@ fun PersonalAgentScreen(
     }
 
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().testTag("personal-screen")) {
-        PersonalHeader(
-            active, phonePreview, onOpenDrawer, { profile = true }, { selectedTask = it.id },
-            onOpenPreview = { preview ->
-                openingPreview = preview
-                replayTask = preview.conversationId
-            },
-            assistantStatus = assistantStatus,
-            medical = managed,
-            onVoiceCall = onVoiceCall,
-        )
+        // superline: measured so that the small window stays below the header.
+        Box(Modifier.onSizeChanged { pipClearance?.header = it.height }) {
+            PersonalHeader(
+                active, phonePreview, onOpenDrawer, { profile = true }, { selectedTask = it.id },
+                onOpenPreview = { preview ->
+                    openingPreview = preview
+                    replayTask = preview.conversationId
+                },
+                assistantStatus = assistantStatus,
+                medical = managed,
+                onVoiceCall = onVoiceCall,
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth().voiceDim(voiceHolding, reduceMotion)) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(timelineGestures).testTag("personal-timeline"),
-                contentPadding = PaddingValues(horizontal = MikaSpace.Page, vertical = 12.dp),
+                // superline: the last message can scroll clear of the small window.
+                contentPadding = PaddingValues(start = MikaSpace.Page, end = MikaSpace.Page, top = 12.dp,
+                    bottom = 12.dp + with(androidx.compose.ui.platform.LocalDensity.current) { (pipClearance?.reserve ?: 0).toDp() }),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // superline: A first message just sent replaces the welcome at once.
                 if (messages.isEmpty() && shownSends.isEmpty()) item("welcome") {
@@ -455,7 +463,7 @@ fun PersonalAgentScreen(
                 onNativeAttachment(uri, caption).also { if (it) draft = "" }
             },
             onLabOutcome = runtime::recordLabOutcome,
-            modifier = Modifier.testTag("personal-composer"),
+            modifier = Modifier.onSizeChanged { pipClearance?.composer = it.height }.testTag("personal-composer"),
             sharedPhoto = sharedPhoto,
             onSharedPhotoDone = onSharedPhotoDone,
         )

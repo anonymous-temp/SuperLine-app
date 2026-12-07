@@ -3,6 +3,8 @@ package com.wangzan101.mika.backup.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.superline.app.backup.PatientBackupCopy
+import com.superline.app.bootstrap.ManagedInstallation
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -55,6 +57,8 @@ import com.wangzan101.mika.settings.ui.models.use
 @Composable
 fun BackupScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    // superline: no API keys, tokens or providers on the patient's backup page.
+    val patient = ManagedInstallation.enabled
     val scope = rememberCoroutineScope()
     val engine = remember { BackupEngine.create(context) }
     var busy by remember { mutableStateOf(false) }
@@ -101,7 +105,9 @@ fun BackupScreen(onBack: () -> Unit) {
                         ?: throw IOException("Could not open the file")
                 }
                 val skipped = manifest.skippedProviderKeys.size + manifest.skippedPrefs.values.sumOf { it.size }
-                status = if (skipped > 0) {
+                status = if (skipped > 0 && patient) {
+                    PatientBackupCopy.savedWithGaps(manifest.entries.size)
+                } else if (skipped > 0) {
                     context.getString(R.string.backup_exported_skipped, manifest.entries.size, skipped)
                 } else {
                     context.getString(R.string.backup_exported, manifest.entries.size)
@@ -146,14 +152,14 @@ fun BackupScreen(onBack: () -> Unit) {
         StateCard(
             MikaIcons.Shield,
             stringResource(R.string.backup_warning_title),
-            stringResource(R.string.backup_warning_body),
+            if (patient) PatientBackupCopy.WARNING else stringResource(R.string.backup_warning_body),
             TileTone.Warn,
         )
 
         GroupLabel(stringResource(R.string.backup_included_label))
-        Text(stringResource(R.string.backup_included_body), style = MikaType.Caption, color = MikaTheme.colors.ink2)
+        Text(if (patient) PatientBackupCopy.INCLUDED else stringResource(R.string.backup_included_body), style = MikaType.Caption, color = MikaTheme.colors.ink2)
         Spacer(Modifier.height(4.dp))
-        Text(stringResource(R.string.backup_excluded_body), style = MikaType.Caption, color = MikaTheme.colors.ink2)
+        Text(if (patient) PatientBackupCopy.EXCLUDED else stringResource(R.string.backup_excluded_body), style = MikaType.Caption, color = MikaTheme.colors.ink2)
         Spacer(Modifier.height(12.dp))
 
         GroupCard {
@@ -188,7 +194,7 @@ fun BackupScreen(onBack: () -> Unit) {
         MikaDialog(
             onDismissRequest = { pendingManifest = null; pendingImportUri = null },
             title = { Text(stringResource(R.string.backup_import_confirm_title)) },
-            text = { Text(stringResource(R.string.backup_import_confirm_body)) },
+            text = { Text(if (patient) PatientBackupCopy.REPLACE else stringResource(R.string.backup_import_confirm_body)) },
             confirmButton = {
                 TextButton({
                     val uri = pendingImportUri

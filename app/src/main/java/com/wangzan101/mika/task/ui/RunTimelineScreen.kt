@@ -1,5 +1,6 @@
 package com.wangzan101.mika.task.ui
 
+import com.superline.app.progress.ManagedStepWords
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.trPlural
 import androidx.compose.ui.res.stringResource
@@ -53,6 +54,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.wangzan101.mika.ui.components.EmptyNote
 import com.wangzan101.mika.ui.components.GroupCard
 import com.wangzan101.mika.ui.components.GroupLabel
@@ -87,18 +91,24 @@ import com.wangzan101.mika.ui.MarkdownText
  */
 /** 任务还在跑时,运行记录多久重读一次。 */
 private const val LIVE_REFRESH_MS = 1_000L
+// superline: the patient page has no running clock or token count, so it reads less often, and only while it is seen.
+private const val MANAGED_REFRESH_MS = 3_000L
 
 @Composable
 fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     // 还在跑就每秒再读一次运行记录(不自动滚到底:用户翻到哪就停在哪)
-    val ui by produceState<TimelineUi>(TimelineUi.Loading, vm) {
-        while (true) {
-            val next = withContext(Dispatchers.IO) { vm.load() }
-            value = next
-            if ((next as? TimelineUi.Ready)?.header?.running != true) break
-            delay(LIVE_REFRESH_MS)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val ui by produceState<TimelineUi>(TimelineUi.Loading, vm, lifecycle) {
+        suspend fun follow() {
+            while (true) {
+                val next = withContext(Dispatchers.IO) { vm.load() }
+                value = next
+                if ((next as? TimelineUi.Ready)?.header?.running != true) break
+                delay(if (vm.managed) MANAGED_REFRESH_MS else LIVE_REFRESH_MS)
+            }
         }
+        if (vm.managed) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { follow() } else follow()
     }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val context = LocalContext.current
@@ -126,7 +136,7 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 16.dp),
                 ) {
                     item("header") {
-                        HeaderGroup(u.header, u.steps.size) {
+                        HeaderGroup(u.header, u.steps.size, vm.managed) {
                             try {
                                 saveLog.launch("superline-usage-${vm.runId}.jsonl")
                             } catch (_: ActivityNotFoundException) {
@@ -134,7 +144,8 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
                             }
                         }
                     }
-                    item("trace") { RunTraceSection(vm.runId) }
+                    // superline: the run trace export is a developer tool.
+                    if (!vm.managed) item("trace") { RunTraceSection(vm.runId) }
                     if (u.steps.isNotEmpty()) {
                         item("label") { GroupLabel(trPlural(R.plurals.timeline_total_steps, u.steps.size)) }
                         item("steps") {
@@ -154,11 +165,11 @@ fun RunTimelineScreen(vm: RunTimelineViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun HeaderGroup(h: TimelineHeader, stepCount: Int, onExport: () -> Unit) {
+private fun HeaderGroup(h: TimelineHeader, stepCount: Int, managed: Boolean, onExport: () -> Unit) {
     val c = MikaTheme.colors
     var more by rememberSaveable { mutableStateOf(false) }
     // 1. 结果总览:一眼看清办没办成 + 目标 + 用时/步数/Token
-    ResultSummaryCard(h, stepCount)
+    ResultSummaryCard(h, stepCount, managed)
     // 2. 完成标准(有才显示)
     if (h.criteria.isNotEmpty()) {
         GroupCard {
@@ -175,6 +186,8 @@ private fun HeaderGroup(h: TimelineHeader, stepCount: Int, onExport: () -> Unit)
             }
         }
     }
+    // superline: time, tokens, cost and model calls are for developers; the patient page ends here.
+    if (managed) return
     // 3. 技术详情(折叠):模型来回、Token、步数上限这些细节收起来
     GroupCard {
         ListRow(null, stringResource(R.string.timeline_more), onClick = { more = !more }) {
@@ -221,7 +234,7 @@ private fun HeaderGroup(h: TimelineHeader, stepCount: Int, onExport: () -> Unit)
 
 /** 结果总览卡:左边圆形状态图标 + 结局一句 + 目标,下面分隔线和用时/步数/Token 三栏,一眼看清办没办成。 */
 @Composable
-private fun ResultSummaryCard(h: TimelineHeader, stepCount: Int) {
+private fun ResultSummaryCard(h: TimelineHeader, stepCount: Int, managed: Boolean) {
     val c = MikaTheme.colors
     val icon = when (h.outcomeTone) {
         TileTone.Ok -> MikaIcons.Check
@@ -247,11 +260,14 @@ private fun ResultSummaryCard(h: TimelineHeader, stepCount: Int) {
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.hair))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            SummaryStat(stringResource(R.string.timeline_duration), h.duration ?: "—")
-            SummaryStat(stringResource(R.string.metrics_steps), stepCount.toString())
-            SummaryStat(UsageCopy.UNIT, UsageCopy.tokens(h.tokensUsed))
+        // superline: the number of steps is already in the label under this card.
+        if (!managed) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.hair))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SummaryStat(stringResource(R.string.timeline_duration), h.duration ?: "—")
+                SummaryStat(stringResource(R.string.metrics_steps), stepCount.toString())
+                SummaryStat(UsageCopy.UNIT, UsageCopy.tokens(h.tokensUsed))
+            }
         }
     }
 }
@@ -271,7 +287,7 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
     val c = MikaTheme.colors
     var open by rememberSaveable(s.step) { mutableStateOf(false) }
     val shot = s.screenshotId
-    val failed = s.result?.startsWith(stringResource(R.string.result_error_prefix)) == true
+    val failed = s.failed
     val hasMore = s.said.isNotEmpty() || s.activities.isNotEmpty() || s.tags.isNotEmpty() || shot != null
     // 经 MCP 的一步:标题说连接器名,不露出 MCP 工具的原始名字
     val mcpLabels = s.activities.filter { it.kind == "mcp" }.map { it.label }.distinct()
@@ -280,12 +296,18 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
     val detail = s.detail?.takeIf { it.isNotBlank() }
     // 包名查询走 PackageManager,按参数记忆,别在每次重组里重查
     val appName = remember(detail) { detail?.let { packageLabel(context, it) } }
+    // superline: a package name or an address that is not an app is not shown to the patient.
+    val shownDetail = if (vm.managed && appName == null) ManagedStepWords.target(detail) else detail
+    fun shownTarget(value: String?): String? = if (!vm.managed) value?.takeIf(String::isNotBlank)
+        else value?.let { packageLabel(context, it) ?: ManagedStepWords.target(it) }
     val action = if (mcpLabels.isNotEmpty()) mcpLabels.joinToString(" · ")
-        else RunTimelineViewModel.actionLabel(s.tool, target, detail, appName)
-            .ifEmpty { s.activities.firstOrNull()?.let { listOfNotNull(it.label, it.target).joinToString(" · ") }.orEmpty() }
+        else RunTimelineViewModel.actionLabel(s.tool, target, shownDetail, appName)
+            .ifEmpty { s.activities.firstOrNull()?.let { listOfNotNull(it.label, shownTarget(it.target)).joinToString(" · ") }.orEmpty() }
     // 标题说"做了什么"(带控件名/应用名);没有就用结果(完成/生效/出错)。模型的话仍在展开里按 Markdown 显示
     val title = action.ifBlank { s.result.orEmpty() }
     val showResult = s.result != null && s.result != title
+    // superline: a failure reason is a sentence; it gets its own line instead of being cut off beside the title.
+    val resultBelow = showResult && failed && vm.managed
     StepItem(
         if (failed) StepState.Failed else StepState.Done, first, last,
         Modifier.then(if (hasMore) Modifier.clickable { open = !open } else Modifier),
@@ -298,7 +320,7 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
                     title, Modifier.weight(1f).padding(start = 8.dp),
                     style = MikaType.Body, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                if (showResult) s.result?.let { result ->
+                if (showResult && !resultBelow) s.result?.let { result ->
                     val (bg, fg) = when {
                         failed -> c.badSoft to c.bad
                         result == stringResource(R.string.result_effective) -> c.okSoft to c.ok
@@ -311,7 +333,12 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
                 }
                 if (hasMore) Icon(MikaIcons.Chevron, null, Modifier.size(16.dp).padding(start = 2.dp), tint = c.ink3)
             }
-            Text(RunTimelineViewModel.timingLabel(s.timing), Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
+            if (resultBelow) Text(
+                s.result.orEmpty(), Modifier.padding(top = 4.dp).background(c.badSoft, MikaShapes.Chip).padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MikaType.Hint, fontWeight = FontWeight.SemiBold, color = c.bad,
+            )
+            // superline: model and tool times are for developers.
+            if (!vm.managed) Text(RunTimelineViewModel.timingLabel(s.timing), Modifier.padding(top = 2.dp), style = MikaType.Hint, color = c.ink3)
             if (open && hasMore) {
                 if (s.said.isNotEmpty()) {
                     MarkdownText(s.said, MikaType.Caption.copy(color = c.ink2), Modifier.padding(top = 9.dp))
@@ -320,7 +347,7 @@ private fun TimelineRow(s: TimelineStep, first: Boolean, last: Boolean, vm: RunT
                     val action = if (a.count > 1) trPlural(R.plurals.timeline_viewed_times, a.count) else a.label
                     val effect = ChatCopy.effectLabel(a.effect)
                     Text(
-                        listOfNotNull(action, a.target?.takeIf(String::isNotBlank), effect.takeIf(String::isNotBlank)).joinToString(" · "),
+                        listOfNotNull(action, shownTarget(a.target), effect.takeIf(String::isNotBlank)).joinToString(" · "),
                         Modifier.padding(top = 3.dp), style = MikaType.Caption, color = c.ink2,
                     )
                 }
