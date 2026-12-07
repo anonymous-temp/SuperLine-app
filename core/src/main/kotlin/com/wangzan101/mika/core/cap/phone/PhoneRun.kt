@@ -22,6 +22,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import com.wangzan101.mika.core.screen.uistate.screen
 import com.wangzan101.mika.core.screen.uistate.session
+import com.wangzan101.mika.core.tool.FAILURE_MESSAGES
 
 /** 根据每一步读到的当前无障碍树重新定位目标,然后把动作交回统一执行入口。 */
 internal object PhoneRun : PhoneTool {
@@ -56,9 +57,11 @@ internal object PhoneRun : PhoneTool {
     private suspend fun runCommands(a: Args, ctx: ToolContext): ToolExecution {
         val commands = a.o["commands"] as? JsonArray ?: throw ArgError("commands", "must be an array")
         if (commands.size !in 1..30) throw ArgError("commands", "must have 1-30 items")
-        val sub = ctx.sub ?: return failed("actions_unavailable")
+        val sub = ctx.sub ?: return failCode("actions_unavailable")
         val steps = mutableListOf<JsonObject>()
         var stop: String? = null
+        // superline: The failed step's own explanation; the per-step rows carry only codes.
+        var why: String? = null
         var finalScreen: JsonObject? = null
         for ((index, raw) in commands.withIndex()) {
             val command = raw as? JsonObject ?: throw ArgError("commands[$index]", "must be an object")
@@ -136,7 +139,11 @@ internal object PhoneRun : PhoneTool {
             steps += row(index, op, ok, error, content["executed"] != JsonPrimitive(false))
             (content["screen"] as? JsonObject)?.let { finalScreen = it }
             if (op == "observe") finalScreen = content
-            if (!ok) { stop = error ?: "failed"; break }
+            if (!ok) {
+                stop = error ?: "failed"
+                why = (content["message"] as? JsonPrimitive)?.contentOrNull
+                break
+            }
             if (content["app_switched"] != null) { stop = "app_switched"; break }
             if (content["opened"] != null) { stop = "opened_elsewhere"; break }
             val screen = content["screen"] as? JsonObject
@@ -148,7 +155,11 @@ internal object PhoneRun : PhoneTool {
         else if (stop == null) stop = "final_read_failed"
         return ToolExecution(buildJsonObject {
             put("ok", stop == null)
-            stop?.let { put("error", "phone_run_stopped"); put("reason", it); put("recoverable", true) }
+            stop?.let { code ->
+                put("error", "phone_run_stopped"); put("reason", code); put("recoverable", true)
+                // opened_elsewhere here is a step that succeeded, so its "not done" text would be wrong.
+                (why ?: FAILURE_MESSAGES[code].takeIf { code != "opened_elsewhere" })?.let { put("message", it) }
+            }
             put("completed", steps.count { it["ok"] == JsonPrimitive(true) })
             put("total", commands.size)
             put("steps", JsonArray(steps))
@@ -210,7 +221,6 @@ internal object PhoneRun : PhoneTool {
         error?.let { put("error", it) }
     }
 
-    private fun failed(error: String) = ToolExecution(buildJsonObject { put("ok", false); put("error", error) })
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
     private fun JsonObject.integer(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull

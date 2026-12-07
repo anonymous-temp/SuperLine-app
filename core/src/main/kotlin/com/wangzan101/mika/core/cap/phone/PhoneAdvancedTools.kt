@@ -27,6 +27,9 @@ import com.wangzan101.mika.core.screen.uistate.action
 import com.wangzan101.mika.core.screen.uistate.lastOrSnapshot
 import com.wangzan101.mika.core.screen.uistate.screen
 import com.wangzan101.mika.core.screen.uistate.session
+import com.wangzan101.mika.core.tool.failCode
+import com.wangzan101.mika.core.tool.FAILURE_MESSAGES
+import kotlinx.serialization.json.JsonObjectBuilder
 
 /** 按界面实际内容推进，直到找到目标或内容停止变化。 */
 internal object PhoneFind : PhoneTool {
@@ -47,7 +50,7 @@ internal object PhoneFind : PhoneTool {
         if (query.text == null && query.resourceId == null && query.role == null) throw ArgError("text", "give a target")
         val direction = a.str("direction")!!
         if (direction !in setOf("up", "down")) throw ArgError("direction", "must be up or down")
-        val sub = ctx.sub ?: return@textOnly fail("actions_unavailable")
+        val sub = ctx.sub ?: return@textOnly failCode("actions_unavailable")
         val limit = a.int("maxScrolls", 1, 200) ?: 30
         var app: String? = null
         var previous: Int? = null
@@ -107,7 +110,7 @@ internal object PhoneWait : PhoneTool {
         if (condition != "stable" && value == null) throw ArgError("value", "required")
         val timeout = (a.int("timeoutMs", 0, 30000) ?: 10000).toLong()
         val met = ctx.screen.waitFor(condition, value, timeout)
-        return ToolExecution(buildJsonObject { put("ok", met); put("met", met); put("condition", condition); if (!met) put("error", "timeout") })
+        return ToolExecution(buildJsonObject { put("ok", met); put("met", met); put("condition", condition); if (!met) timedOut(timeout) })
     }
 }
 
@@ -136,13 +139,13 @@ internal object PhoneEventTool : PhoneTool {
                     put("type", event.type); put("packageName", event.packageName)
                     put("text", Untrusted.wrapWithin(event.text.orEmpty(), 2_000))
                 } }))
-                if (events.isEmpty()) put("error", "timeout")
+                if (events.isEmpty()) timedOut(timeout)
             })
         }
         val event = ctx.screen.nextEvent(kind, pkg, timeout)
         return ToolExecution(buildJsonObject {
             put("ok", event != null)
-            if (event == null) put("error", "timeout") else {
+            if (event == null) timedOut(timeout) else {
                 put("type", event.type); put("packageName", event.packageName)
                 put("text", Untrusted.wrapWithin(event.text.orEmpty(), 2_000))
             }
@@ -164,7 +167,7 @@ internal object PhoneExtract : PhoneTool {
         val mode = a.str("mode")!!
         val max = a.int("maxItems", 1, 200) ?: 100
         ctx.session.observe(withImage = false, recordFrame = false)
-        val screen = ctx.session.lastSnapshot ?: return@textOnly fail("read_failed")
+        val screen = ctx.session.lastSnapshot ?: return@textOnly failCode("read_failed")
         val records = mutableListOf<JsonObject>()
         fun text(node: UiTreeNode): List<String> = buildList {
             if (!node.secret) {
@@ -224,7 +227,7 @@ internal object PhoneDialog : PhoneTool {
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution = ctx.session.textOnly {
         ctx.session.observe(withImage = false, recordFrame = false)
-        val screen = ctx.session.lastSnapshot ?: return@textOnly fail("read_failed")
+        val screen = ctx.session.lastSnapshot ?: return@textOnly failCode("read_failed")
         val windows = screen.windows.sortedByDescending { it.layer }
         val dialog = windows.firstOrNull { w ->
             w.nodes.any { containsDialog(it) } ||
@@ -264,7 +267,7 @@ internal object PhoneDialog : PhoneTool {
             dialog?.let { put("title", it.title); put("packageName", it.packageName) }
             put("text", Untrusted.wrapWithin(labels.distinct().joinToString("\n"), 8_000))
             put("buttons", JsonArray(buttons.distinctBy { it.first }.map { (label, ref) -> buildJsonObject { put("text", label); put("ref", ref) } }))
-            error?.let { put("error", it) }
+            error?.let { put("error", it); put("message", FAILURE_MESSAGES.getValue(it)) }
             clicked?.let { put("action", it) }
         })
     }
@@ -331,7 +334,7 @@ internal object PhoneCommand : PhoneTool {
             put("ok", false); put("error", "use_phone_tool")
             put("hint", Feedback.format("system_command.refused", "use" to Feedback[purpose!!.feedbackKey]))
         })
-        val result = ctx.screen.systemCommand(command) ?: return fail("no_app_open")
+        val result = ctx.screen.systemCommand(command) ?: return failCode("no_app_open")
         phone.commandFailures = if (result.exitCode == 0) 0 else phone.commandFailures + 1
         if (purpose != null) phone.commandSteered = true
         // 模仿专门工具的命令、连着失败的命令:第一次提醒换回专门工具,照样执行
@@ -347,4 +350,7 @@ internal object PhoneCommand : PhoneTool {
     }
 }
 
-private fun fail(error: String) = ToolExecution(buildJsonObject { put("ok", false); put("error", error) })
+// superline: A failed step says why, so the model can correct itself.
+private fun JsonObjectBuilder.timedOut(timeoutMs: Long) {
+    put("error", "timeout"); put("message", Feedback.format("wait_not_met", "seconds" to (timeoutMs / 1000).toString()))
+}

@@ -6,6 +6,7 @@ import com.wangzan101.mika.core.cap.phone.AppPacing
 import com.wangzan101.mika.core.cap.phone.AppTempo
 import com.wangzan101.mika.core.cap.phone.PHONE
 import com.wangzan101.mika.core.cap.phone.PhoneCapability
+import com.wangzan101.mika.core.cap.phone.PhoneCommand
 import com.wangzan101.mika.core.cap.root.RootCapability
 import com.wangzan101.mika.core.cap.root.RootGroup
 import com.wangzan101.mika.core.cap.root.RootPort
@@ -58,6 +59,9 @@ import com.wangzan101.mika.core.screen.user.UserScreenSource
 import java.io.File
 
 private val helperFileTools = DeviceFilesGroup.withSearchAndCopy(searchAndCopyTools(DEVICE_FILES))
+
+// superline: Tools that run commands in the phone's own shell; a managed host offers none of them.
+val DEVICE_SHELL_TOOLS: Set<String> = setOf(PhoneCommand.def.name, "root_run_command")
 
 /**
  * 一个任务的工具:装上手机、网页、沙箱三种能力和核心工具。这是唯一同时认识几种能力的地方。
@@ -169,6 +173,8 @@ fun toolDispatcher(
     imageMaxPerTask: Int = 8,
     /** 以 root 跑命令(已 root 的手机上用户打开了「允许 Mika 执行 root 命令」才给);为空时 root 工具不登记。 */
     root: RootPort? = null,
+    // superline: False where the host refuses raw shell commands, so phone_system_command is not offered.
+    systemCommands: Boolean = true,
     /** 用户配置并启用的通用网页搜索;为空时保持原有浏览器搜索路径。 */
     webSearch: com.wangzan101.mika.core.search.WebSearch? = null,
     /** 读 Mika 自己的状态;只对手机上、有用户的 UI 主任务给。 */
@@ -215,7 +221,7 @@ fun toolDispatcher(
     val providers: List<CapabilityProvider> = listOf(
         object : CapabilityProvider {
             override val id = PHONE
-            override fun open(spec: RunSpec) = PhoneCapability(screen, deepLinks, appPacing(), appTempo, appCapped, appIdleScroll(), smsLogin)
+            override fun open(spec: RunSpec) = PhoneCapability(screen, deepLinks, appPacing(), appTempo, appCapped, appIdleScroll(), smsLogin, systemCommands)
         },
         object : CapabilityProvider {
             override val id = WEB

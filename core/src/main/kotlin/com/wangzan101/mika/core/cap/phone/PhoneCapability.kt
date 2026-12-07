@@ -40,11 +40,13 @@ internal class PhoneCapability(
     appCapped: (String) -> Boolean = { false },
     idle: IdleScroll? = null,
     val smsLogin: com.wangzan101.mika.core.cap.phone.sms.SmsLoginPort? = null,
+    // superline: A host that cannot run raw shell commands does not offer the tool at all.
+    private val systemCommands: Boolean = true,
 ) : Capability {
     val dwell = AppDwell(pacing, appTempo, appCapped, idle)
 
     override val id = PHONE
-    private val tools = PhoneGroup.tools
+    private val tools = if (systemCommands) PhoneGroup.tools else PhoneGroup.tools - PhoneCommand
 
     override val folds = true
 
@@ -67,7 +69,8 @@ internal class PhoneCapability(
         if (!env.isOpen(id) || tools.none { it.verb in SECTION_VERBS && it.name in env.offered }) return emptyList()
         val access = screen.appAccess.current()
         return listOfNotNull(
-            env.gate(Prompts.capability(PHONE)),
+            // superline: Nor does the guidance mention it.
+            env.gate(Prompts.capability(PHONE)).let { if (systemCommands) it else it.replace(SHELL_GUIDANCE, "") },
             Prompts.capability(APP_ACCESS).takeIf { !access.available || access.blocked.isNotEmpty() },
         )
     }
@@ -125,6 +128,10 @@ internal class PhoneCapability(
     companion object {
         val KEY = CapabilityKey<PhoneCapability>(PHONE)
         private val SECTION_VERBS = setOf(Verb.LaunchApp, Verb.ListApps)
+
+        /** superline: The sentence of capabilities/phone.md that only holds with phone_system_command. */
+        private const val SHELL_GUIDANCE = " phone_system_command runs as Android shell; for\n" +
+            "  UI input, target this task's virtual display via \$MIKA_DISPLAY_ID."
 
         /** 应用访问规则那一段(capabilities/app-access.md)。 */
         private const val APP_ACCESS = "app-access"

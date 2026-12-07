@@ -83,6 +83,11 @@ class GuideCatalog private constructor(
 
     private fun pluginEntries(): List<GuideInfo> = plugins?.entries().orEmpty()
 
+    // superline: A bundled skill built on a tool this host never offers is left out; skill text names tools in backticks.
+    fun withoutSkillsUsing(tools: Set<String>): GuideCatalog = GuideCatalog(loader, rows.filterNot { row ->
+        row.kind == KnowledgeIndex.SKILL && fullText(info(row)).orEmpty().let { text -> tools.any { "`$it`" in text } }
+    }, personal, rewrite, plugins)
+
     /**
      * [route] 为 `android`:有名为 [name] 的 App 知识;为 `browser`:有名为 [name] 的站点知识,或名为 [name] 的 App 关联了站点。
      */

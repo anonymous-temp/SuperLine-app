@@ -29,7 +29,7 @@ import kotlin.math.min
 internal class TextInput(private val screen: AndroidScreen) {
 
     internal suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult = withContext(Dispatchers.IO) {
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val found = when (val f = screen.findField(ref, snapshotId)) {
             is AndroidScreen.Field.Found -> f
             is AndroidScreen.Field.Missing -> return@withContext when {
@@ -144,7 +144,7 @@ internal class TextInput(private val screen: AndroidScreen) {
     }
 
     internal suspend fun clearText(ref: String?, snapshotId: String?): ActionResult = withContext(Dispatchers.IO) {
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val found = when (val f = screen.findField(ref, snapshotId, tapToFocus = false)) {
             is AndroidScreen.Field.Found -> f
             is AndroidScreen.Field.Missing -> return@withContext when {
@@ -163,7 +163,10 @@ internal class TextInput(private val screen: AndroidScreen) {
         }
         return when (cleared) {
             null -> ActionResult.Failed(AndroidScreen.PASTE_UNAVAILABLE, AndroidScreen.HINT_PASTE_BLOCKED)
-            AsciiTextKeys.NOT_SENT -> ActionResult.Failed("action_failed")
+            // superline: Say why, so the model taps the field again instead of repeating the clear.
+            AsciiTextKeys.NOT_SENT -> ActionResult.Failed(
+                AndroidScreen.INPUT_NOT_SENT, "The field did not accept the change; nothing was cleared. Tap it to focus it, then retry.",
+            )
             else -> {
                 val result = screen.verified(relocatedTo = found.relocatedTo) { true }
                 if (cleared == AsciiTextKeys.UNCONFIRMED && result is ActionResult.Ok) result.copy(
@@ -182,7 +185,7 @@ internal class TextInput(private val screen: AndroidScreen) {
      * 点了就换到别的 App(点到了链接、按钮)时不打字。
      */
     internal suspend fun typeAt(x: Int, y: Int, text: String): ActionResult = withContext(Dispatchers.IO) {
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val hit = pointHit(x, y)
         val anchor = hit?.contextPasteAnchor()
         val target = hit?.node?.takeIf(ScreenReader::canSetText) ?: anchor
@@ -286,7 +289,7 @@ internal class TextInput(private val screen: AndroidScreen) {
 
     /** 清空这一点上的输入框,做法同 [typeAt]。 */
     internal suspend fun clearAt(x: Int, y: Int): ActionResult = withContext(Dispatchers.IO) {
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val hit = pointHit(x, y)
         val target = hit?.node?.takeIf(ScreenReader::canSetText) ?: hit?.contextPasteAnchor()
         val tapped = screen.verified { screen.tapAt(x, y) }
