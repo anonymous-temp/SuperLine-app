@@ -30,7 +30,7 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun tapRef(ref: String, snapshotId: String): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val (node, relocatedTo) = screen.resolve(ref, snapshotId) ?: return@withContext ActionResult.Failed("ref_expired")
         val target = screen.ancestorOrSelf(node) { screen.isClickableTarget(it) }
         val rect = Rect().also(node::getBoundsInScreen)
@@ -52,13 +52,13 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun tapXY(x: Int, y: Int): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         screen.verified(fallback = { clock -> screen.clickNodeAt(x, y, clock) }, spot = x to y) { screen.tapAt(x, y) }
     }
 
     suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         val target = screen.resolve(ref, snapshotId) ?: return@withContext ActionResult.Failed("ref_expired")
         val rect = android.graphics.Rect().also { target.first.getBoundsInScreen(it) }
         screen.verified(relocatedTo = target.second) { doubleTapAt(screen.pacing.within(rect.left, rect.top, rect.right, rect.bottom)) }
@@ -66,7 +66,7 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun doubleTapXY(x: Int, y: Int): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         screen.verified { doubleTapAt(screen.pacing.near(x, y)) }
     }
 
@@ -78,13 +78,13 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = DEFAULT_SWIPE_MS): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         screen.verified { screen.drag(listOf(x1 to y1, x2 to y2), durationMs, bow = true) }
     }
 
     suspend fun gesture(paths: List<List<Pair<Int, Int>>>, durationMs: Long): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         if (paths.isEmpty() || paths.size > 2 || paths.any { it.size < 2 || it.size > 32 }) return@withContext ActionResult.Failed("invalid_gesture")
         screen.verified {
             // 一根手指照着画好的路径走,按节奏排快慢;几根手指一起动的只让时长浮动一点
@@ -96,7 +96,7 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         var relocatedTo: String? = null
         val start = if (ref != null && snapshotId != null) {
             val target = screen.resolve(ref, snapshotId) ?: return@withContext ActionResult.Failed("ref_expired")
@@ -114,7 +114,8 @@ internal class ScreenActions(private val screen: AndroidScreen) {
             return@withContext if (r is ActionResult.Ok && relocatedTo != null) r.copy(relocated = true, relocatedTo = relocatedTo) else r
         }
         val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        screen.verified(relocatedTo = relocatedTo) { node.performAction(action) }
+        // superline: A list refuses to scroll mostly because it is already at its end.
+        screen.verified(relocatedTo = relocatedTo, failure = "scroll_not_possible") { node.performAction(action) }
     }
 
     /**
@@ -139,10 +140,10 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun back(): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         // 按键注入 → 点屏上返回控件。逐级降级,不把某个设备上的单点失败当整体不可用。
         // 不再退回 performGlobalAction(GLOBAL_ACTION_BACK):它作用在服务当前聚焦的屏,焦点在主屏时会把主屏退掉一层(#789)。
-        screen.verified(fallback = { clock -> tapBackControl(clock) }) {
+        screen.verified(fallback = { clock -> tapBackControl(clock) }, failure = "back_failed") {
             screen.shell.injectKey(screen.displayId, KeyEvent.KEYCODE_BACK)
         }
     }
@@ -156,7 +157,7 @@ internal class ScreenActions(private val screen: AndroidScreen) {
 
     suspend fun pressKey(keyCode: Int): ActionResult = withContext(Dispatchers.IO) {
         if (screen.blocksConsentInput()) return@withContext ActionResult.Failed("confirmation_open")
-        if (!screen.hasDisplay) return@withContext AndroidScreen.NO_APP_OPEN
+        screen.nothingToActOn()?.let { return@withContext it }
         screen.verified { screen.shell.injectKey(screen.displayId, keyCode) }
     }
 }

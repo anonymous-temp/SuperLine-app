@@ -392,6 +392,8 @@ class AndroidScreen(
         retryWhenUnchanged: Boolean = true,
         /** 这一下落在屏幕上的位置(像素);给了就在粗格子判「没变」后再比一比它周围的一小块画面(见 [spotSettled])。 */
         spot: Pair<Int, Int>? = null,
+        // superline: What to report when the input was not accepted and the app is still there.
+        failure: String = "input_not_delivered",
         action: suspend () -> Boolean,
     ): ActionResult {
         spill.lateSpill()?.let { return ActionResult.Failed("opened_elsewhere", spill.hintLateSpill(it.opened)) }
@@ -421,13 +423,25 @@ class AndroidScreen(
             } else {
                 null
             }
-        } ?: return ActionResult.Failed("action_failed")
+        } ?: return nothingToActOn() ?: ActionResult.Failed(if (blocksConsentInput()) "confirmation_open" else failure)
         // 粗格子看不出的小变化(勾上一个复选框):点的那一处周围变了、过一会儿还是这样,也算变了
         val settled = if (!changed && spot != null && beforeSpot != null) spotSettled(beforeSpot, spot) else false
         // 从挪回来的任务里又打开了一个的,一并算进去
         val profile = spill.adoptFromAdopted(w)
         val spilled = spill.takeSpill(w)
         return ok(changed = changed || settled || spilled?.opened?.pulledBack == true, relocatedTo = relocatedTo, spill = spilled, inProfile = profile)
+    }
+
+    /** superline: The failure when Mika's screen has nothing left to act on, see [ScreenGone]. */
+    internal fun nothingToActOn(): ActionResult.Failed? {
+        if (!hasDisplay) return NO_APP_OPEN
+        return ScreenGone.reason(
+            // A shell that cannot be asked is no evidence that the app is gone.
+            topTask = runCatching { shell.topTaskId(displayId) }.getOrDefault(0),
+            hasWindow = { ScreenReader.contentWindows(windows()).isNotEmpty() },
+            targetTask = _target.value?.taskId,
+            onUserScreen = { runCatching { shell.displayOfTask(it) }.getOrDefault(-1) == Display.DEFAULT_DISPLAY },
+        )?.let { ActionResult.Failed(it) }
     }
 
     // ---------- 开到用户主屏上的 ----------

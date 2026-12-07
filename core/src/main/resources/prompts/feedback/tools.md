@@ -1,4 +1,5 @@
 <!-- 工具结果里给模型的提示与错误说明。每条以「## 键」开头,下面是原文;{{名字}} 由代码填。failure.<码> 是按错误码给的说明。 -->
+<!-- superline: failure codes the phone tools can return all have a message, so a failed step says what to do next. -->
 
 ## tap_unchanged
 Screen text and focus unchanged after this action. If you expected a visible change, observe before deciding what to do next; do not repeat the action blindly (it may already have taken effect).
@@ -176,6 +177,69 @@ That element is not a text field, and no text field had focus after tapping it. 
 
 ## failure.no_app_open
 Nothing is open on this screen yet, so there is nothing to act on. Open an app or a page first.
+
+## failure.app_closed
+The app has quit or left superline's screen, which is now empty. Going back or tapping will not bring it back: open it again with phone_launch_app.
+
+## failure.app_on_user_screen
+The app has moved to the user's own screen, so superline's screen is empty. Open it again with phone_launch_app, or ask the user if they are using it.
+
+## failure.back_failed
+Back could not be delivered and no on-screen back button was found. Do not press it again: observe the screen and use its own close or back control, or reopen the app with phone_launch_app.
+
+## failure.input_not_delivered
+Android did not accept the input, so nothing happened. Observe the screen and try another way (a different element) instead of repeating it.
+
+## failure.scroll_not_possible
+That list did not scroll, most likely because it is already at its end. Do not repeat it: use what is on screen, scroll the other way, or swipe if the content is not a list.
+
+## failure.confirmation_open
+A confirmation for the user is open on this screen, so nothing was done. Wait for the user to answer it.
+
+## failure.invalid_gesture
+A gesture takes one or two paths of 2 to 32 points each; nothing was done.
+
+## failure.launch_failed
+Android did not start it. Check that the app or link is right (phone_list_apps lists installed apps); if it fails again, stop and tell the user what could not be opened.
+
+## failure.unsupported
+This screen cannot do that action. Do not retry it; use another way.
+
+## failure.own_page_not_allowed
+That page of superline cannot be opened here.
+
+## failure.nothing_to_present
+There is no app on superline's screen to hand over.
+
+## failure.actions_unavailable
+This tool cannot run its steps here. Use the single-step phone tools instead.
+
+## failure.read_failed
+The screen could not be read. Observe again; if the app is gone, reopen it with phone_launch_app.
+
+## failure.invalid_direction
+direction must be up or down; nothing was done.
+
+## failure.invalid_region
+The top of the region must be above its bottom; nothing was done.
+
+## failure.dialog_not_found
+No dialog was found, so nothing was tapped. Observe and tap the control directly.
+
+## failure.button_not_found
+The dialog has no button with that exact text; buttons lists the ones it has.
+
+## failure.ambiguous_button
+More than one button has that text; tap the one you mean by its ref with phone_tap.
+
+## failure.target_not_found
+Nothing on the screen matched that step's target. Observe and use what the screen shows.
+
+## failure.ambiguous_target
+Several elements matched that step's target. Observe and give a more exact text, id or ref.
+
+## failure.condition_unmet
+The awaited condition did not appear in time. Observe to see what the screen shows now.
 
 ## failure.no_history
 This tab has no earlier page to go back to. Use the page's own links or web_navigate.

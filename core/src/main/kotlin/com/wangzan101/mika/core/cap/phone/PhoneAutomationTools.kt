@@ -20,6 +20,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import com.wangzan101.mika.core.screen.uistate.session
+import com.wangzan101.mika.core.tool.failCode
+import com.wangzan101.mika.core.tool.FAILURE_MESSAGES
 
 /** 不截屏地按文字、资源 ID 或控件类型查询当前无障碍树,结果保留父子线索。 */
 internal object PhoneQuery : PhoneTool {
@@ -60,13 +62,13 @@ internal object PhoneCollect : PhoneTool {
 
     private suspend fun collect(a: Args, ctx: ToolContext): ToolExecution {
         val direction = a.str("direction")!!
-        if (direction !in setOf("up", "down")) return failure("invalid_direction")
+        if (direction !in setOf("up", "down")) return failCode("invalid_direction")
         val pages = a.int("pages", 1, 30) ?: 10
         val maxItems = a.int("maxItems", 1, 1000) ?: 300
         val fromY = a.int("fromY", 0, 999) ?: 50
         val toY = a.int("toY", 0, 999) ?: 950
-        if (fromY >= toY) return failure("invalid_region")
-        val sub = ctx.sub ?: return failure("actions_unavailable")
+        if (fromY >= toY) return failCode("invalid_region")
+        val sub = ctx.sub ?: return failCode("actions_unavailable")
         var collected = emptyList<String>()
         var app: String? = null
         var inspected = 0
@@ -116,7 +118,7 @@ internal object PhoneCollect : PhoneTool {
         val joined = output.joinToString("\n")
         return ToolExecution(buildJsonObject {
             put("ok", inspected > 0)
-            if (inspected == 0) put("error", stopped)
+            if (inspected == 0) { put("error", stopped); FAILURE_MESSAGES[stopped]?.let { put("message", it) } }
             put("currentApp", app)
             put("pagesInspected", inspected)
             put("scrolls", scrolled)
@@ -180,5 +182,4 @@ internal object PhoneCollect : PhoneTool {
         return JsonArray(listOf(JsonPrimitive(cx - w / 2), JsonPrimitive(cy - h / 2), JsonPrimitive(cx + w / 2), JsonPrimitive(cy + h / 2)))
     }
 
-    private fun failure(error: String) = ToolExecution(buildJsonObject { put("ok", false); put("error", error) })
 }

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.wangzan101.mika.core.tool.failCode
 
 /**
  * `do_each`:对列表里的每个条目跑同一段步骤(打开→操作→返回),一轮一条,不让模型逐条过脑子。
@@ -88,7 +89,7 @@ internal object DoEach : PhoneTool {
         }
         val maxItems = a.int("max_items", 1, 50) ?: 20
 
-        val sub = ctx.sub ?: return failed("actions_unavailable")
+        val sub = ctx.sub ?: return failCode("actions_unavailable")
 
         val runner = EachRunner(role, text, onError)
         var subIndex = 0
@@ -145,7 +146,6 @@ internal object DoEach : PhoneTool {
         }
     }
 
-    private fun failed(error: String) = ToolExecution(buildJsonObject { put("ok", false); put("error", error) })
 
     private fun JsonObject.s(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
