@@ -52,6 +52,8 @@ internal enum class SettingsRequirement {
     ModelSubPages,
     /** Android 16+ 的实时任务通知。 */
     LiveTaskUpdates,
+    /** superline: rows the patient build does not show (chat connectors, proactive work, mini apps, extensions). */
+    UpstreamRows,
 }
 
 /**
