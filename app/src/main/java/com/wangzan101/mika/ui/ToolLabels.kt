@@ -1,5 +1,7 @@
 package com.wangzan101.mika.ui
 
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.progress.ManagedStepWords
 import com.superline.app.progress.PatientToolTitles
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.tr
@@ -16,10 +18,13 @@ class ToolLabels(
     private val legacy: LegacyNames = legacyNames(),
     // superline: Only the managed server catalogue supplies custom patient-facing tool titles.
     private val serverTitles: PatientToolTitles = PatientToolTitles.managed,
+    // superline: the patient build says developer steps (shell commands, UI element reads) in plain words.
+    private val managed: Boolean = ManagedInstallation.enabled,
 ) {
     fun label(tool: String): String {
         // 没声明 label 的工具用工具名兜底查表(查不到仍显示工具名),声明了的照旧按声明文案查。
         val declared = (tools[tool] ?: legacy.resolve(tool)?.let { tools[it] })?.label
+        if (managed && declared != null) ManagedStepWords.toolLabel(declared)?.let { return it }
         if (declared != null) return TOOL_LABELS[declared]?.let { tr(it) } ?: declared
         return TOOL_LABELS[tool]?.let { tr(it) } ?: serverTitles.label(tool) ?: tool
     }

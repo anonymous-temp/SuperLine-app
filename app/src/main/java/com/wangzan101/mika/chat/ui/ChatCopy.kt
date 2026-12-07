@@ -1,6 +1,8 @@
 package com.wangzan101.mika.chat.ui
 
 import com.superline.app.Product
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.progress.ManagedStepWords
 
 import com.wangzan101.mika.core.agent.QuoteMessage
 import com.wangzan101.mika.core.agent.AttachedPage
@@ -150,14 +152,19 @@ object ChatCopy {
      * 一个动作的结果(记录里的 effect 代号 → 给人看的一句话)。错误码只对开发有意义,
      * 给人看的一律说「没成功」;按规矩没收的那几种除外([declinedLabel])。运行过程页用的是同一份说法。
      */
-    fun effectLabel(effect: String?): String = when (effect) {
+    // superline: the patient build adds the plain reason to a failure (ManagedStepWords).
+    fun effectLabel(effect: String?, managed: Boolean = ManagedInstallation.enabled): String = when (effect) {
         "changed", "done", "place_changed" -> tr(R.string.result_effective)
         "small_change" -> tr(R.string.effect_small_change)
         "unchanged", "no_effect" -> tr(R.string.result_unchanged)
         "completed" -> tr(R.string.result_completed)
         null, "" -> ""
-        else -> declinedLabel(effect) ?: tr(R.string.step_failed)
+        else -> declinedLabel(effect) ?: failedStep(effect, managed)
     }
+
+    // superline: shared with the step list's second line (ChatReduce.failedLabel).
+    internal fun failedStep(code: String?, managed: Boolean = ManagedInstallation.enabled): String =
+        if (managed) ManagedStepWords.failureLine(code) else tr(R.string.step_failed)
 
     /**
      * 写记忆、存技能、改资料时按规矩没收(不是用户亲口说的、敏感、没明确要改删):这不是出了故障,
@@ -172,8 +179,11 @@ object ChatCopy {
     }
 
     /** 点开一步后每件事一行:做了什么 · 对什么 · 结果(结果为空时不写)。 */
-    fun actionLine(a: StepAction): String =
-        listOfNotNull(a.label, a.target?.takeIf(String::isNotBlank), effectLabel(a.effect).takeIf(String::isNotBlank)).joinToString(" · ")
+    fun actionLine(a: StepAction, managed: Boolean = ManagedInstallation.enabled): String {
+        // superline: file paths and package names are not shown to the patient.
+        val target = if (managed) ManagedStepWords.target(a.target) else a.target?.takeIf(String::isNotBlank)
+        return listOfNotNull(a.label, target, effectLabel(a.effect, managed).takeIf(String::isNotBlank)).joinToString(" · ")
+    }
 
     fun placeholder(mode: ComposerMode, hasHistory: Boolean): String = when (mode) {
         ComposerMode.Busy -> tr(R.string.chat_placeholder_busy)

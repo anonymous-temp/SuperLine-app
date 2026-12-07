@@ -1,5 +1,8 @@
 package com.wangzan101.mika.task.ui
 
+import com.superline.app.bootstrap.ManagedInstallation
+import com.superline.app.progress.ManagedStepWords
+import com.superline.core.personal.managedTaskTitle
 import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.core.run.record.RunEvent
@@ -58,6 +61,8 @@ data class TimelineStep(
     val timing: StepTiming = StepTiming(),
     /** 这一步点到的控件名(来自 action_target.target.name);取不到为 null。 */
     val targetName: String? = null,
+    // superline: the patient wording of a failed step has no common prefix, so the row says itself that it failed.
+    val failed: Boolean = false,
 )
 
 data class TimelineHeader(
@@ -110,6 +115,8 @@ class RunTimelineViewModel(
     private val alive: (runId: String) -> Boolean = { false },
     // superline: A task handed off by the personal assistant is headed by its public name.
     private val managedTask: () -> com.wangzan101.mika.core.personal.PersonalTask? = { null },
+    // superline: the patient build says what happened in plain words (see ManagedStepWords).
+    val managed: Boolean = ManagedInstallation.enabled,
 ) {
     fun load(): TimelineUi {
         val summary = store.list().firstOrNull { it.id == runId }
@@ -123,7 +130,9 @@ class RunTimelineViewModel(
         val criteriaEvents = events.filterIsInstance<RunEvent.Criteria>()
         val goals = criteriaEvents.lastOrNull { it.confirmedIds != null }
         val header = TimelineHeader(
-            goal = summary?.goal ?: started?.goal.orEmpty(),
+            // superline: a handed-off task is headed by its public name, not by the brief the model wrote for it.
+            goal = managedTask.takeIf { managed }?.invoke()?.let { managedTaskTitle(it.title) }
+                ?: summary?.goal ?: started?.goal.orEmpty(),
             criteria = goals?.criteria ?: summary?.criteria?.takeIf { it.isNotEmpty() } ?: criteriaEvents.lastOrNull()?.criteria.orEmpty(),
             confirmedIds = goals?.confirmedIds,
             outcome = outcomeLabel(summary?.outcome ?: ended?.outcome,
@@ -146,7 +155,7 @@ class RunTimelineViewModel(
             usedMemory = resolveMemory(events.filterIsInstance<RunEvent.MemoryUsed>().lastOrNull()?.ids.orEmpty()),
             metrics = metrics,
         )
-        return TimelineUi.Ready(header, steps(events, toolLabels::label))
+        return TimelineUi.Ready(header, steps(events, toolLabels::label, managed))
     }
 
     fun screen(screenshotId: Int): File? = store.screen(runId, screenshotId)
@@ -157,7 +166,9 @@ class RunTimelineViewModel(
         const val SAID_MAX = 80
 
         /** 按步号归组;没有步号的事件(核查、确认、接管、障碍)挂在它之前最近的一步上。 */
-        internal fun steps(events: List<RunEvent>, toolLabel: (String) -> String = { it }): List<TimelineStep> {
+        internal fun steps(
+            events: List<RunEvent>, toolLabel: (String) -> String = { it }, managed: Boolean = false,
+        ): List<TimelineStep> {
             val rows = LinkedHashMap<Int, TimelineStep>()
             val modelTimes = mutableMapOf<Int, Long>()
             val retryTimes = mutableMapOf<Int, Long>()
@@ -177,7 +188,7 @@ class RunTimelineViewModel(
                         rows[e.step] = row.copy(
                             said = said,
                             tool = e.tool?.let(toolLabel) ?: row.tool,
-                            detail = e.argsJson?.let(::detailOf) ?: row.detail,
+                            detail = e.argsJson?.let { detailOf(it, managed) } ?: row.detail,
                         )
                     }
                 }
@@ -185,8 +196,9 @@ class RunTimelineViewModel(
                     toolTimes.getOrPut(e.step) { mutableListOf() } += e
                     val row = at(e.step)
                     rows[e.step] = row.copy(
-                        result = resultLabel(e.resultJson, e.changed),
-                        tags = row.tags + guardTags(e.resultJson),
+                        result = resultLabel(e.resultJson, e.changed, managed),
+                        failed = isFailure(e.resultJson),
+                        tags = row.tags + guardTags(e.resultJson, managed),
                         screenshotId = row.screenshotId ?: e.screenshotId,
                     )
                 }
@@ -265,10 +277,19 @@ class RunTimelineViewModel(
 
         private val DETAIL_KEYS = listOf("text", "package", "query", "key", "direction", "ref", "answer", "reason")
 
-        private fun detailOf(argsJson: String): String? {
+        private fun detailOf(argsJson: String, managed: Boolean): String? {
             val o = parse(argsJson) ?: return null
-            return DETAIL_KEYS.firstNotNullOfOrNull { k -> (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } }?.let(::clipSaid)
+            return DETAIL_KEYS.firstNotNullOfOrNull { k ->
+                val value = (o[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                // superline: directions and keys read in Chinese, element numbers are not shown. A package name stays,
+                // because the screen turns it into the app's name (and drops it when it cannot).
+                if (value == null || !managed || k == "package") value else ManagedStepWords.detail(k, value)
+            }?.let(::clipSaid)
         }
+
+        /** A result that failed. A write that was turned down by rule (see [resultLabel]) did not fail. */
+        private fun isFailure(json: String): Boolean = NOT_OK.containsMatchIn(json) &&
+            !(NOT_COUNTED.containsMatchIn(json) && ChatCopy.declinedLabel(ERROR.find(json)?.groupValues?.get(1)) != null)
 
         // 结果可能被截短成不合法的 JSON:ok / error 只按顶层键的写法找(元素文字里的引号是转义过的,不会误中)
         private val NOT_OK = Regex(""""ok"\s*:\s*false""")
@@ -276,23 +297,26 @@ class RunTimelineViewModel(
         private val ERROR = Regex(""""error"\s*:\s*"([a-z_]+)"""")
 
         /** 回放按实际调用匹配结果后复用同一份错误译名，不从轮次或模型计划猜失败原因。 */
-        internal fun failureLabel(json: String): String? {
+        internal fun failureLabel(json: String, managed: Boolean = ManagedInstallation.enabled): String? {
             val parsed = parse(json)
             if (parsed != null && parsed["ok"] != JsonPrimitive(false)) return null
             if (parsed == null && !NOT_OK.containsMatchIn(json)) return null
             val code = (parsed?.get("error") as? JsonPrimitive)?.contentOrNull
                 ?: ERROR.find(json)?.groupValues?.get(1)
+            // superline: never the code or the tool's own (English) message.
+            if (managed) return ManagedStepWords.failureLine(code)
             val message = (parsed?.get("message") as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             val reason = ERROR_LABELS[code] ?: message?.let { com.wangzan101.mika.core.run.record.Redactor.text(it).take(240) }
                 ?: code?.takeIf { it.isNotBlank() }?.take(100)
             return reason?.let { tr(R.string.result_error_detail, it) }
         }
 
-        private fun resultLabel(json: String, changed: Boolean?): String = when {
+        private fun resultLabel(json: String, changed: Boolean?, managed: Boolean): String = when {
             // 按规矩没收、结果里写明不计入失败的(写记忆时)不是出错:只说没收和原因,不带「出错」,这一步也就不标成失败。
             // 同样的错误码别的工具(存技能、改资料)照旧算失败,照旧说出错
             NOT_OK.containsMatchIn(json) -> ERROR.find(json)?.groupValues?.get(1).let { code ->
                 ChatCopy.declinedLabel(code)?.takeIf { NOT_COUNTED.containsMatchIn(json) }
+                    ?: ManagedStepWords.failureLine(code).takeIf { managed }
                     ?: ERROR_LABELS[code]?.let { tr(R.string.result_error_detail, it) } ?: tr(R.string.result_error)
             }
             changed == true -> tr(R.string.result_effective)
@@ -300,11 +324,16 @@ class RunTimelineViewModel(
             else -> tr(R.string.result_completed)
         }
 
-        private fun guardTags(json: String): List<Tag> = guardObjects(json).mapNotNull { o ->
+        private fun guardTags(json: String, managed: Boolean): List<Tag> = guardObjects(json).mapNotNull { o ->
             val severity = (o["severity"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
             val what = (o["code"] as? JsonPrimitive)?.contentOrNull?.let { GUARD_LABELS[it] }
             val head = if (severity == "stop") tr(R.string.guard_stop) else tr(R.string.guard_warn)
-            Tag(if (what == null) head else tr(R.string.guard_with_what, head, what), if (severity == "stop") TagTone.Bad else TagTone.Warn)
+            val text = when {
+                managed -> ManagedStepWords.guard(severity == "stop", what)
+                what == null -> head
+                else -> tr(R.string.guard_with_what, head, what)
+            }
+            Tag(text, if (severity == "stop") TagTone.Bad else TagTone.Warn)
         }
 
         /**
