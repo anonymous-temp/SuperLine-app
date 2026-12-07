@@ -165,8 +165,9 @@ class PersonalCloudStepTest {
         val turn = model.requests.single()
         assertTrue(turn.system.contains("imeituan://www.meituan.com/shop?id=1"))
         assertTrue(turn.system.contains("云手机上的那一步办完了"))
-        // The chat may start the next step on this phone itself.
-        assertTrue(turn.tools.any { it.name == "delegate_task" })
+        // The chat may start the next step itself, on this phone only: the cloud is not offered again.
+        val delegate = turn.tools.single { it.name == "delegate_task" }
+        assertFalse("where" in Json.parseToJsonElement(delegate.parametersJsonSchema).jsonObject.getValue("properties").jsonObject)
         val done = store.state.value.tasks.single()
         assertTrue(done.followupClaimed)
         assertEquals(handover, done.cloudHandover)
@@ -197,7 +198,8 @@ class PersonalCloudStepTest {
         val turn = model.requests.single()
         assertTrue(turn.system.contains("云手机上的那一步没办成"))
         assertFalse(turn.system.contains("云手机上的那一步办完了"))
-        assertTrue(turn.tools.any { it.name == "delegate_task" })
+        val delegate = turn.tools.single { it.name == "delegate_task" }
+        assertFalse("where" in Json.parseToJsonElement(delegate.parametersJsonSchema).jsonObject.getValue("properties").jsonObject)
         assertTrue(store.state.value.tasks.first { it.id == "t1" }.followupClaimed)
         assertEquals("京东要登录才看得到价格，我先在网上帮你查一下这两款的价格。",
             store.state.value.messages.last { it.role == "assistant" }.text)
