@@ -309,11 +309,13 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
         run.end(end)
         val managedFailure = com.superline.app.bootstrap.ManagedInstallation.enabled &&
             end is TaskState.Failed && !run.phoneNotReady && !run.phoneUnsupported && !run.conditionCheck
+        // superline: The account was written from what the run did (see [TaskRun.checkpointSummary]), not a fixed line.
+        var accounted = false
         val failureCopy = if (managedFailure && end is TaskState.Failed) when {
             end.code == com.wangzan101.mika.core.agent.FailureCode.ManagedDailyBudgetExhausted -> end.reason
             end.kind == FailKind.TokenLimit -> tr(R.string.managed_task_work_limit)
             else -> try {
-                run.checkpointSummary(end.reason) ?: tr(R.string.managed_task_failed)
+                run.checkpointSummary(end.reason)?.also { accounted = true } ?: tr(R.string.managed_task_failed)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -321,7 +323,10 @@ internal fun TaskService.launch(run: TaskRun, store: ConversationStore) {
             }
         } else null
         if (!run.conditionCheck) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.audios.value, run.photos.value,
-            run.videos.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished(), failureCopy = failureCopy)
+            run.videos.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished(), failureCopy = failureCopy,
+            // superline: 2026-12-07, two runs stopped at 22 and 43 of 60 steps with a lot already read, and the chat showed
+            // the whole account in red as not done. A run that did something and hands over an account of it is partly done.
+            partlyDone = accounted && run.hasStopMaterial(null))
         // Sequential workflows must know whether the step actually completed before dispatching the next one.
         // Reuse the existing outcome judge once; unknown/partial results remain for the user to resolve.
         val workflowJudged = if (run.workflowAttemptId != null) runCatching { run.settleOutcome(end, store) }.getOrNull() else null

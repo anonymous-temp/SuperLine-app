@@ -366,6 +366,11 @@ fun PersonalAgentScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                         if (user) {
                             Text(message.text, bubble, style = MikaType.Body, color = c.onAccent)
+                            // superline: These words also went to the running task as they were sent.
+                            message.steeredTask?.let { id -> state.tasks.find { it.id == id } }?.let { passed ->
+                                com.superline.app.personal.PassedOnLine(runtime, passed.conversationId, message.id, passed.title,
+                                    Modifier.padding(top = 4.dp, end = 5.dp))
+                            }
                         } else if (message.role == "system") {
                             // superline: Show lab receipts as local system notices.
                             Text(message.displayText(context), Modifier.align(Alignment.CenterHorizontally), style = MikaType.Hint, color = c.ink2)
@@ -819,7 +824,9 @@ private fun personalTaskTone(task: PersonalTask): PersonalTaskTone {
     val c = MikaTheme.colors
     return when (task.status) {
         "completed" -> PersonalTaskTone(MikaIcons.Check, c.ok, c.okSoft)
-        "needs_you", "paused", "partial" -> PersonalTaskTone(MikaIcons.Info, c.warn, c.warnSoft)
+        "needs_you", "paused" -> PersonalTaskTone(MikaIcons.Info, c.warn, c.warnSoft)
+        // superline: Partly done is an account of what was done, not a warning: plain colours.
+        "partial" -> PersonalTaskTone(MikaIcons.Info, c.ink2, c.fill)
         "failed" -> PersonalTaskTone(MikaIcons.Info, c.bad, c.badSoft)
         "cancelled" -> PersonalTaskTone(MikaIcons.Stop, c.ink2, c.fill)
         "queued" -> PersonalTaskTone(MikaIcons.Clock, c.ink2, c.fill)

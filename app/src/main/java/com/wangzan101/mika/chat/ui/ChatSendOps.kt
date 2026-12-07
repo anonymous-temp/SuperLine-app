@@ -129,6 +129,10 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
      * 不走前台时任务在跑就插给它(不另开),空着时开新任务。[editHistory] 是编辑重发时这句改前的版本。
      */
     private fun deliver(id: String, goal: String, composer: ComposerMode, editHistory: List<String> = emptyList()): Boolean {
+        // superline: A task running in this very conversation (one the chat started) takes the words, ahead of the front
+        // desk, which can amend only the tasks it started itself. 2026-12-07: the owner's words on such a task's page went
+        // to the desk and the task ran on unchanged. The task's own model decides whether the words concern it.
+        if (composer == ComposerMode.Busy && com.superline.app.bootstrap.ManagedInstallation.enabled && steer(id, goal)) return true
         val desk = vm.deskFor(id)
         if (desk != null) {
             claim(id)

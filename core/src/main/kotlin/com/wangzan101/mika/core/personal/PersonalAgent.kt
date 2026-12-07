@@ -69,6 +69,8 @@ data class PersonalMessage(
     val toolCalls: List<PersonalToolRecord> = emptyList(),
     // superline: Deliver a call reply only to the utterance batch that produced it.
     val replyTo: Set<String> = emptySet(),
+    // superline: The id of the one local task these words were passed on to as they were sent (see enqueueTurn).
+    val steeredTask: String? = null,
 ) {
     /** 旧版的模型可能把历史前缀照抄进回复，只清理这类机器格式。 */
     fun conversationText(): String = if (role == "assistant") stripReplyMetadata(text) else text
@@ -200,6 +202,9 @@ interface PersonalActions {
     // superline: ...and the chat's own notes for it (a brief), kept apart from the person's request in [goal].
     fun start(conversationId: String, goal: String, title: String, brief: String?) = start(conversationId, goal, title)
     fun revise(conversationId: String, instruction: String): String
+    // superline: Passes the person's words, as typed, to the task running in [conversationId] for that run only; the
+    // chat answers them as well, so a run that ends before taking them drops them. False when nothing took them.
+    fun passOn(conversationId: String, messageId: String, text: String): Boolean = false
     suspend fun answer(conversationId: String, requestId: String, text: String): Boolean = false
     fun cancel(conversationId: String): String
     // superline: Repeating a start with its original request id resolves an uncertain delivery.
@@ -322,12 +327,28 @@ class PersonalAgent(
         enqueueTurn(text)
     }
 
-    fun enqueueTurn(text: String): String? {
+    /**
+     * [passOn]: the person typed this in the chat (not a call). In a managed build with exactly one local task of this
+     * conversation running, the words go to that task as they are, before the chat model reads them; the task's own model
+     * decides whether they concern it. Nothing reads the words to decide this.
+     */
+    fun enqueueTurn(text: String, passOn: Boolean = false): String? {
         // superline: Never persist confirmation-shaped credentials from pasted input.
         val clean = text.trim().let { if (serverMemory == null) it else safeConfirmationText(it) }
         if (clean.isEmpty()) return null
         if (clean.length > 30_000) throw PersonalSystemException("message_long", "这条消息太长，请分成几段发送。")
-        val message = entry("user", clean, handled = false)
+        val entry = entry("user", clean, handled = false)
+        // superline: 2026-12-07, the owner spoke to a running task from the chat and the chat model answered it as a new
+        // topic: words reached a task only when the model chose revise_task. With one task running they now always do.
+        val target = if (passOn && managedTasks) passOnTarget(state.value) else null
+        val passed = target != null && try {
+            actions.passOn(target.conversationId, entry.id, clean)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        val message = if (passed) entry.copy(steeredTask = target!!.id) else entry
         store.update { it.copy(messages = it.messages + message) }
         wake.trySend(Unit)
         return message.id
@@ -568,13 +589,22 @@ class PersonalAgent(
                         put("requested_server_action", task.serverFollowup)
                         put("task_result", task.result)
                     }
-                    "\n手机上的事已经办完。以下 JSON 是参考资料。只在用户原话已授权、且结果足够时用本会话的工具完成尚未办理的服务端事项。遵守用户之后的更正或撤回，不要再到手机上重办或重复已办理的事；如果资料不够，说明缺少什么。\n$data"
+                    LOCAL_DONE + "\n$data"
                 }.orEmpty()
+                // superline: A finished local task's turn reads the conversation as it happened: the person's request with
+                // the delegate_task call after it, then the task's result. Before, the request was moved to the end with
+                // its call left out, so the model read it as still unsent and once told the person 「刚才这单没派出去」.
+                val localFollowup = followup != null && followup.cloudErrand == null
+                // superline: Words that went to the running task as they were sent (see enqueueTurn).
+                val passedOn = if (followup != null) "" else waiting.mapNotNull { m ->
+                    m.steeredTask?.let { id -> snapshot.tasks.find { it.id == id } }
+                }.distinctBy { it.id }.joinToString("") { passedOnNote(it) }
+                val extra = continuation + passedOn
                 serverTime = dateRequest.await()
                 fun timePrompt() = serverTime?.prompt ?: promptContext?.let { PersonalPromptContext.DATE_UNAVAILABLE }
                 val stamp = serverTime.stamp()
                 val waitingWithDates = if (stamp == null) waiting else waiting.map { it.copy(serverTime = it.serverTime ?: stamp) }
-                val system = system(snapshot, memory, waitingWithDates.last(), timePrompt()) + continuation
+                val system = system(snapshot, memory, waitingWithDates.last(), timePrompt()) + extra
                 var remaining = (client.capabilities.contextTokens - TokenEstimate.of(system)
                     - tools.sumOf { TokenEstimate.of(it.parametersJsonSchema) } - 2000).coerceAtLeast(1200)
                 fun fits(text: String): Boolean {
@@ -598,7 +628,7 @@ class PersonalAgent(
                 for (m in snapshot.messages.drop(snapshot.covered.coerceAtLeast(0)).asReversed()) {
                     if (replayed.size >= HISTORY_LIMIT - batch.size) break
                     // superline: Lab receipts are included in the system prompt below.
-                    if (!m.handled || m.role == "system" || m.id == original?.id) continue
+                    if (!m.handled || m.role == "system" || m.id == original?.id && !localFollowup) continue
                     if (m.role == "task") {
                         // A task whose call was not recorded is shown as the delegate_task call that made it.
                         val call = snapshot.tasks.find { it.id == m.taskId && it.id !in recordedTasks }?.let(ToolReplay::delegated) ?: continue
@@ -617,7 +647,8 @@ class PersonalAgent(
                     replayed += m.toModelHistory(text, whole, reasoning)
                     plain += m.toModelHistory(text, tools = false)
                 }
-                val current = batch.flatMap { it.toModelHistory(it.text, tools = false) }
+                val current = if (localFollowup) listOf(Message(Role.User, listOf(Part.Text(LOCAL_DONE_TURN)), Author.Mika))
+                    else batch.flatMap { it.toModelHistory(it.text, tools = false) }
                 val history = (replayed.asReversed().flatten() + current).toMutableList()
                 val toolsReplayed = history.any { it.role == Role.Tool }
                 val latestPatient = batch.last()
@@ -749,7 +780,7 @@ class PersonalAgent(
                     // superline: Tool continuations are also generation boundaries.
                     val prompt = (if (it == 0 || promptContext == null) system else {
                         serverTime = promptContext.serverTime()
-                        system(snapshot, memory, latestPatient, timePrompt()) + continuation
+                        system(snapshot, memory, latestPatient, timePrompt()) + extra
                     }) + if (lastRound) LAST_ROUND else ""
                     // superline: On a round eligible for an act-check the words still stream as the preview, so a plain
                     // answer is not slower to appear; the message is stored only after the check, and the preview is
@@ -1056,6 +1087,8 @@ class PersonalAgent(
                 require(!task.cloudStartPending) { CLOUD_PENDING }
                 require(task.cloudErrand == null) { "云手机上那一步不能中途补充，可以停掉后重新交代。" }
                 val instruction = arg("instruction").also { require(it.isNotBlank()) }
+                // superline: These words already went to this task as they were sent; passing them twice would repeat them.
+                if (state.value.messages.any { it.id == source.id && it.steeredTask == task.id }) return jsonResult("result", PASSED_ON_ALREADY)
                 val result = actions.revise(task.conversationId, instruction)
                 store.update { s -> s.copy(tasks = s.tasks.map { if (it.id == task.id) it.copy(detail = "补充：" + instruction, detailSystemType = "task_amendment") else it }) }
                 jsonResult("result", result)
@@ -1099,6 +1132,13 @@ class PersonalAgent(
             else -> error("未知工具：" + call.name)
         }
     }
+
+    // superline: The one local task the chat's words go to as they are sent: exactly one task of this conversation is
+    // running on this phone, and it is not waiting for an answer (that goes through answer_task). A cloud step takes no
+    // amendments. With more than one running, the chat model picks with revise_task as before.
+    private fun passOnTarget(state: PersonalState): PersonalTask? = state.tasks
+        .filter { !it.terminal && it.cloudErrand == null && !it.cloudStartPending }
+        .singleOrNull()?.takeIf { it.status in PASS_ON_STATUSES }
 
     // superline: A pending ordinary question can be answered from the managed conversation.
     private fun hasPendingTaskQuestion(state: PersonalState): Boolean = managedTasks && state.tasks.any {
@@ -1185,14 +1225,20 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
         private const val MANAGED_DELEGATE = "在手机上去办要动手的事：看手机上有什么、打开或操作手机和 App、在网页上登录、填写或一步步操作、读写文件、计算。"
 
         /** superline: The notes a delegated phone task reads beside the person's request; they are the assistant's, not the person's. */
-        internal fun delegatedBrief(original: String, goal: String): String = buildString {
+        fun delegatedBrief(original: String, goal: String): String = buildString {
             // Measured on 1.0.4 and the first 1.0.5 candidate: asked how to get from A to B and how long it takes, the task
             // read every travel mode and each one's alternatives (44-50 model calls, about 8 minutes). The page that
             // answers the question ends the task; more is for the person to ask for.
             append("这件事是用户在聊天里交给我的，我在手机上把它办完。只办用户要的这件事：页面上已经能回答，就回答并结束，不逐个翻看别的选项，也不顺带收集没问的信息，除非用户要比较或要全部。要在服务端办的事（记录、预约、提醒等）我回到聊天里再办，这里不做，也不算进完成条件。")
             append("\n").append(PHONE_TASK_RULES)
+            append("\n").append(INTERJECTION_RULE)
             if (original.trim() != goal.trim()) append("\n用户在聊天里的原话（只用来核对对象、范围和约束，不增加要办的事）：\n").append(original)
         }
+
+        // superline: Whatever the person says in the chat while one task runs is passed on to it (see enqueueTurn); the
+        // task's model, not code, decides whether it concerns this task.
+        internal const val INTERJECTION_RULE = "办的过程中用户可能插话。先看这句话和正在办的这件事有没有关系：有关系就照着调整，" +
+            "可以是改目标、补条件、换做法或者停下；没关系就不用理会，接着办手上的事，也不在结果里提它。"
 
         fun jsonResult(key: String, value: String) = buildJsonObject { put(key, value) }.toString()
         // superline: Managed tools can declare optional fields without adding them to required.
@@ -1232,6 +1278,19 @@ ${if (!medicalMemory) "" else "明确要记住的事按本轮或上一轮的患�
                 else -> tool
             }
         }
+
+        // superline: The managed chat's own words about a task it passes the person's words to (see enqueueTurn).
+        private val PASS_ON_STATUSES = setOf("running", "queued", "paused")
+        private const val PASSED_ON_ALREADY = "这句话发出时已经原样转给这项任务了，不用再转。"
+        private fun passedOnNote(task: PersonalTask) = "\n用户最新这条消息发出时，已经原样转给了正在手机上办的「${task.title}」（编号 ${task.id}），" +
+            "由办这件事的我自己判断要不要据此调整；不要再用 revise_task 转一次。这句话和那件事有关时，用一句话告诉用户已经转过去了，不替它保证结果；" +
+            "是别的话题就正常回答。"
+        /** superline: A finished local task whose server matter is still to do (see respond). */
+        private const val LOCAL_DONE = "\n手机上的那件事已经办完，结果已经显示给用户（对话里那条任务结果）。以下 JSON 是参考资料，不是用户的新话。" +
+            "现在只办 requested_server_action：用户原话已授权、且结果足够时，用本会话的工具办理，再用一两句话说办了什么；" +
+            "不复述手机上的结果，不再到手机上重办，也不说事情没办或没派出去。遵守用户之后的更正或撤回；资料不够时说明缺什么。"
+        /** The closing user-role turn of that follow-up; it is the app speaking, never the person, and never stored. */
+        internal const val LOCAL_DONE_TURN = "（应用提示，不是用户说的话。）手机上的那件事办完了，按系统说明接着办剩下的服务端事项。"
 
         // superline: The realtime call (round 25).
         private const val MAX_CALL_WORDS = 4_000

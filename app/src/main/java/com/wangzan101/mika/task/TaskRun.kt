@@ -427,6 +427,8 @@ class TaskRun(
 
     /** 远程追加只归当前任务;与状态发布互斥,收件箱再原子核对是否已经结束/取消。 */
     fun steerRemote(text: String): String? = steerCoordinator.steerRemote(safeConfirmationText(text))
+    /** superline: The managed chat's words for this run only; see [SteerCoordinator.steerCurrent]. */
+    fun steerCurrent(text: String, messageId: String): Boolean = steerCoordinator.steerCurrent(safeConfirmationText(text), messageId)
 
     /** 撤回手机上插的、模型还没取走的那句;已取走、已收尾或是电脑追加的(收件箱拒绝)返回 false,去向不变。 */
     fun withdrawSteer(messageId: String): Boolean = steerCoordinator.withdrawSteer(messageId)
