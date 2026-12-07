@@ -190,6 +190,8 @@ internal suspend fun TaskRun.assembleTools(a: RunAssembly, m: RunModels, ph: Run
         // 同项目对话共用 p:<projectId>,其余按对话隔离
         sandbox = sandbox, workspace = { workspaceKey.wire },
         sandboxBudgetMs = sandboxBudgetMs,
+        // superline: ScreenActions.systemCommand refuses in managed mode; offering the tool only wastes steps.
+        systemCommands = !com.superline.app.bootstrap.ManagedInstallation.enabled,
         deviceFiles = if (deviceImports != null && FeatureFlags.get(service).deviceFiles()) {
             AndroidDeviceFiles(phoneServices.hub, com.wangzan101.mika.settings.DeviceDirectoryStore.get(service), deviceImports)
         } else null,

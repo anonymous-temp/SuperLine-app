@@ -40,11 +40,13 @@ internal class PhoneCapability(
     appCapped: (String) -> Boolean = { false },
     idle: IdleScroll? = null,
     val smsLogin: com.wangzan101.mika.core.cap.phone.sms.SmsLoginPort? = null,
+    // superline: A host that cannot run raw shell commands does not offer the tool at all.
+    systemCommands: Boolean = true,
 ) : Capability {
     val dwell = AppDwell(pacing, appTempo, appCapped, idle)
 
     override val id = PHONE
-    private val tools = PhoneGroup.tools
+    private val tools = if (systemCommands) PhoneGroup.tools else PhoneGroup.tools - PhoneCommand
 
     override val folds = true
 

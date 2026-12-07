@@ -1,8 +1,10 @@
 package com.wangzan101.mika.task
 
+import com.superline.app.bootstrap.ManagedInstallation
 import com.wangzan101.mika.cap.sandbox.SandboxDirs
 import android.util.Log
 import com.wangzan101.mika.MikaApp
+import com.wangzan101.mika.core.assembly.DEVICE_SHELL_TOOLS
 import com.wangzan101.mika.i18n.AppLanguage
 import com.wangzan101.mika.core.agent.SystemPrompt
 import com.wangzan101.mika.core.prompt.PersonaPrompt
@@ -114,7 +116,8 @@ internal suspend fun TaskRun.assembleMemory(m: RunModels, ph: RunPhone): RunMemo
         skills, memoryRuntime.skills(), legacyNames()::rewrite,
         // superline: Apply the active installation's skill catalogue to managed tasks, except a phone task the chat delegated.
         plugins = if (managedScope.medicalSkills) app.managedInstallation.skills(plugins) else plugins,
-    )
+    // superline: Managed mode refuses device shell commands, so skills that depend on them are not listed.
+    ).let { if (ManagedInstallation.enabled) it.withoutSkillsUsing(DEVICE_SHELL_TOOLS) else it }
     return RunMemory(apps, speed, switches, memory, taskMemory, profileSnapshot, utterances, catalog)
 }
 
