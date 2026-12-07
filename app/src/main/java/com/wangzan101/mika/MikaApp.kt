@@ -678,6 +678,9 @@ class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owner, Ph
             taskState.takeoverStage,
             object : TaskActions {
                 override fun start(goal: String, conversationId: String) = TaskService.start(app, goal, conversationId)
+                // superline: 「从断点继续」 hands the new run the checkpoint of the one that stopped.
+                override fun resume(goal: String, conversationId: String, original: String, runId: String) =
+                    com.superline.app.personal.resumeTask(app, goal, conversationId, original, runId)
                 override fun steer(conversationId: String, messageId: String, text: String) = TaskService.start(app, text, conversationId, messageId)
                 override fun enqueueFollowUp(conversationId: String, messageId: String, text: String, startIfIdle: Boolean) =
                     TaskService.enqueueFollowUp(app, conversationId, messageId, text, startIfIdle = startIfIdle)

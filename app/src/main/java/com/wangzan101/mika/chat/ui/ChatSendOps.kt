@@ -304,6 +304,8 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
         id: String,
         clearDraftAttachments: Boolean = true,
         editHistory: List<String> = emptyList(),
+        // superline: How the run is handed to the service (a resumed task carries its checkpoint, see [resume]).
+        start: () -> Unit = { actions.start(goal, id) },
     ) {
         lingerJob?.cancel()
         // 真正开始任务后,草稿附件已在工作区,可以清掉私有暂存副本。
@@ -336,7 +338,33 @@ internal class ChatSendOps(private val vm: ChatViewModel, private val session: C
             )
         }
         // 服务忙着(别的对话的任务在跑)也直接交给它
-        actions.start(goal, id)
+        start()
+    }
+
+    /**
+     * superline: 「从断点继续」 on a task that stopped short: a new run in this same conversation (never through the front
+     * desk, which opened a new task and began again from nothing), handed the checkpoint of run [runId]. [request] is the
+     * line the person sees, [original] the task's request. The draft in the composer is left as it is.
+     */
+    fun resume(request: String, original: String, runId: String, check: Prerequisites.Check): Boolean {
+        if (paused()) {
+            vm.onPausedBlocked()
+            return false
+        }
+        if (teaching()) {
+            onTeachingBlocked()
+            return false
+        }
+        val ui = _ui.value
+        val id = ui.conversationId ?: return false
+        if (ui.importing || ui.composer != ComposerMode.Idle) return false
+        val ready = withConversationMainModel(check)
+        if (!ready.canStartTask) {
+            _ui.update { it.copy(blocked = ready.blockers) }
+            return false
+        }
+        begin(request, id, clearDraftAttachments = false, start = { actions.resume(request, id, original, runId) })
+        return true
     }
 
     /** 当前没有任务在跑时,把排队的第一件开始(排队条上的「现在开始」)。 */

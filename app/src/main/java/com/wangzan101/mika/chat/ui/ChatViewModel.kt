@@ -521,6 +521,9 @@ class ChatViewModel(
     fun quote(from: QuoteMessage.From, text: String) = sending.quote(from, text)
     fun clearQuote() = sending.clearQuote()
     fun send(text: String, check: Prerequisites.Check): Boolean = sending.send(text, check)
+    // superline: 「从断点继续」 carries the task on in its own conversation; see [ChatSendOps.resume].
+    fun resume(request: String, original: String, runId: String, check: Prerequisites.Check): Boolean =
+        sending.resume(request, original, runId, check)
     fun startQueued() = sending.startQueued()
     fun cancelQueued(id: String): Boolean = sending.cancelQueued(id)
     fun editQueued(id: String): String? = sending.editQueued(id)
